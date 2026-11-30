@@ -85,6 +85,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [showDateIndicator, setShowDateIndicator] = useState(false)
   const [conversation, setConversation] = useState<ChatConversation | null>(null)
   const [contactPhotoUrl, setContactPhotoUrl] = useState<string | null>(null)
+  const conversationPhotoRef = useRef<string | null>(null)
   const [leadId, setLeadId] = useState<number | null>(null)
   const [nuvemshopLeadData, setNuvemshopLeadData] = useState<{
     checkout_url: string | null
@@ -466,8 +467,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       setConversation(published)
       onConversationLoaded?.(published)
 
-      // Carregar foto do contato a partir das informações detalhadas do contato
-      if (conv) {
+      const ownPhoto = resolvePhotoUrl(conv?.profile_picture_url) || null
+      if (chrome === 'header') {
+        conversationPhotoRef.current = ownPhoto
+        setContactPhotoUrl(ownPhoto || resolvePhotoUrl(contactHint?.photo) || null)
+      } else if (conv) {
         try {
           const contactInfo = await chatApi.getContactInfo(companyId, conv.contact_phone)
           setContactPhotoUrl(resolvePhotoUrl(contactInfo?.profile_picture_url) || null)
@@ -481,6 +485,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         setContactPhotoUrl(null)
         setLeadId(null)
       }
+      if (chrome === 'header') setLeadId(resolvedLeadId)
     } catch (error) {
       console.error('Erro ao carregar conversa')
     }
@@ -725,6 +730,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   }, [conversationId, onReplyQuoteChange])
 
   useEffect(() => {
+    if (chrome !== 'header' || conversationPhotoRef.current) return
+    setContactPhotoUrl(resolvePhotoUrl(contactHint?.photo) || null)
+  }, [chrome, contactHint?.photo, conversationId, companyId])
+
+  useEffect(() => {
+    conversationPhotoRef.current = null
     if (conversationId && companyId) {
       if (knownConversation?.id === conversationId) {
         setConversation(knownConversation)

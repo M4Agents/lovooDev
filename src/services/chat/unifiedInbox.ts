@@ -42,15 +42,57 @@ export interface UnifiedHistoryMessage {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const GENERIC_INSTANCE_NAME = /^(uazapi|meta|whatsapp|api oficial)$/i
 
 export function friendlyInstanceName(name?: string | null): string | null {
   const trimmed = name?.trim()
-  if (!trimmed || UUID_RE.test(trimmed)) return null
+  if (!trimmed || UUID_RE.test(trimmed) || GENERIC_INSTANCE_NAME.test(trimmed)) return null
   return trimmed
+}
+
+export function metaInstanceLabelName(instance: {
+  display_name?: string | null
+  verified_name?: string | null
+}): string | null {
+  return friendlyInstanceName(instance.display_name) ?? friendlyInstanceName(instance.verified_name)
 }
 
 export function historySourceLabel(_provider: InboxProvider, instanceName?: string | null): string | null {
   return friendlyInstanceName(instanceName)
+}
+
+export function groupInstanceLabel(instanceIds: string[], labels: Record<string, string>): string | undefined {
+  const names: string[] = []
+  for (const id of instanceIds) {
+    const name = friendlyInstanceName(labels[id])
+    if (name && !names.includes(name)) names.push(name)
+  }
+  return names.length > 0 ? names.join(' · ') : undefined
+}
+
+export function leadPhotoByLeadId(
+  rows: Array<{ company_id?: string | null; lead_id?: number | null; profile_picture_url?: string | null }>,
+  companyId: string,
+): Map<number, string> {
+  const photos = new Map<number, string>()
+  for (const row of rows) {
+    if (row.company_id && row.company_id !== companyId) continue
+    if (typeof row.lead_id !== 'number' || row.lead_id <= 0) continue
+    const photo = row.profile_picture_url?.trim()
+    if (!photo || photos.has(row.lead_id)) continue
+    photos.set(row.lead_id, photo)
+  }
+  return photos
+}
+
+export function applyLeadPhoto<T extends { lead_id?: number | null; profile_picture_url?: string | null }>(
+  row: T,
+  photos: Map<number, string>,
+): T {
+  if (typeof row.lead_id !== 'number' || row.lead_id <= 0) return row
+  const photo = photos.get(row.lead_id)
+  if (!photo || row.profile_picture_url === photo) return row
+  return { ...row, profile_picture_url: photo }
 }
 
 export function messageInstanceLabel(

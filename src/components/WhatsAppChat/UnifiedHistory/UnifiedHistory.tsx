@@ -407,12 +407,14 @@ export function UnifiedChatPane({
   group,
   sendTarget,
   instanceLabels = {},
+  leadPhoto = null,
 }: {
   companyId: string
   userId: string
   group: UnifiedGroup
   sendTarget: SendDestination
   instanceLabels?: Record<string, string>
+  leadPhoto?: string | null
 }) {
   const [replyQuote, setReplyQuote] = useState<ChatMessage | null>(null)
   const [sharedConversation, setSharedConversation] = useState<ChatConversation | null>(null)
@@ -436,7 +438,7 @@ export function UnifiedChatPane({
           conversationId={headerConversation.id}
           companyId={companyId}
           userId={userId}
-          contactHint={{ name: group.title, phone: group.phone }}
+          contactHint={{ name: group.title, phone: group.phone, photo: leadPhoto }}
           onConversationLoaded={setSharedConversation}
         />
       )}

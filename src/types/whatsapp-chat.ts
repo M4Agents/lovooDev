@@ -207,7 +207,7 @@ export interface ChatAreaProps {
   userId: string
   composerOnly?: boolean
   chrome?: 'full' | 'header' | 'composer'
-  contactHint?: { name?: string | null; phone?: string | null }
+  contactHint?: { name?: string | null; phone?: string | null; photo?: string | null }
   replyQuote?: ChatMessage | null
   onReplyQuoteChange?: (message: ChatMessage | null) => void
   knownConversation?: ChatConversation | null

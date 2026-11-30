@@ -12,6 +12,10 @@ import {
   canQuoteOnDestination,
   replyMessageIdForSend,
   buildInstanceLabels,
+  metaInstanceLabelName,
+  groupInstanceLabel,
+  leadPhotoByLeadId,
+  applyLeadPhoto,
   type AuthorizedConversation,
   type UnifiedHistoryMessage,
 } from '../unifiedInbox'
@@ -176,5 +180,33 @@ describe('historySourceLabel', () => {
     expect(replyMessageIdForSend({ id: 'm1', conversation_id: 'uaz' }, 'uaz')).toBe('m1')
     expect(replyMessageIdForSend({ id: 'meta-1', conversation_id: 'meta' }, 'uaz')).toBeUndefined()
     expect(replyMessageIdForSend({ id: 'm2', conversation_id: 'uaz-b' }, 'uaz')).toBeUndefined()
+  })
+})
+
+describe('rótulos e fotos do lead', () => {
+  const labels = { 'uaz-inst': 'Loja', 'meta-inst': 'Comercial', 'dup': 'Loja', generic: 'uazapi' }
+
+  it('lista nomes reais sem duplicar e omite provider genérico ou UUID', () => {
+    expect(metaInstanceLabelName({ display_name: 'Loja Centro', verified_name: 'Outro' })).toBe('Loja Centro')
+    expect(metaInstanceLabelName({ display_name: 'meta', verified_name: 'Comercial' })).toBe('Comercial')
+    expect(metaInstanceLabelName({ display_name: '0471366b-e3ad-4289-9fe3-24d0b012efcd', verified_name: 'Comercial' })).toBe('Comercial')
+    expect(metaInstanceLabelName({ display_name: 'uazapi', verified_name: 'whatsapp' })).toBeNull()
+    expect(groupInstanceLabel(['uaz-inst', 'meta-inst', 'dup', 'generic', 'ausente'], labels)).toBe('Loja · Comercial')
+    expect(groupInstanceLabel(['ausente'], labels)).toBeUndefined()
+  })
+
+  it('reaproveita a foto do mesmo lead e isola a empresa', () => {
+    const rows = [
+      { company_id: 'company-1', lead_id: 40861, profile_picture_url: 'https://cdn.example/lead.jpg' },
+      { company_id: 'company-1', lead_id: 40861, profile_picture_url: 'https://cdn.example/outra.jpg' },
+      { company_id: 'company-2', lead_id: 40861, profile_picture_url: 'https://cdn.example/outra-empresa.jpg' },
+      { company_id: 'company-1', lead_id: null, profile_picture_url: 'https://cdn.example/telefone.jpg' },
+    ]
+    const photos = leadPhotoByLeadId(rows, 'company-1')
+    expect(photos.get(40861)).toBe('https://cdn.example/lead.jpg')
+    expect(leadPhotoByLeadId(rows, 'company-2').get(40861)).toBe('https://cdn.example/outra-empresa.jpg')
+    expect(applyLeadPhoto({ lead_id: 40861, profile_picture_url: null }, photos).profile_picture_url).toBe('https://cdn.example/lead.jpg')
+    expect(applyLeadPhoto({ lead_id: null, profile_picture_url: null, wa_id: '5511999198369' }, photos).profile_picture_url).toBeNull()
+    expect(leadPhotoByLeadId([], 'company-1').size).toBe(0)
   })
 })

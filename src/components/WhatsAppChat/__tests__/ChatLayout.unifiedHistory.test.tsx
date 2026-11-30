@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { UnifiedGroup } from '../../../services/chat/unifiedInbox'
 
-const companyId = '3cbe5c11-d834-40d1-b1cf-425e6377f099'
+const listState = vi.hoisted(() => ({
+  selectedInstance: 'uaz-inst',
+  companyId: '3cbe5c11-d834-40d1-b1cf-425e6377f099',
+}))
+const companyId = listState.companyId
 const leadGroup: UnifiedGroup = {
   key: `lead:${companyId}:40861`,
   companyId,
@@ -48,13 +52,15 @@ vi.mock('../../../hooks/chat/useChatData', () => ({
     instances: [{ id: 'uaz-inst', instance_name: 'Uaz', phone_number: '1', status: 'connected', assigned_user_id: null, available_to_all: true }],
     conversations: [{
       id: 'uaz-40861',
+      company_id: listState.companyId,
       instance_id: 'uaz-inst',
       lead_id: 40861,
       contact_name: 'Contato',
       contact_phone: '5511999198369',
+      profile_picture_url: 'https://cdn.example/lead.jpg',
       is_lead_over_plan: false,
     }],
-    selectedInstance: 'uaz-inst',
+    selectedInstance: listState.selectedInstance,
     selectedConversation: null,
     filter: { type: 'all' },
     instancesLoading: false,
@@ -70,7 +76,7 @@ vi.mock('../../../hooks/chat/useChatData', () => ({
 }))
 vi.mock('../../../hooks/useMetaWhatsAppInstances', () => ({
   useMetaWhatsAppInstances: () => ({
-    instances: [{ id: 'meta-inst', display_name: 'Meta', phone_number: '2', verified_name: 'Meta', status: 'connected' }],
+    instances: [{ id: 'meta-inst', display_name: 'Meta', phone_number: '2', verified_name: 'Comercial', status: 'connected' }],
     loading: false,
     error: null,
     refresh: vi.fn(),
@@ -136,13 +142,15 @@ vi.mock('../ConversationSidebar/ConversationSidebar', () => ({
     selectedInstance: string
     selectedConversation?: string
     serverSearch: boolean
-    conversations: Array<{ id: string }>
+    conversations: Array<{ id: string; instance_name?: string; profile_picture_url?: string }>
     onSelectConversation: (id: string) => void
   }) => (
     <div>
       <span data-testid="list-instance">{props.selectedInstance}</span>
       <span data-testid="selected-row">{props.selectedConversation ?? ''}</span>
       <span data-testid="server-search">{String(props.serverSearch)}</span>
+      <span data-testid="list-badge">{props.conversations.map((item) => item.instance_name ?? '').join('|')}</span>
+      <span data-testid="list-photo">{props.conversations.map((item) => item.profile_picture_url ?? '').join('|')}</span>
       <button type="button" onClick={() => props.onSelectConversation(props.conversations[0].id)}>abrir-filtrada</button>
     </div>
   ),
@@ -160,9 +168,9 @@ vi.mock('../LeadPanel/LeadPanel', () => ({
   ),
 }))
 vi.mock('../ChatArea/ChatArea', () => ({
-  ChatArea: (props: { composerOnly?: boolean; conversationId: string; chrome?: string; contactHint?: { name?: string } }) => (
+  ChatArea: (props: { composerOnly?: boolean; conversationId: string; chrome?: string; contactHint?: { name?: string; photo?: string | null } }) => (
     props.chrome === 'header'
-      ? <div data-testid="chat-header">{props.contactHint?.name}</div>
+      ? <div data-testid="chat-header">{props.contactHint?.name}|{props.contactHint?.photo ?? ''}</div>
       : <div data-testid="composer">uazapi:{props.conversationId}:{String(props.composerOnly)}</div>
   ),
   MessageBubble: ({ message }: { message: { content?: string } }) => <div>{message.content}</div>,
@@ -201,7 +209,9 @@ import { ChatLayout } from '../ChatLayout'
 
 describe('ChatLayout histórico unificado', () => {
   beforeEach(() => {
+    cleanup()
     localStorage.setItem('chat_channel_user-1', 'whatsapp')
+    listState.selectedInstance = 'uaz-inst'
   })
 
   it('mantém o histórico ao trocar o destino depois de abrir pelo filtro da instância', async () => {
@@ -215,11 +225,11 @@ describe('ChatLayout histórico unificado', () => {
     expect(await screen.findByText('ola-uaz')).toBeTruthy()
     expect(screen.getByText('ola-meta')).toBeTruthy()
     const history = screen.getByTestId('unified-history')
-    expect(screen.getByTestId('chat-header').textContent).toBe('Contato')
+    expect(screen.getByTestId('chat-header').textContent).toBe('Contato|https://cdn.example/lead.jpg')
     expect(screen.getByTestId('composer').textContent).toBe('uazapi:uaz-40861:true')
     expect(screen.getByTestId('selected-row').textContent).toBe('uaz-40861')
     expect((await screen.findAllByText('Loja')).length).toBeGreaterThan(0)
-    expect((await screen.findAllByText('Meta')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('Comercial')).length).toBeGreaterThan(0)
 
     fireEvent.click(screen.getByRole('button', { name: 'trocar-destino' }))
 
@@ -227,10 +237,21 @@ describe('ChatLayout histórico unificado', () => {
     expect(screen.getByText('ola-uaz')).toBeTruthy()
     expect(screen.getByText('ola-meta')).toBeTruthy()
     expect(screen.getByTestId('composer').textContent).toBe('meta:meta-40861:true')
-    expect(screen.getByTestId('chat-header').textContent).toBe('Contato')
+    expect(screen.getByTestId('chat-header').textContent).toBe('Contato|https://cdn.example/lead.jpg')
     expect(screen.getByTestId('list-instance').textContent).toBe('uaz-inst')
     expect(screen.getByTestId('selected-row').textContent).toBe('uaz-40861')
     expect((await screen.findAllByText('Loja')).length).toBeGreaterThan(0)
-    expect((await screen.findAllByText('Meta')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('Comercial')).length).toBeGreaterThan(0)
+  })
+
+  it('substitui o badge genérico pelos nomes reais e reaproveita a foto do lead', async () => {
+    listState.selectedInstance = 'all'
+    render(<ChatLayout companyId={companyId} userId="user-1" />)
+
+    expect(await screen.findByTestId('list-badge')).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.getByTestId('list-badge').textContent).toBe('Comercial · Loja')
+    })
+    expect(screen.getByTestId('list-photo').textContent).toBe('https://cdn.example/lead.jpg')
   })
 })

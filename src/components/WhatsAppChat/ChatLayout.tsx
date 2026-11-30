@@ -24,7 +24,7 @@ import { LockedChatPanel } from './LockedChatPanel'
 import { InstagramMainArea, InstagramRightPanel } from './InstagramAreaRenderer'
 import { MetaChatArea } from './MetaChatArea/MetaChatArea'
 import { UnifiedChatPane, type SendDestination } from './UnifiedHistory/UnifiedHistory'
-import { listedConversationId } from '../../services/chat/unifiedInbox'
+import { listedConversationId, groupInstanceLabel, leadPhotoByLeadId, applyLeadPhoto } from '../../services/chat/unifiedInbox'
 import type { ChatConversation, ChatLayoutProps } from '../../types/whatsapp-chat'
 import type { ChatChannel } from '../../types/instagram-chat'
 import type { InstagramCommentsFilter } from '../../types/instagram-comments'
@@ -157,6 +157,10 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
   })
   const hasMeta = metaInstances.instances.length > 0
   const instanceLabels = useInstanceLabels(companyId, metaInstances.instances)
+  const leadPhotos = useMemo(
+    () => leadPhotoByLeadId(chatData.conversations, companyId),
+    [chatData.conversations, companyId],
+  )
   const unifiedList = selectedChannel === 'whatsapp' && hasMeta && selectedWAInstance.id === 'all'
   const unifiedInbox = useUnifiedInbox(
     selectedChannel === 'whatsapp' && hasMeta,
@@ -308,7 +312,7 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
   }, [companyId, rememberGroup])
 
   const metaSidebarData: MetaSidebarData = useMemo(() => ({
-    conversations:          metaChatData.conversations,
+    conversations:          metaChatData.conversations.map((row) => applyLeadPhoto(row, leadPhotos)),
     selectedConversationId: listedConversationId(openGroup, {
       unified: false,
       provider: 'meta',
@@ -323,6 +327,7 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
     onRefresh:              metaChatData.refresh,
   }), [
     metaChatData.conversations,
+    leadPhotos,
     metaChatData.selectedConversationId,
     metaChatData.loading,
     metaChatData.error,
@@ -506,7 +511,7 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
             companyId={companyId}
             userId={userId}
             instances={unifiedInstances}
-            conversations={unifiedList ? unifiedInbox.groups.map(toUnifiedSidebarRow) : chatData.conversations}
+            conversations={unifiedList ? unifiedInbox.groups.map((group) => toUnifiedSidebarRow(group, instanceLabels, leadPhotos)) : chatData.conversations}
             selectedInstance={selectedWAInstance.id}
             selectedConversation={hasMeta
               ? listedConversationId(openGroup, {
@@ -554,6 +559,7 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
             group={openGroup}
             sendTarget={sendTarget}
             instanceLabels={instanceLabels}
+            leadPhoto={openGroup.leadId != null && openGroup.leadId > 0 ? leadPhotos.get(openGroup.leadId) ?? null : null}
           />
         ) : selectedWAInstance.provider === 'meta' ? (
           /* MVP3C.4 — MetaChatArea read-only.
@@ -694,15 +700,21 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
   )
 }
 
-function toUnifiedSidebarRow(group: UnifiedGroup): ChatConversation {
+function toUnifiedSidebarRow(
+  group: UnifiedGroup,
+  labels: Record<string, string>,
+  photos: Map<number, string>,
+): ChatConversation {
   const activity = group.activityAt ? new Date(group.activityAt) : new Date()
+  const leadId = group.leadId != null && group.leadId > 0 ? group.leadId : undefined
   return {
     id: group.key,
     company_id: group.companyId,
     instance_id: group.conversations[0]?.instanceId || '',
     contact_phone: group.phone,
     contact_name: group.title,
-    lead_id: group.leadId ?? undefined,
+    lead_id: leadId,
+    profile_picture_url: leadId ? photos.get(leadId) : undefined,
     last_message_content: group.preview,
     last_message_at: group.activityAt ? activity : undefined,
     unread_count: group.unreadCount,
@@ -710,7 +722,7 @@ function toUnifiedSidebarRow(group: UnifiedGroup): ChatConversation {
       ? { id: group.conversations[0].assignedTo, email: '' }
       : undefined,
     status: 'active',
-    instance_name: group.providers.join(' · '),
+    instance_name: groupInstanceLabel(group.conversations.map((conversation) => conversation.instanceId), labels),
     created_at: activity,
     updated_at: activity,
   }
@@ -737,6 +749,10 @@ export const ChatLayoutMobile: React.FC<ChatLayoutProps> = ({
   const metaInstances = useMetaWhatsAppInstances(companyId)
   const hasMeta = metaInstances.instances.length > 0
   const instanceLabels = useInstanceLabels(companyId, metaInstances.instances)
+  const leadPhotos = useMemo(
+    () => leadPhotoByLeadId(chatData.conversations, companyId),
+    [chatData.conversations, companyId],
+  )
   const [selectedWAInstance, setSelectedWAInstance] = useState<SelectedWhatsAppInstance>(() => {
     const initial = chatData.selectedInstance
     if (!initial || initial === 'all') return { provider: undefined, id: 'all' }
@@ -948,7 +964,7 @@ export const ChatLayoutMobile: React.FC<ChatLayoutProps> = ({
             companyId={companyId}
             userId={userId}
             instances={hasMeta ? unifiedInstances : chatData.instances}
-            conversations={unifiedList ? unifiedInbox.groups.map(toUnifiedSidebarRow) : chatData.conversations}
+            conversations={unifiedList ? unifiedInbox.groups.map((group) => toUnifiedSidebarRow(group, instanceLabels, leadPhotos)) : chatData.conversations}
             selectedInstance={hasMeta ? selectedWAInstance.id : chatData.selectedInstance}
             selectedConversation={hasMeta
               ? listedConversationId(openGroup, {
@@ -971,7 +987,7 @@ export const ChatLayoutMobile: React.FC<ChatLayoutProps> = ({
             onSearchTermChange={hasMeta ? setInboxSearch : undefined}
             listNotice={unifiedList ? (unifiedInbox.error ?? undefined) : undefined}
             metaData={hasMeta && selectedWAInstance.provider === 'meta' ? {
-              conversations: metaChatData.conversations,
+              conversations: metaChatData.conversations.map((row) => applyLeadPhoto(row, leadPhotos)),
               selectedConversationId: listedConversationId(openGroup, {
                 unified: false,
                 provider: 'meta',
@@ -992,7 +1008,7 @@ export const ChatLayoutMobile: React.FC<ChatLayoutProps> = ({
           lockedConversation && !hasMeta
             ? <LockedChatPanel contactName={lockedConversation.contact_name} />
             : hasMeta && openGroup && sendTarget
-              ? <UnifiedChatPane companyId={companyId} userId={userId} group={openGroup} sendTarget={sendTarget} instanceLabels={instanceLabels} />
+              ? <UnifiedChatPane companyId={companyId} userId={userId} group={openGroup} sendTarget={sendTarget} instanceLabels={instanceLabels} leadPhoto={openGroup.leadId != null && openGroup.leadId > 0 ? leadPhotos.get(openGroup.leadId) ?? null : null} />
               : chatData.selectedConversation
                 ? <ChatArea conversationId={chatData.selectedConversation} companyId={companyId} userId={userId} />
                 : null

@@ -812,11 +812,11 @@ const ConversationItem: React.FC<ConversationItemProps> = ({
                   {conversation.contact_name || t('conversationItem.leadNoName')}
                 </h4>
                 {/* Badge da Instância — só exibe em "Todas as instâncias" */}
-                {showInstanceBadge && conversation.instance_name && (
-                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-100 text-blue-800 flex-shrink-0 max-w-[90px] truncate">
-                    {conversation.instance_name}
+                {showInstanceBadge && conversation.instance_name?.split(' · ').filter(Boolean).map((name) => (
+                  <span key={name} className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-100 text-blue-800 flex-shrink-0 max-w-[90px] truncate">
+                    {name}
                   </span>
-                )}
+                ))}
                 {/* Badge Desconectada/Deletada */}
                 {(conversation as any).instance_status === 'disconnected' && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-yellow-100 text-yellow-800 flex-shrink-0">

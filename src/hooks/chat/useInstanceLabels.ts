@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { chatApi } from '../../services/chat/chatApi'
-import { buildInstanceLabels } from '../../services/chat/unifiedInbox'
+import { buildInstanceLabels, metaInstanceLabelName } from '../../services/chat/unifiedInbox'
 
 export function useInstanceLabels(
   companyId: string,
-  metaInstances: Array<{ id: string; display_name?: string | null }>,
+  metaInstances: Array<{ id: string; display_name?: string | null; verified_name?: string | null }>,
 ): Record<string, string> {
   const [uazapiNames, setUazapiNames] = useState<Array<{ id: string; name: string | null }>>([])
 
@@ -26,6 +26,9 @@ export function useInstanceLabels(
 
   return useMemo(() => buildInstanceLabels([
     ...uazapiNames,
-    ...metaInstances.map((instance) => ({ id: instance.id, name: instance.display_name })),
+    ...metaInstances.map((instance) => ({
+      id: instance.id,
+      name: metaInstanceLabelName(instance),
+    })),
   ]), [metaInstances, uazapiNames])
 }
