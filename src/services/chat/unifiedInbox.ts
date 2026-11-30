@@ -199,6 +199,17 @@ export function rowsFromInboxPayload(
   return { rows, cursor }
 }
 
+export function listedConversationId(
+  group: UnifiedGroup | null,
+  list: { unified: boolean; provider?: InboxProvider; instanceId?: string },
+): string | undefined {
+  if (!group) return undefined
+  if (list.unified || !list.provider || list.instanceId === 'all') return group.key
+  return group.conversations.find((conversation) => (
+    conversation.provider === list.provider && conversation.instanceId === list.instanceId
+  ))?.id
+}
+
 export function pageGroups(
   groups: UnifiedGroup[],
   offset: number,

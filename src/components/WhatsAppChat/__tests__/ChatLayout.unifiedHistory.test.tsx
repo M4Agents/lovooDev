@@ -134,12 +134,14 @@ vi.mock('../../../hooks/chat/useUnifiedInbox', async () => {
 vi.mock('../ConversationSidebar/ConversationSidebar', () => ({
   ConversationSidebar: (props: {
     selectedInstance: string
+    selectedConversation?: string
     serverSearch: boolean
     conversations: Array<{ id: string }>
     onSelectConversation: (id: string) => void
   }) => (
     <div>
       <span data-testid="list-instance">{props.selectedInstance}</span>
+      <span data-testid="selected-row">{props.selectedConversation ?? ''}</span>
       <span data-testid="server-search">{String(props.serverSearch)}</span>
       <button type="button" onClick={() => props.onSelectConversation(props.conversations[0].id)}>abrir-filtrada</button>
     </div>
@@ -214,6 +216,7 @@ describe('ChatLayout histórico unificado', () => {
     const history = screen.getByTestId('unified-history')
     expect(screen.getByTestId('chat-header').textContent).toBe('Contato')
     expect(screen.getByTestId('composer').textContent).toBe('uazapi:uaz-40861:true')
+    expect(screen.getByTestId('selected-row').textContent).toBe('uaz-40861')
 
     fireEvent.click(screen.getByRole('button', { name: 'trocar-destino' }))
 
@@ -223,5 +226,6 @@ describe('ChatLayout histórico unificado', () => {
     expect(screen.getByTestId('composer').textContent).toBe('meta:meta-40861:true')
     expect(screen.getByTestId('chat-header').textContent).toBe('Contato')
     expect(screen.getByTestId('list-instance').textContent).toBe('uaz-inst')
+    expect(screen.getByTestId('selected-row').textContent).toBe('uaz-40861')
   })
 })

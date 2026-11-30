@@ -23,7 +23,7 @@ import { LockedChatPanel } from './LockedChatPanel'
 import { InstagramMainArea, InstagramRightPanel } from './InstagramAreaRenderer'
 import { MetaChatArea } from './MetaChatArea/MetaChatArea'
 import { UnifiedChatPane, type SendDestination } from './UnifiedHistory/UnifiedHistory'
-import { buildInstanceLabels } from '../../services/chat/unifiedInbox'
+import { buildInstanceLabels, listedConversationId } from '../../services/chat/unifiedInbox'
 import type { ChatConversation, ChatLayoutProps } from '../../types/whatsapp-chat'
 import type { ChatChannel } from '../../types/instagram-chat'
 import type { InstagramCommentsFilter } from '../../types/instagram-comments'
@@ -314,7 +314,11 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
 
   const metaSidebarData: MetaSidebarData = useMemo(() => ({
     conversations:          metaChatData.conversations,
-    selectedConversationId: sendTarget?.provider === 'meta' ? sendTarget.conversationId : metaChatData.selectedConversationId,
+    selectedConversationId: listedConversationId(openGroup, {
+      unified: false,
+      provider: 'meta',
+      instanceId: selectedWAInstance.id,
+    }),
     loading:                metaChatData.loading,
     error:                  metaChatData.error,
     onSelectConversation:   (id: string) => {
@@ -328,8 +332,9 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
     metaChatData.loading,
     metaChatData.error,
     metaChatData.refresh,
+    openGroup,
     openProviderConversation,
-    sendTarget,
+    selectedWAInstance.id,
   ])
 
   const metaConversationId = sendTarget?.provider === 'meta'
@@ -508,7 +513,13 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
             instances={unifiedInstances}
             conversations={unifiedList ? unifiedInbox.groups.map(toUnifiedSidebarRow) : chatData.conversations}
             selectedInstance={selectedWAInstance.id}
-            selectedConversation={unifiedList ? (openGroup?.key ?? undefined) : chatData.selectedConversation}
+            selectedConversation={hasMeta
+              ? listedConversationId(openGroup, {
+                unified: unifiedList,
+                provider: selectedWAInstance.provider,
+                instanceId: selectedWAInstance.id,
+              })
+              : chatData.selectedConversation}
             filter={chatData.filter}
             loading={unifiedList ? unifiedInbox.loading : chatData.conversationsLoading}
             onSelectInstance={handleSelectInstance}
@@ -950,7 +961,13 @@ export const ChatLayoutMobile: React.FC<ChatLayoutProps> = ({
             instances={hasMeta ? unifiedInstances : chatData.instances}
             conversations={unifiedList ? unifiedInbox.groups.map(toUnifiedSidebarRow) : chatData.conversations}
             selectedInstance={hasMeta ? selectedWAInstance.id : chatData.selectedInstance}
-            selectedConversation={unifiedList ? (openGroup?.key ?? undefined) : sendTarget?.provider === 'uazapi' ? sendTarget.conversationId : chatData.selectedConversation}
+            selectedConversation={hasMeta
+              ? listedConversationId(openGroup, {
+                unified: unifiedList,
+                provider: selectedWAInstance.provider,
+                instanceId: selectedWAInstance.id,
+              })
+              : chatData.selectedConversation}
             filter={chatData.filter}
             loading={unifiedList ? unifiedInbox.loading : selectedWAInstance.provider === 'meta' ? metaChatData.loading : chatData.conversationsLoading}
             onSelectInstance={hasMeta ? handleMobileInstance : chatData.setSelectedInstance}
@@ -966,7 +983,11 @@ export const ChatLayoutMobile: React.FC<ChatLayoutProps> = ({
             listNotice={unifiedList ? (unifiedInbox.error ?? undefined) : undefined}
             metaData={hasMeta && selectedWAInstance.provider === 'meta' ? {
               conversations: metaChatData.conversations,
-              selectedConversationId: sendTarget?.provider === 'meta' ? sendTarget.conversationId : metaChatData.selectedConversationId,
+              selectedConversationId: listedConversationId(openGroup, {
+                unified: false,
+                provider: 'meta',
+                instanceId: selectedWAInstance.id,
+              }),
               loading: metaChatData.loading,
               error: metaChatData.error,
               onSelectConversation: (id: string) => {

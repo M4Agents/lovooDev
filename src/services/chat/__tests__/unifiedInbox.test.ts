@@ -7,6 +7,7 @@ import {
   rowsFromInboxPayload,
   takeHistoryPage,
   historySourceLabel,
+  listedConversationId,
   canQuoteOnDestination,
   replyMessageIdForSend,
   buildInstanceLabels,
@@ -123,6 +124,21 @@ describe('takeHistoryPage', () => {
     expect(second.page.map((item) => item.id)).toEqual(['3'])
     expect(second.page.every((item) => isBeforeCursor(item, cursor))).toBe(true)
     expect(second.page.some((item) => item.id === first.page[1].id)).toBe(false)
+  })
+})
+
+describe('listedConversationId', () => {
+  const group = {
+    key: 'lead:company-1:40861',
+    conversations: [
+      { provider: 'uazapi' as const, id: 'uaz-40861', instanceId: 'uaz-inst' },
+      { provider: 'meta' as const, id: 'meta-40861', instanceId: 'meta-inst' },
+    ],
+  }
+  it('usa a chave do grupo em Todos e o id da instância no filtro', () => {
+    expect(listedConversationId(group as never, { unified: true })).toBe('lead:company-1:40861')
+    expect(listedConversationId(group as never, { unified: false, provider: 'uazapi', instanceId: 'uaz-inst' })).toBe('uaz-40861')
+    expect(listedConversationId(group as never, { unified: false, provider: 'meta', instanceId: 'meta-inst' })).toBe('meta-40861')
   })
 })
 
