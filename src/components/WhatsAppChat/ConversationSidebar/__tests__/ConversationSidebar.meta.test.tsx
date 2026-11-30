@@ -276,13 +276,10 @@ describe('ConversationSidebar — MVP3C.3 modo Meta', () => {
     expect(screen.queryByText('João Silva')).toBeNull()
   })
 
-  it('CS-15: filtros Uazapi ocultos em modo Meta', () => {
+  it('CS-15: abas atribuída e não atribuída aparecem na instância Meta', () => {
     renderMetaSidebar()
-    // Os filtros Uazapi ("all", "unread", "assigned", "unassigned") são renderizados
-    // como chips com as chaves i18n. Com i18n mockado, a key é retornada diretamente.
-    // Em modo Meta, eles são omitidos pelo {!isMetaActive && ...}
-    expect(screen.queryByText('sidebar.filters.assigned')).toBeNull()
-    expect(screen.queryByText('sidebar.filters.unassigned')).toBeNull()
+    expect(screen.getByText('sidebar.filters.assigned')).toBeTruthy()
+    expect(screen.getByText('sidebar.filters.unassigned')).toBeTruthy()
   })
 
   // ── CS-19..CS-23: Avatar por foto real (MVP3F.3) ─────────────────────────

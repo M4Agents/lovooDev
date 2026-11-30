@@ -100,7 +100,11 @@ function replaceConversationRow(
 
 export function useMetaChatData(
   companyId:          string | undefined,
-  selectedInstanceId: string | undefined
+  selectedInstanceId: string | undefined,
+  listQuery?: {
+    filter?: 'all' | 'unread' | 'assigned' | 'unassigned'
+    search?: string
+  },
 ): UseMetaChatDataResult {
   const [conversations,          setConversations]          = useState<MetaChatConversation[]>([])
   const [loading,                setLoading]                = useState(false)
@@ -171,7 +175,11 @@ export function useMetaChatData(
     const currentNormalFetch = silent ? -1 : ++normalFetchCountRef.current
 
     metaWhatsAppApi
-      .getConversations(companyId, { instanceId: selectedInstanceId })
+      .getConversations(companyId, {
+        instanceId: selectedInstanceId,
+        filter: listQuery?.filter,
+        search: listQuery?.search,
+      })
       .then((result) => {
         if (!mountedRef.current)                      return  // desmontado
         if (currentFetch !== fetchCountRef.current)   return  // stale — fetch mais recente ganhou
@@ -206,7 +214,7 @@ export function useMetaChatData(
           setLoading(false)
         }
       })
-  }, [companyId, selectedInstanceId])
+  }, [companyId, listQuery?.filter, listQuery?.search, selectedInstanceId])
 
   // ── Wrappers públicos / internos ───────────────────────────────────────────
 

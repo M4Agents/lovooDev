@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest'
+import {
+  groupAuthorizedConversations,
+  isBeforeCursor,
+  pageGroups,
+  rowsFromInboxPayload,
+  takeHistoryPage,
+  type AuthorizedConversation,
+  type UnifiedHistoryMessage,
+} from '../unifiedInbox'
+
+const company = 'company-1'
+
+function row(partial: Partial<AuthorizedConversation> & Pick<AuthorizedConversation, 'provider' | 'id'>): AuthorizedConversation {
+  return {
+    companyId: company,
+    instanceId: 'inst',
+    leadId: null,
+    unreadCount: 0,
+    ...partial,
+  }
+}
+
+function message(partial: Partial<UnifiedHistoryMessage> & Pick<UnifiedHistoryMessage, 'provider' | 'id' | 'at'>): UnifiedHistoryMessage {
+  return {
+    conversationId: 'c',
+    instanceId: 'inst-original',
+    direction: 'inbound',
+    text: '',
+    mediaUrl: null,
+    ...partial,
+  }
+}
+
+describe('groupAuthorizedConversations', () => {
+  it('agrupa o mesmo lead dos dois provedores e soma só as não lidas recebidas', () => {
+    const groups = groupAuthorizedConversations(company, [
+      row({ provider: 'uazapi', id: 'u1', leadId: 10, unreadCount: 2, activityAt: '2026-11-01T00:00:00.000Z', preview: 'antiga', contactName: 'Ana' }),
+      row({ provider: 'meta', id: 'm1', leadId: 10, unreadCount: 1, activityAt: '2026-11-02T00:00:00.000Z', preview: 'nova', instanceId: 'meta-inst' }),
+    ])
+
+    expect(groups).toHaveLength(1)
+    expect(groups[0].key).toBe(`lead:${company}:10`)
+    expect(groups[0].unreadCount).toBe(3)
+    expect(groups[0].preview).toBe('nova')
+    expect(groups[0].providers).toEqual(['meta', 'uazapi'])
+    expect(groups[0].conversations.map((item) => item.instanceId)).toEqual(['meta-inst', 'inst'])
+  })
+
+  it('mantém conversa sem lead separada e ignora outra empresa', () => {
+    const groups = groupAuthorizedConversations(company, [
+      row({ provider: 'uazapi', id: 'solta', leadId: null, contactPhone: '5511' }),
+      row({ provider: 'meta', id: 'outra', companyId: 'company-2', leadId: 10 }),
+    ])
+
+    expect(groups.map((group) => group.key)).toEqual(['conv:uazapi:solta'])
+  })
+
+  it('pagina sem duplicar nem perder grupos', () => {
+    const groups = groupAuthorizedConversations(company, [
+      row({ provider: 'uazapi', id: 'a', activityAt: '2026-11-03T00:00:00.000Z' }),
+      row({ provider: 'meta', id: 'b', activityAt: '2026-11-02T00:00:00.000Z' }),
+      row({ provider: 'uazapi', id: 'c', activityAt: '2026-11-01T00:00:00.000Z' }),
+    ])
+    const first = pageGroups(groups, 0, 2)
+    const second = pageGroups(groups, 2, 2)
+    const keys = [...first.page, ...second.page].map((group) => group.key)
+
+    expect(first.hasMore).toBe(true)
+    expect(second.hasMore).toBe(false)
+    expect(new Set(keys).size).toBe(3)
+    expect(keys).toEqual(groups.map((group) => group.key))
+  })
+
+  it('descarta conversa de outra empresa vinda do payload', () => {
+    const parsed = rowsFromInboxPayload(company, {
+      groups: [{
+        key: 'conv:meta:m1',
+        activity_at: '2026-11-02T00:00:00.000Z',
+        conversations: [
+          { provider: 'meta', id: 'm1', company_id: company, instance_id: 'i', unread_count: 1 },
+          { provider: 'uazapi', id: 'x', company_id: 'outra', instance_id: 'i', unread_count: 4 },
+        ],
+      }],
+    })
+    expect(parsed.rows.map((row) => row.id)).toEqual(['m1'])
+    expect(parsed.cursor?.key).toBe('conv:meta:m1')
+  })
+})
+
+describe('takeHistoryPage', () => {
+  it('ordena, identifica a instância original e não repete a página seguinte', () => {
+    const messages = [
+      message({ provider: 'uazapi', id: '1', at: '2026-11-02T00:00:00.000Z', instanceId: 'uaz-a', text: 'uaz' }),
+      message({ provider: 'meta', id: '2', at: '2026-11-03T00:00:00.000Z', instanceId: 'meta-b', text: 'meta' }),
+      message({ provider: 'meta', id: '2', at: '2026-11-03T00:00:00.000Z', instanceId: 'meta-b' }),
+      message({ provider: 'uazapi', id: '3', at: '2026-11-01T00:00:00.000Z', instanceId: 'uaz-antiga' }),
+    ]
+    const first = takeHistoryPage(messages, 2)
+    const cursor = { at: first.page[1].at, provider: first.page[1].provider, id: first.page[1].id }
+    const second = takeHistoryPage(messages, 2, cursor)
+
+    expect(first.page.map((item) => item.instanceId)).toEqual(['meta-b', 'uaz-a'])
+    expect(first.hasMore).toBe(true)
+    expect(second.page.map((item) => item.id)).toEqual(['3'])
+    expect(second.page.every((item) => isBeforeCursor(item, cursor))).toBe(true)
+    expect(second.page.some((item) => item.id === first.page[1].id)).toBe(false)
+  })
+})

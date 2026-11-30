@@ -180,6 +180,7 @@ export interface MetaChatConversation {
   created_at:           string
   updated_at:           string
   lead_id:              number | null
+  assigned_to?:         string | null
   // Foto do contato — enriquecida pelo backend via chat_contacts (MVP3F).
   // null quando não há correspondência por telefone na mesma company.
   profile_picture_url:  string | null

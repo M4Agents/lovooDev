@@ -14,6 +14,7 @@ import { OpportunitiesSection } from './OpportunitiesSection'
 import { InstanceSelector } from '../InstanceSelector'
 import { UserSelector } from '../UserSelector'
 import { supabase } from '../../../lib/supabase'
+import { ensureCrossProviderConversation, resolveOutboundAction } from '../../../services/chat/outboundSwitch'
 import type { Lead } from '../../../lib/supabase'
 import { useLeadPermissions } from '../../../hooks/useLeadPermissions'
 import { useAuth } from '../../../contexts/AuthContext'
@@ -31,7 +32,8 @@ import type {
   ChatScheduledMessage, 
   LeadPanelProps,
   ContactInfoForm,
-  ScheduleMessageForm
+  ScheduleMessageForm,
+  OutboundTarget,
 } from '../../../types/whatsapp-chat'
 import type { AssociatedLeadSnapshot, ChannelCrmAdapter, ChannelCrmCapabilities } from '../../../types/channel-crm-adapter'
 import type { LeadActivity } from '../../../types/calendar'
@@ -108,7 +110,9 @@ export const LeadPanel: React.FC<LeadPanelProps> = ({
   companyId,
   userId,
   onLeadSaved,
-  adapter
+  adapter,
+  outboundTargets,
+  onOutboundConversation,
 }) => {
   const { t } = useTranslation('chat')
   const [contact, setContact] = useState<ChatContact | null>(null)
@@ -417,6 +421,9 @@ export const LeadPanel: React.FC<LeadPanelProps> = ({
             associatedLeadId={associatedLead?.id ?? null}
             associatedLeadResponsibleUserId={associatedLead?.responsible_user_id ?? null}
             capabilities={resolvedAdapter.capabilities}
+            sourceProvider={resolvedAdapter.channel}
+            outboundTargets={outboundTargets}
+            onOutboundConversation={onOutboundConversation}
           />
           </>
         ) : activeTab === 'schedule' ? (
@@ -566,6 +573,13 @@ interface ContactInfoProps {
   /** responsible_user_id do lead no banco. Necessário para não sobrescrever com null no modal. */
   associatedLeadResponsibleUserId?: string | null
   capabilities: ChannelCrmCapabilities
+  sourceProvider?: 'uazapi' | 'meta'
+  outboundTargets?: OutboundTarget[]
+  onOutboundConversation?: (target: {
+    provider: 'uazapi' | 'meta'
+    conversationId: string
+    instanceId: string
+  }) => void
 }
 
 const ContactInfo: React.FC<ContactInfoProps> = ({
@@ -577,7 +591,10 @@ const ContactInfo: React.FC<ContactInfoProps> = ({
   averageResponseTime,
   associatedLeadId,
   associatedLeadResponsibleUserId,
-  capabilities
+  capabilities,
+  sourceProvider = 'uazapi',
+  outboundTargets,
+  onOutboundConversation,
 }) => {
   const { t } = useTranslation('chat')
   const [editing, setEditing] = useState(false)
@@ -639,6 +656,12 @@ const ContactInfo: React.FC<ContactInfoProps> = ({
 
   // Carregar instâncias disponíveis
   useEffect(() => {
+    if (outboundTargets) {
+      setAvailableInstances(outboundTargets)
+      setSelectedInstanceId(conversation?.instance_id || outboundTargets[0]?.id || '')
+      setLoadingInstances(false)
+      return
+    }
     const loadInstances = async () => {
       if (!capabilities.canChangeConversationInstance || !companyId) return
       
@@ -671,7 +694,7 @@ const ContactInfo: React.FC<ContactInfoProps> = ({
     }
     
     loadInstances()
-  }, [capabilities.canChangeConversationInstance, companyId, conversation?.instance_id, isRestrictedSeller, user?.id])
+  }, [outboundTargets, capabilities.canChangeConversationInstance, companyId, conversation?.instance_id, isRestrictedSeller, user?.id])
 
   // Carregar usuários da empresa para atribuição de responsável
   // Usa get_assignable_users (acessível a qualquer membro ativo, incluindo manager/seller)
@@ -791,7 +814,7 @@ const ContactInfo: React.FC<ContactInfoProps> = ({
 
   // Função para trocar instância
   const handleChangeInstance = async (e: React.ChangeEvent<HTMLSelectElement>) => {
-    if (!capabilities.canChangeConversationInstance) return
+    if (!capabilities.canChangeConversationInstance && !outboundTargets?.length) return
     const newInstanceId = e.target.value
     
     if (!conversation?.id || !companyId) return
@@ -805,16 +828,51 @@ const ContactInfo: React.FC<ContactInfoProps> = ({
     // Buscar nome da nova instância
     const newInstance = availableInstances.find(i => i.id === newInstanceId)
     if (!newInstance) return
-    
-    // Confirmar mudança inicial
+
+    const action = resolveOutboundAction(
+      sourceProvider,
+      newInstance.provider ?? 'uazapi',
+      capabilities.canChangeConversationInstance,
+    )
+    if (action === 'ignore') return
+
     const confirmed = window.confirm(
       t('leadPanel.contact.confirmChangeInstance', { name: newInstance.instance_name })
     )
-    
-    if (!confirmed) {
+    if (!confirmed) return
+
+    if (action === 'ensure') {
+      try {
+        setChangingInstance(true)
+        const { data: { session } } = await supabase.auth.getSession()
+        if (!session?.access_token) throw new Error('forbidden')
+        const targetProvider = newInstance.provider ?? 'uazapi'
+        const ensured = await ensureCrossProviderConversation({
+          companyId,
+          sourceProvider,
+          sourceConversationId: conversation.id,
+          targetProvider,
+          targetInstanceId: newInstanceId,
+          accessToken: session.access_token,
+        })
+        if (!ensured.ok) {
+          alert(ensured.error === 'conflict'
+            ? 'A conversa destino já está vinculada a outro lead.'
+            : 'Não foi possível abrir a conversa nesta instância.')
+          setSelectedInstanceId(conversation.instance_id)
+          return
+        }
+        setSelectedInstanceId(ensured.target.instanceId)
+        onOutboundConversation?.(ensured.target)
+      } catch {
+        alert('Não foi possível abrir a conversa nesta instância.')
+        setSelectedInstanceId(conversation.instance_id)
+      } finally {
+        setChangingInstance(false)
+      }
       return
     }
-    
+
     try {
       setChangingInstance(true)
       
@@ -1072,7 +1130,7 @@ const ContactInfo: React.FC<ContactInfoProps> = ({
           )}
         </div>
 
-        {capabilities.canChangeConversationInstance && (
+        { (outboundTargets ? outboundTargets.length > 0 : capabilities.canChangeConversationInstance) && (
         <div className="space-y-2">
           <label className="text-xs font-medium text-gray-500 uppercase tracking-wide flex items-center gap-2">
             <img src="/images/emails/wpp.png" alt="WhatsApp" className="w-4 h-4" />

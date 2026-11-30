@@ -621,7 +621,9 @@ export function MetaChatArea({ companyId, conversationId, conversation }: MetaCh
     if (sendingRef.current || !sessionOpen || !conversation?.instance_id || !text.trim()) return
 
     const textToSend = text
-    const genAtSend  = sendGenRef.current
+    const genAtSend = sendGenRef.current
+    const targetConversationId = conversationId
+    const targetInstanceId = conversation.instance_id
 
     sendingRef.current = true
     setIsSending(true)
@@ -633,8 +635,8 @@ export function MetaChatArea({ companyId, conversationId, conversation }: MetaCh
     try {
       await metaWhatsAppApi.sendMessage(
         companyId,
-        conversation.instance_id,
-        conversationId,
+        targetInstanceId,
+        targetConversationId,
         textToSend,
       )
       success = true
@@ -675,10 +677,10 @@ export function MetaChatArea({ companyId, conversationId, conversation }: MetaCh
   ) => {
     if (sendingRef.current || !conversation?.instance_id) return
 
-    // Snapshot antes do primeiro await — protege contra stale state.
     const pickerIdSnapshot = headerPickerId
-
     const genAtSend = sendGenRef.current
+    const targetConversationId = conversationId
+    const targetInstanceId = conversation.instance_id
 
     // sendingRef ANTES de setIsSending para que re-render já encontre o guard.
     sendingRef.current = true
@@ -712,8 +714,8 @@ export function MetaChatArea({ companyId, conversationId, conversation }: MetaCh
       // to/wa_id/waba_id/phone_number_id NUNCA enviados pelo frontend.
       await metaWhatsAppApi.sendTemplate(
         companyId,
-        conversation.instance_id,
-        conversationId,
+        targetInstanceId,
+        targetConversationId,
         template.name,
         template.language,
         parameterValues,

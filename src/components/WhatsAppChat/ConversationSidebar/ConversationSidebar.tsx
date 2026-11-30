@@ -94,8 +94,12 @@ interface ConversationSidebarProps {
   igCommentsData?: UseInstagramCommentsDataReturn
   /** MVP3C.3 — Dados das conversas Meta (opcional; presente somente quando Meta ativo) */
   metaData?: MetaSidebarData
-  /** MVP3C.3 — Provider da instância selecionada; evita lookup por ID */
+  /** Provider da instância selecionada; evita lookup por ID */
   selectedProvider?: WhatsAppProvider
+  localSearchOnly?: boolean
+  serverSearch?: boolean
+  onSearchTermChange?: (term: string) => void
+  listNotice?: string
 }
 
 // =====================================================
@@ -124,6 +128,10 @@ export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
   igCommentsData,
   metaData,
   selectedProvider,
+  localSearchOnly = false,
+  serverSearch = false,
+  onSearchTermChange,
+  listNotice,
 }) => {
   const { t } = useTranslation('chat')
   const [searchTerm, setSearchTerm] = useState('')
@@ -158,13 +166,26 @@ export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
         { key: 'pending'  as const, label: t('instagram.comments.tabPending'),  count: comments.filter(c => c.status === 'pending').length },
       ]
     }
+    if (isMetaActive && metaData) {
+      const rows = metaData.conversations
+      return [
+        { key: 'all' as const, label: t('sidebar.filters.all'), count: rows.length },
+        { key: 'unread' as const, label: t('sidebar.filters.unread'), count: rows.filter(row => row.unread_count > 0).length },
+        { key: 'assigned' as const, label: t('sidebar.filters.assigned'), count: rows.filter(row => row.assigned_to).length },
+        { key: 'unassigned' as const, label: t('sidebar.filters.unassigned'), count: rows.filter(row => !row.assigned_to).length },
+      ]
+    }
     return [
       { key: 'all' as const,        label: t('sidebar.filters.all'),        count: conversations.length },
       { key: 'unread' as const,     label: t('sidebar.filters.unread'),     count: conversations.filter(c => c.unread_count > 0).length },
       { key: 'assigned' as const,   label: t('sidebar.filters.assigned'),   count: conversations.filter(c => c.assigned_to).length },
       { key: 'unassigned' as const, label: t('sidebar.filters.unassigned'), count: conversations.filter(c => !c.assigned_to).length },
     ]
-  }, [conversations, igData, igCommentsData, isInstagram, t])
+  }, [conversations, igData, igCommentsData, isInstagram, isMetaActive, metaData, t])
+
+  useEffect(() => {
+    onSearchTermChange?.(searchTerm)
+  }, [onSearchTermChange, searchTerm])
 
   // =====================================================
   // FASE 5ZG — BUSCA REAL NO BANCO (debounce + anti-race)
@@ -174,7 +195,7 @@ export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
 
   useEffect(() => {
     // Meta usa lista própria — busca Uazapi não deve disparar em modo Meta
-    if (isInstagram || isMetaActive || searchTerm.trim().length < 2) {
+    if (isInstagram || isMetaActive || localSearchOnly || serverSearch || searchTerm.trim().length < 2) {
       setSearchResults([])
       setSearchError(false)
       return
@@ -209,7 +230,7 @@ export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
     }, 400)
 
     return () => clearTimeout(timeout)
-  }, [searchTerm, companyId, userId, filter.type, selectedInstance, isInstagram, isMetaActive])
+  }, [searchTerm, companyId, userId, filter.type, selectedInstance, isInstagram, isMetaActive, localSearchOnly, serverSearch])
 
   // =====================================================
   // CONVERSAS WA — origem dinâmica (busca ou lista paginada)
@@ -218,9 +239,9 @@ export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
   // Quando vazio/curto: usa lista paginada carregada (comportamento original).
   // Meta: busca Uazapi nunca ativa em modo Meta.
 
-  const isSearchActive = searchTerm.trim().length >= 2 && !isInstagram && !isMetaActive
+  const isSearchActive = searchTerm.trim().length >= 2 && !isInstagram && !isMetaActive && !localSearchOnly && !serverSearch
 
-  const filteredWaConversations = conversations.filter(conversation => {
+  const filteredWaConversations = serverSearch || !searchTerm ? conversations : conversations.filter(conversation => {
     if (!searchTerm) return true
     const searchLower = searchTerm.toLowerCase()
     const isRestricted = conversation.is_lead_over_plan === true
@@ -351,7 +372,7 @@ export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
       </div>
 
       {/* Filtros — chips horizontais com scroll (oculto em modo Meta) */}
-      {!isMetaActive && <div className="px-3 py-2 border-b border-slate-200/40 bg-slate-50/60">
+      <div className="px-3 py-2 border-b border-slate-200/40 bg-slate-50/60">
         <div className="flex gap-1.5 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden" style={{ scrollbarWidth: 'none' }}>
           {filterOptions.map(option => {
             const activeKey = isInstagram ? igData?.filter.type : filter.type
@@ -388,10 +409,11 @@ export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
             )
           })}
         </div>
-      </div>}
+      </div>
 
       {/* Lista de Conversas / Comentários */}
       <div className="flex-1 overflow-y-auto bg-gradient-to-b from-white to-slate-50/50">
+        {listNotice && <p className="px-3 py-2 text-xs text-amber-600">{listNotice}</p>}
         {isInstagram ? (
           <InstagramSidebarContent
             igData={igData}

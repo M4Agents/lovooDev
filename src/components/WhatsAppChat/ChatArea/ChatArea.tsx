@@ -512,14 +512,17 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
   const handleSendMessage = async (messageForm: SendMessageForm) => {
     if (!messageForm.content.trim() && !messageForm.media_url) return
+    const targetConversationId = conversationId
+    const targetCompanyId = companyId
+    const targetInstanceId = conversation?.instance_id || ''
 
     // 1. Criar mensagem local imediatamente (UX instantâneo)
     const currentReply = replyingTo
     const tempMessage: ChatMessage = {
       id: `temp-${Date.now()}`,
-      conversation_id: conversationId,
-      company_id: companyId,
-      instance_id: conversation?.instance_id || '',
+      conversation_id: targetConversationId,
+      company_id: targetCompanyId,
+      instance_id: targetInstanceId,
       message_type: messageForm.message_type,
       content: messageForm.content,
       media_url: messageForm.media_url,
@@ -556,7 +559,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       const sentAt = tempMessage.timestamp
 
       // 2. Enviar para o banco
-      const messageId = await chatApi.sendMessage(conversationId, companyId, formWithReply, userId)
+      const messageId = await chatApi.sendMessage(targetConversationId, targetCompanyId, formWithReply, userId)
       // Mensagem enviada com sucesso
 
       // Avaliar elegibilidade para tentativa de contato (fire-and-forget — nunca bloqueia o chat)
@@ -1035,12 +1038,15 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     const caption = captionMessage
     const previewType = previewFile.type
     const previewName = previewFile.name
+    const sendCaption = handleSendMessage
+    const scopeAtStart = `${companyId}:${conversationId}`
     setIsUploading(true)
     const outcome = await manualUpload.run(file)
+    if (`${companyId}:${conversationId}` !== scopeAtStart) return
     applyChatManualSend(outcome, {
       owns: manualUpload.ownsLoading,
       send: (mediaUrl) => {
-        handleSendMessage(buildCaptionMessage({
+        sendCaption(buildCaptionMessage({
           mimeType: previewType,
           fileName: previewName,
           caption,
@@ -2574,15 +2580,17 @@ const MessageInput: React.FC<MessageInputProps> = ({
     if (disabled || sendingWithMedia) return
 
     if (pendingMedia) {
+      const send = onSendMessage
+      const scopeAtStart = audioScopeKey
       setSendingWithMedia(true)
       try {
-        // URL gerada apenas agora — garante que nunca expira antes do envio
         const url = await generateTemplateMediaUrl(companyId, pendingMedia.path)
+        if (audioScopeRef.current !== scopeAtStart) return
         if (!url) {
           toast.error('Não foi possível preparar a mídia para envio. Tente novamente.')
           return
         }
-        onSendMessage({
+        send({
           content:      message.trim() || '',
           message_type: pendingMedia.type as any,
           media_url:    url,
@@ -2675,12 +2683,15 @@ const MessageInput: React.FC<MessageInputProps> = ({
     if (!audioBlobPreview || isSendingAudioPreview) return
 
     const file = buildAudioPreviewFile(audioBlobPreview, audioMimeType)
+    const send = onSendMessage
+    const scopeAtStart = audioScopeKey
     setIsSendingAudioPreview(true)
     const outcome = await audioUpload.run(file)
+    if (audioScopeRef.current !== scopeAtStart) return
     applyChatManualSend(outcome, {
       owns: audioUpload.ownsLoading,
       send: (mediaUrl) => {
-        onSendMessage(buildAudioMessage(mediaUrl))
+        send(buildAudioMessage(mediaUrl))
         clearPreview()
       },
       fail: () => {

@@ -215,9 +215,24 @@ export interface LeadPanelProps {
   /**
    * Adapter de canal. Opcional e retrocompatível.
    * Sem adapter, o LeadPanel usa o caminho Uazapi (comportamento atual).
-   * ChatLayout / ChatLayoutMobile NÃO passam adapter nesta fase.
    */
   adapter?: import('./channel-crm-adapter').ChannelCrmAdapter
+  outboundTargets?: OutboundTarget[]
+  onOutboundConversation?: (target: {
+    provider: 'uazapi' | 'meta'
+    conversationId: string
+    instanceId: string
+  }) => void
+}
+
+export interface OutboundTarget {
+  id: string
+  instance_name: string
+  phone_number?: string
+  status: string
+  provider: 'uazapi' | 'meta'
+  assigned_user_id?: string | null
+  available_to_all?: boolean | null
 }
 
 export interface MessageBubbleProps {

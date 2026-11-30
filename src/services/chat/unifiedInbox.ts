@@ -1,0 +1,207 @@
+export type InboxProvider = 'uazapi' | 'meta'
+
+export interface AuthorizedConversation {
+  provider: InboxProvider
+  id: string
+  companyId: string
+  instanceId: string
+  instanceName?: string | null
+  leadId: number | null
+  contactName?: string | null
+  contactPhone?: string | null
+  preview?: string | null
+  activityAt?: string | null
+  unreadCount: number
+  assignedTo?: string | null
+}
+
+export interface UnifiedGroup {
+  key: string
+  companyId: string
+  leadId: number | null
+  title: string
+  phone: string
+  preview: string
+  activityAt: string | null
+  unreadCount: number
+  providers: InboxProvider[]
+  conversations: AuthorizedConversation[]
+}
+
+export interface UnifiedHistoryMessage {
+  provider: InboxProvider
+  id: string
+  conversationId: string
+  instanceId: string
+  instanceName?: string | null
+  at: string
+  direction: 'inbound' | 'outbound'
+  text: string
+  mediaUrl: string | null
+}
+
+export interface HistoryCursor {
+  at: string
+  provider: InboxProvider
+  id: string
+}
+
+function activityMs(value?: string | null): number | null {
+  if (!value) return null
+  const time = Date.parse(value)
+  return Number.isNaN(time) ? null : time
+}
+
+function compareActivityDesc(a?: string | null, b?: string | null): number {
+  const left = activityMs(a)
+  const right = activityMs(b)
+  if (left === right) return 0
+  if (left === null) return 1
+  if (right === null) return -1
+  return right - left
+}
+
+function compareConversation(a: AuthorizedConversation, b: AuthorizedConversation): number {
+  const byTime = compareActivityDesc(a.activityAt, b.activityAt)
+  if (byTime !== 0) return byTime
+  if (a.provider !== b.provider) return a.provider < b.provider ? -1 : 1
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0
+}
+
+export function groupAuthorizedConversations(
+  companyId: string,
+  rows: AuthorizedConversation[],
+): UnifiedGroup[] {
+  const groups = new Map<string, AuthorizedConversation[]>()
+
+  for (const row of rows) {
+    if (row.companyId !== companyId || !row.id) continue
+    const key = row.leadId != null && row.leadId > 0
+      ? `lead:${companyId}:${row.leadId}`
+      : `conv:${row.provider}:${row.id}`
+    const current = groups.get(key)
+    if (current) current.push(row)
+    else groups.set(key, [row])
+  }
+
+  const result: UnifiedGroup[] = []
+  for (const [key, conversations] of groups) {
+    conversations.sort(compareConversation)
+    const newest = conversations[0]
+    const providers = [...new Set(conversations.map((row) => row.provider))].sort()
+    result.push({
+      key,
+      companyId,
+      leadId: newest.leadId != null && newest.leadId > 0 ? newest.leadId : null,
+      title: newest.contactName || newest.contactPhone || 'Conversa',
+      phone: newest.contactPhone || '',
+      preview: newest.preview || '',
+      activityAt: newest.activityAt ?? null,
+      unreadCount: conversations.reduce((sum, row) => sum + (row.unreadCount > 0 ? row.unreadCount : 0), 0),
+      providers,
+      conversations,
+    })
+  }
+
+  result.sort((a, b) => {
+    const byTime = compareActivityDesc(a.activityAt, b.activityAt)
+    if (byTime !== 0) return byTime
+    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0
+  })
+  return result
+}
+
+export function rowsFromInboxPayload(
+  companyId: string,
+  payload: unknown,
+): { rows: AuthorizedConversation[]; cursor: { activityAt: string | null; key: string } | null } {
+  const groups = payload && typeof payload === 'object'
+    ? (payload as { groups?: unknown }).groups
+    : null
+  if (!Array.isArray(groups)) return { rows: [], cursor: null }
+  const rows: AuthorizedConversation[] = []
+  let cursor: { activityAt: string | null; key: string } | null = null
+  for (const group of groups) {
+    if (!group || typeof group !== 'object') continue
+    const record = group as { key?: unknown; activity_at?: unknown; conversations?: unknown }
+    if (typeof record.key === 'string') {
+      cursor = {
+        key: record.key,
+        activityAt: typeof record.activity_at === 'string' ? record.activity_at : null,
+      }
+    }
+    if (!Array.isArray(record.conversations)) continue
+    for (const item of record.conversations) {
+      if (!item || typeof item !== 'object') continue
+      const row = item as Record<string, unknown>
+      if (row.company_id !== companyId) continue
+      if ((row.provider !== 'uazapi' && row.provider !== 'meta') || typeof row.id !== 'string') continue
+      if (typeof row.instance_id !== 'string') continue
+      rows.push({
+        provider: row.provider,
+        id: row.id,
+        companyId,
+        instanceId: row.instance_id,
+        leadId: typeof row.lead_id === 'number' ? row.lead_id : null,
+        contactName: typeof row.contact_name === 'string' ? row.contact_name : null,
+        contactPhone: typeof row.contact_phone === 'string' ? row.contact_phone : null,
+        preview: typeof row.preview === 'string' ? row.preview : null,
+        activityAt: typeof row.activity_at === 'string' ? row.activity_at : null,
+        unreadCount: typeof row.unread_count === 'number' ? row.unread_count : 0,
+        assignedTo: typeof row.assigned_to === 'string' ? row.assigned_to : null,
+      })
+    }
+  }
+  return { rows, cursor }
+}
+
+export function pageGroups(
+  groups: UnifiedGroup[],
+  offset: number,
+  limit: number,
+): { page: UnifiedGroup[]; hasMore: boolean } {
+  const start = Math.max(0, offset)
+  const size = Math.max(1, limit)
+  return {
+    page: groups.slice(start, start + size),
+    hasMore: start + size < groups.length,
+  }
+}
+
+export function compareHistoryDesc(a: UnifiedHistoryMessage, b: UnifiedHistoryMessage): number {
+  const byTime = compareActivityDesc(a.at, b.at)
+  if (byTime !== 0) return byTime
+  if (a.provider !== b.provider) return a.provider < b.provider ? -1 : 1
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0
+}
+
+export function isBeforeCursor(message: UnifiedHistoryMessage, cursor: HistoryCursor): boolean {
+  return compareHistoryDesc(message, {
+    ...message,
+    at: cursor.at,
+    provider: cursor.provider,
+    id: cursor.id,
+  }) > 0
+}
+
+export function takeHistoryPage(
+  messages: UnifiedHistoryMessage[],
+  limit: number,
+  cursor?: HistoryCursor | null,
+): { page: UnifiedHistoryMessage[]; hasMore: boolean } {
+  const seen = new Set<string>()
+  const eligible: UnifiedHistoryMessage[] = []
+  for (const message of messages) {
+    const key = `${message.provider}:${message.id}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    if (cursor && !isBeforeCursor(message, cursor)) continue
+    eligible.push(message)
+  }
+  eligible.sort(compareHistoryDesc)
+  const size = Math.max(1, limit)
+  return {
+    page: eligible.slice(0, size),
+    hasMore: eligible.length > size,
+  }
+}

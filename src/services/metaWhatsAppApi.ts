@@ -412,9 +412,11 @@ export const metaWhatsAppApi = {
     companyId: string,
     options?: {
       instanceId?: string
-      filter?:     'all' | 'unread'
+      filter?:     'all' | 'unread' | 'assigned' | 'unassigned'
       limit?:      number
       id?:         string
+      offset?:     number
+      search?:     string
     }
   ): Promise<MetaChatConversation[]> {
     const headers = await getAuthHeaders()
@@ -424,6 +426,8 @@ export const metaWhatsAppApi = {
     if (options?.instanceId != null) params.set('instance_id', options.instanceId)
     if (options?.filter     != null) params.set('filter',      options.filter)
     if (options?.limit      != null) params.set('limit',       String(options.limit))
+    if (options?.offset     != null) params.set('offset',      String(options.offset))
+    if (options?.search     != null) params.set('q',           options.search)
 
     const res = await fetch(`/api/whatsapp/meta/conversations?${params.toString()}`, {
       method:  'GET',
@@ -455,6 +459,8 @@ export const metaWhatsAppApi = {
     conversationId: string,
     options?: {
       limit?: number
+      before?: string
+      beforeId?: string
     }
   ): Promise<MetaChatMessage[]> {
     const thread = await this.getConversationThread(companyId, conversationId, options)
@@ -470,12 +476,16 @@ export const metaWhatsAppApi = {
     conversationId: string,
     options?: {
       limit?: number
+      before?: string
+      beforeId?: string
     }
   ): Promise<{ messages: MetaChatMessage[], customerServiceWindow: CustomerServiceWindow }> {
     const headers = await getAuthHeaders()
 
     const params = new URLSearchParams({ company_id: companyId })
     if (options?.limit != null) params.set('limit', String(options.limit))
+    if (options?.before != null) params.set('before', options.before)
+    if (options?.beforeId != null) params.set('before_id', options.beforeId)
 
     const encodedId = encodeURIComponent(conversationId)
     const res = await fetch(

@@ -52,7 +52,7 @@ import {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Filtros suportados nesta fase.
-const ALLOWED_FILTERS = new Set(['all', 'unread']);
+const ALLOWED_FILTERS = new Set(['all', 'unread', 'assigned', 'unassigned']);
 
 // Limite máximo de conversas por request.
 const LIMIT_MAX     = 100;
@@ -73,6 +73,7 @@ const PUBLIC_FIELDS = [
   'created_at',
   'updated_at',
   'lead_id',
+  'assigned_to',
 ].join(', ');
 
 export default async function handler(req, res) {
@@ -87,6 +88,8 @@ export default async function handler(req, res) {
   const instanceId     = req.query?.instance_id;
   const filterParam    = req.query?.filter;
   const limitParam     = req.query?.limit;
+  const offsetParam    = req.query?.offset;
+  const searchParam    = req.query?.q;
 
   if (!companyId) {
     return res.status(400).json({ error: 'company_id é obrigatório' });
@@ -103,8 +106,8 @@ export default async function handler(req, res) {
 
   // ── 4. Validar filter e limit (sem DB) ────────────────────────────────────
   const filterType = filterParam === undefined ? 'all' : filterParam;
-  if (!ALLOWED_FILTERS.has(filterType)) {
-    return res.status(400).json({ error: 'filter inválido — valores aceitos: all, unread' });
+    if (!ALLOWED_FILTERS.has(filterType)) {
+    return res.status(400).json({ error: 'filter inválido — valores aceitos: all, unread, assigned, unassigned' });
   }
 
   // limit: se fornecido deve ser inteiro >= 1; clamp no máximo.
@@ -115,6 +118,26 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'limit inválido — deve ser inteiro positivo' });
     }
     safeLimit = Math.min(parsed, LIMIT_MAX);
+  }
+
+  let safeOffset = 0;
+  if (offsetParam !== undefined) {
+    const parsed = parseInt(offsetParam, 10);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 10000 || String(parsed) !== offsetParam) {
+      return res.status(400).json({ error: 'offset inválido' });
+    }
+    safeOffset = parsed;
+  }
+
+  let search = '';
+  if (!conversationId && searchParam !== undefined) {
+    if (typeof searchParam !== 'string' || searchParam.trim().length < 2 || searchParam.length > 80) {
+      return res.status(400).json({ error: 'q inválido' });
+    }
+    search = searchParam.trim().replace(/[%_,.()]/g, '');
+    if (search.length < 2) {
+      return res.status(400).json({ error: 'q inválido' });
+    }
   }
 
   // ── 5. Supabase admin client ───────────────────────────────────────────────
@@ -214,13 +237,23 @@ export default async function handler(req, res) {
 
     let query = filtered.query
       .eq('status', 'active')
-      .order('last_message_at', { ascending: false, nullsLast: true });
+      .order('last_message_at', { ascending: false, nullsLast: true })
+      .order('id', { ascending: false });
 
     if (filterType === 'unread') {
       query = query.gt('unread_count', 0);
+    } else if (filterType === 'assigned') {
+      query = query.eq('assigned_to', auth.userId);
+    } else if (filterType === 'unassigned') {
+      query = query.is('assigned_to', null);
+    }
+    if (search) {
+      query = query.or(`contact_name.ilike.%${search}%,wa_id.ilike.%${search}%`);
     }
 
-    const listResult = await query.limit(safeLimit);
+    const listResult = safeOffset > 0
+      ? await query.range(safeOffset, safeOffset + safeLimit - 1)
+      : await query.limit(safeLimit);
     queryErr = listResult.error;
     conversations = listResult.data;
   }

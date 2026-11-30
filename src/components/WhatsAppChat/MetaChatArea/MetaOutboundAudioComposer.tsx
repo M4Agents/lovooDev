@@ -96,6 +96,8 @@ export function MetaOutboundAudioComposer({
 
   const sendingRef = useRef(false)
   const mountedRef = useRef(true)
+  const scopeRef = useRef({ companyId, instanceId, conversationId })
+  scopeRef.current = { companyId, instanceId, conversationId }
   const operationIdRef = useRef<string | null>(null)
   const frozenFileRef = useRef<File | null>(null)
 
@@ -200,6 +202,9 @@ export function MetaOutboundAudioComposer({
     const audio = frozenFileRef.current
     if (!operationId || !audio || !eligible) return
 
+    const targetCompanyId = companyId
+    const targetInstanceId = instanceId
+    const targetConversationId = conversationId
     sendingRef.current = true
     setPhase('sending')
     setStatusKind(null)
@@ -207,13 +212,18 @@ export function MetaOutboundAudioComposer({
 
     try {
       await metaWhatsAppApi.sendAudio({
-        companyId,
-        instanceId,
-        conversationId,
+        companyId: targetCompanyId,
+        instanceId: targetInstanceId,
+        conversationId: targetConversationId,
         operationId,
         audio,
       })
       if (!mountedRef.current) return
+      if (
+        scopeRef.current.conversationId !== targetConversationId
+        || scopeRef.current.instanceId !== targetInstanceId
+        || scopeRef.current.companyId !== targetCompanyId
+      ) return
       resetDraft()
       onSent()
     } catch (err) {

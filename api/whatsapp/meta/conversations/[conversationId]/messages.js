@@ -293,6 +293,8 @@ export default async function handler(req, res) {
   const companyId      = req.query?.company_id;
   const conversationId = req.query?.conversationId;
   const limitParam     = req.query?.limit;
+  const beforeParam    = req.query?.before;
+  const beforeIdParam  = req.query?.before_id;
 
   // 2a. company_id obrigatório
   if (!companyId) {
@@ -312,6 +314,20 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'limit inválido — deve ser inteiro positivo' });
     }
     safeLimit = Math.min(parsed, LIMIT_MAX);
+  }
+
+  const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
+  let beforeIso = null;
+  let beforeId = null;
+  if (beforeParam !== undefined || beforeIdParam !== undefined) {
+    if (typeof beforeParam !== 'string' || !ISO_RE.test(beforeParam)) {
+      return res.status(400).json({ error: 'before inválido' });
+    }
+    if (typeof beforeIdParam !== 'string' || !UUID_RE.test(beforeIdParam)) {
+      return res.status(400).json({ error: 'before_id inválido' });
+    }
+    beforeIso = beforeParam;
+    beforeId = beforeIdParam;
   }
 
   // ── 3. Supabase admin client ───────────────────────────────────────────────
@@ -387,12 +403,20 @@ export default async function handler(req, res) {
   //   NULLS LAST em DESC: mensagens sem timestamp Meta ficam ao final
   //   da seleção DESC (portanto ao início após reverse — comportamento
   //   aceitável; em MVP3A todos os inbounds têm provider_timestamp).
-  const { data, error: msgErr } = await svc
+  let msgQuery = svc
     .from('meta_messages')
     .select(MSG_FIELDS)
     .eq('company_id', auth.companyId)
     .eq('conversation_id', conversation.id)
-    .eq('instance_id', conversation.instance_id)
+    .eq('instance_id', conversation.instance_id);
+
+  if (beforeIso && beforeId) {
+    msgQuery = msgQuery.or(
+      `created_at.lt.${beforeIso},and(created_at.eq.${beforeIso},id.lt.${beforeId})`,
+    );
+  }
+
+  const { data, error: msgErr } = await msgQuery
     .order('provider_timestamp', { ascending: false, nullsFirst: false })
     .order('created_at', { ascending: false })
     .limit(safeLimit);

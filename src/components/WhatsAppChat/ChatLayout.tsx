@@ -5,7 +5,7 @@
 // Suporta canal WhatsApp (comportamento original) e Instagram.
 // NÃO refatora lógica WhatsApp existente.
 
-import React, { useState, useCallback, useMemo, useEffect } from 'react'
+import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { useChatData } from '../../hooks/chat/useChatData'
@@ -13,6 +13,7 @@ import { useInstagramChatData } from '../../hooks/chat/useInstagramChatData'
 import { useInstagramCommentsData } from '../../hooks/instagram/useInstagramCommentsData'
 import { useMetaWhatsAppInstances } from '../../hooks/useMetaWhatsAppInstances'
 import { useMetaChatData } from '../../hooks/chat/useMetaChatData'
+import { useUnifiedInbox } from '../../hooks/chat/useUnifiedInbox'
 import { useAuth } from '../../contexts/AuthContext'
 import { ConversationSidebar } from './ConversationSidebar/ConversationSidebar'
 import { ChatArea } from './ChatArea/ChatArea'
@@ -21,11 +22,13 @@ import { useMetaChannelAdapter } from './LeadPanel/metaChannelAdapter'
 import { LockedChatPanel } from './LockedChatPanel'
 import { InstagramMainArea, InstagramRightPanel } from './InstagramAreaRenderer'
 import { MetaChatArea } from './MetaChatArea/MetaChatArea'
+import { UnifiedHistory } from './UnifiedHistory/UnifiedHistory'
 import type { ChatConversation, ChatLayoutProps } from '../../types/whatsapp-chat'
 import type { ChatChannel } from '../../types/instagram-chat'
 import type { InstagramCommentsFilter } from '../../types/instagram-comments'
 import type { InstagramSidebarData, MetaSidebarData } from './ConversationSidebar/ConversationSidebar'
 import type { WhatsAppProvider } from '../../types/meta-whatsapp'
+import type { UnifiedGroup } from '../../services/chat/unifiedInbox'
 
 // =====================================================
 // MVP3C.3 — TIPO DE SELEÇÃO UNIFICADA WHATSAPP
@@ -71,9 +74,15 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
   // IDs Meta nunca persistem: quando Meta é selecionado, chatData recebe 'all', que é o que persiste.
   const [selectedWAInstance, setSelectedWAInstance] = useState<SelectedWhatsAppInstance>(() => {
     const initial = chatData.selectedInstance  // 'all' ou ID Uazapi (nunca Meta)
-    if (initial === 'all') return { provider: undefined, id: 'all' }
+    if (!initial || initial === 'all') return { provider: undefined, id: 'all' }
     return { provider: 'uazapi', id: initial }
   })
+  const [inboxSearch, setInboxSearch] = useState('')
+  const [debouncedInboxSearch, setDebouncedInboxSearch] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedInboxSearch(inboxSearch.trim()), 400)
+    return () => clearTimeout(timer)
+  }, [inboxSearch])
 
   // Hook Meta — instâncias conectadas da empresa
   const metaInstances = useMetaWhatsAppInstances(companyId)
@@ -84,7 +93,10 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
     selectedWAInstance.provider === 'meta' ? selectedWAInstance.id : undefined
 
   // Hook Meta conversas — inativo enquanto provider !== 'meta'
-  const metaChatData = useMetaChatData(companyId, metaInstanceId)
+  const metaChatData = useMetaChatData(companyId, metaInstanceId, {
+    filter: chatData.filter.type,
+    search: debouncedInboxSearch.length >= 2 ? debouncedInboxSearch : undefined,
+  })
 
   // Adapter Uazapi → shape unificado (adiciona provider: 'uazapi')
   // Preserva todos os campos visuais existentes sem alterar chatData.instances
@@ -141,6 +153,81 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
     const saved = localStorage.getItem(`chat_channel_${userId}`)
     return saved === 'instagram' || saved === 'whatsapp' ? saved : 'whatsapp'
   })
+  const unifiedActive = selectedChannel === 'whatsapp'
+    && selectedWAInstance.id === 'all'
+    && metaInstances.instances.length > 0
+  const unifiedInbox = useUnifiedInbox(
+    unifiedActive,
+    companyId,
+    userId,
+    chatData.filter,
+    debouncedInboxSearch,
+    visibilityContext,
+  )
+  const [unifiedKey, setUnifiedKey] = useState<string | null>(null)
+  const selectedUnifiedGroup = unifiedActive
+    ? unifiedInbox.groups.find((group) => group.key === unifiedKey) ?? null
+    : null
+  const pendingOutbound = useRef<null | {
+    provider: 'uazapi' | 'meta'
+    conversationId: string
+    instanceId: string
+  }>(null)
+  const outboundTargets = useMemo(() => {
+    if (metaInstances.instances.length === 0) return undefined
+    return [
+      ...chatData.instances.map((instance) => ({
+        id: instance.id,
+        instance_name: instance.instance_name,
+        phone_number: instance.phone_number,
+        status: instance.status,
+        provider: 'uazapi' as const,
+        assigned_user_id: instance.assigned_user_id,
+        available_to_all: instance.available_to_all,
+      })),
+      ...metaInstances.instances
+        .filter((instance) => instance.status === 'connected')
+        .map((instance) => ({
+          id: instance.id,
+          instance_name: instance.display_name || instance.verified_name || instance.phone_number || 'Meta',
+          phone_number: instance.phone_number ?? undefined,
+          status: instance.status,
+          provider: 'meta' as const,
+        })),
+    ]
+  }, [chatData.instances, metaInstances.instances])
+  const openOutboundConversation = useCallback((target: {
+    provider: 'uazapi' | 'meta'
+    conversationId: string
+    instanceId: string
+  }) => {
+    pendingOutbound.current = target
+    setUnifiedKey(null)
+    if (target.provider === 'meta') {
+      setSelectedWAInstance({ provider: 'meta', id: target.instanceId })
+      return
+    }
+    setSelectedWAInstance({ provider: 'uazapi', id: target.instanceId })
+    if (chatData.selectedInstance !== target.instanceId) chatData.setSelectedInstance(target.instanceId)
+    else {
+      chatData.setSelectedConversation(target.conversationId)
+      pendingOutbound.current = null
+    }
+  }, [chatData])
+
+  useEffect(() => {
+    const pending = pendingOutbound.current
+    if (!pending) return
+    if (pending.provider === 'meta' && selectedWAInstance.provider === 'meta' && selectedWAInstance.id === pending.instanceId) {
+      metaChatData.setSelectedConversation(pending.conversationId)
+      pendingOutbound.current = null
+      return
+    }
+    if (pending.provider === 'uazapi' && chatData.selectedInstance === pending.instanceId) {
+      chatData.setSelectedConversation(pending.conversationId)
+      pendingOutbound.current = null
+    }
+  }, [chatData.selectedInstance, chatData.setSelectedConversation, metaChatData.setSelectedConversation, selectedWAInstance])
 
   const handleChannelChange = useCallback((channel: ChatChannel) => {
     setSelectedChannel(channel)
@@ -237,9 +324,11 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
   // MVP3C.4 — Conversa Meta selecionada derivada exclusivamente de metaChatData.
   // NÃO faz fetch adicional; NÃO usa instance ID para inferir provider.
   // undefined quando nenhuma conversa estiver selecionada ou ID não encontrado.
-  const metaConversationId = selectedWAInstance.provider === 'meta'
-    ? metaChatData.selectedConversationId
+  const unifiedMetaId = selectedUnifiedGroup?.conversations[0]?.provider === 'meta'
+    ? selectedUnifiedGroup.conversations[0].id
     : null
+  const metaConversationId = unifiedMetaId
+    ?? (selectedWAInstance.provider === 'meta' ? metaChatData.selectedConversationId : null)
   const selectedMetaConversation = useMemo(
     () =>
       metaChatData.selectedConversationId
@@ -252,17 +341,22 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
   const metaLeadAdapter = useMetaChannelAdapter(
     companyId,
     metaConversationId,
-    {
+    unifiedMetaId ? null : {
       beginCanonicalRead: metaChatData.beginCanonicalRead,
       publishCanonicalConversation: metaChatData.publishCanonicalConversation,
     },
-    selectedMetaConversation?.lead_id ?? null,
+    selectedMetaConversation?.lead_id ?? selectedUnifiedGroup?.leadId ?? null,
   )
 
   // Conversa clicada que está bloqueada (lead is_over_plan = true) — apenas WhatsApp
   const [lockedConversation, setLockedConversation] = useState<ChatConversation | null>(null)
 
   const handleSelectConversation = useCallback((conversationId: string) => {
+    if (unifiedActive) {
+      setLockedConversation(null)
+      setUnifiedKey(conversationId)
+      return
+    }
     const conversation = chatData.conversations.find(c => c.id === conversationId)
     if (conversation?.is_lead_over_plan) {
       setLockedConversation(conversation)
@@ -270,7 +364,7 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
     }
     setLockedConversation(null)
     chatData.setSelectedConversation(conversationId)
-  }, [chatData])
+  }, [chatData, unifiedActive])
 
   // Auto-switch: se WA não tem instâncias mas IG tem conexão ativa,
   // redireciona automaticamente para o canal Instagram
@@ -400,24 +494,27 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
             companyId={companyId}
             userId={userId}
             instances={unifiedInstances}
-            conversations={chatData.conversations}
+            conversations={unifiedActive ? unifiedInbox.groups.map(toUnifiedSidebarRow) : chatData.conversations}
             selectedInstance={selectedWAInstance.id}
-            selectedConversation={chatData.selectedConversation}
+            selectedConversation={unifiedActive ? (unifiedKey ?? undefined) : chatData.selectedConversation}
             filter={chatData.filter}
-            loading={chatData.conversationsLoading}
+            loading={unifiedActive ? unifiedInbox.loading : chatData.conversationsLoading}
             onSelectInstance={handleSelectInstance}
             onSelectConversation={handleSelectConversation}
             onFilterChange={chatData.setFilter}
-            onRefresh={chatData.refreshConversations}
-            hasMoreConversations={chatData.hasMoreConversations}
-            loadMoreConversations={chatData.loadMoreConversations}
-            loadingMoreConversations={chatData.loadingMoreConversations}
+            onRefresh={unifiedActive ? unifiedInbox.refresh : chatData.refreshConversations}
+            hasMoreConversations={unifiedActive ? unifiedInbox.hasMore : chatData.hasMoreConversations}
+            loadMoreConversations={unifiedActive ? unifiedInbox.loadMore : chatData.loadMoreConversations}
+            loadingMoreConversations={unifiedActive ? unifiedInbox.loadingMore : chatData.loadingMoreConversations}
             selectedChannel={selectedChannel}
             onChannelChange={handleChannelChange}
             igData={igSidebarData}
             igCommentsData={igCommentsData}
             metaData={metaSidebarData}
             selectedProvider={selectedWAInstance.provider}
+            serverSearch={unifiedActive}
+            onSearchTermChange={setInboxSearch}
+            listNotice={unifiedInbox.error}
           />
         </div>
       )}
@@ -431,6 +528,12 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
             igChatDataRaw={igChatData}
             igCommentsData={igCommentsData}
             activeTab={activeIgTab}
+          />
+        ) : unifiedActive && selectedUnifiedGroup ? (
+          <UnifiedHistory
+            companyId={companyId}
+            userId={userId}
+            group={selectedUnifiedGroup}
           />
         ) : selectedWAInstance.provider === 'meta' ? (
           /* MVP3C.4 — MetaChatArea read-only.
@@ -462,10 +565,9 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
             </div>
           )
         ) : (
-          /* Uazapi / 'all' — fluxo original intacto */
-          lockedConversation ? (
+          lockedConversation && !unifiedActive ? (
             <LockedChatPanel contactName={lockedConversation.contact_name} />
-          ) : chatData.selectedConversation ? (
+          ) : !unifiedActive && chatData.selectedConversation ? (
             <ChatArea
               conversationId={chatData.selectedConversation}
               companyId={companyId}
@@ -503,14 +605,25 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
             igCommentsData={igCommentsData}
             activeTab={activeIgTab}
           />
-        ) : selectedWAInstance.provider === 'meta' ? (
-          metaLeadAdapter && metaChatData.selectedConversationId ? (
+        ) : unifiedActive && selectedUnifiedGroup?.conversations[0]?.provider === 'uazapi' ? (
+          <LeadPanel
+            conversationId={selectedUnifiedGroup.conversations[0].id}
+            companyId={companyId}
+            userId={userId}
+            onLeadSaved={unifiedInbox.refresh}
+            outboundTargets={outboundTargets}
+            onOutboundConversation={openOutboundConversation}
+          />
+        ) : selectedWAInstance.provider === 'meta' || unifiedMetaId ? (
+          metaLeadAdapter && metaConversationId ? (
             <LeadPanel
-              conversationId={metaChatData.selectedConversationId}
+              conversationId={metaConversationId}
               companyId={companyId}
               userId={userId}
               adapter={metaLeadAdapter}
-              onLeadSaved={metaChatData.refresh}
+              onLeadSaved={unifiedMetaId ? unifiedInbox.refresh : metaChatData.refresh}
+              outboundTargets={outboundTargets}
+              onOutboundConversation={openOutboundConversation}
             />
           ) : (
             <div className="flex items-center justify-center h-full p-6">
@@ -526,12 +639,14 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
           )
         ) : (
           /* Uazapi / 'all' — fluxo original intacto */
-          selectedChannel === 'whatsapp' && !lockedConversation && chatData.selectedConversation ? (
+          selectedChannel === 'whatsapp' && !unifiedActive && !lockedConversation && chatData.selectedConversation ? (
             <LeadPanel
               conversationId={chatData.selectedConversation}
               companyId={companyId}
               userId={userId}
               onLeadSaved={chatData.refreshConversations}
+              outboundTargets={outboundTargets}
+              onOutboundConversation={openOutboundConversation}
             />
           ) : (
             <div className="flex items-center justify-center h-full p-6">
@@ -558,6 +673,28 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
   )
 }
 
+function toUnifiedSidebarRow(group: UnifiedGroup): ChatConversation {
+  const activity = group.activityAt ? new Date(group.activityAt) : new Date()
+  return {
+    id: group.key,
+    company_id: group.companyId,
+    instance_id: group.conversations[0]?.instanceId || '',
+    contact_phone: group.phone,
+    contact_name: group.title,
+    lead_id: group.leadId ?? undefined,
+    last_message_content: group.preview,
+    last_message_at: group.activityAt ? activity : undefined,
+    unread_count: group.unreadCount,
+    assigned_to: group.conversations[0]?.assignedTo
+      ? { id: group.conversations[0].assignedTo, email: '' }
+      : undefined,
+    status: 'active',
+    instance_name: group.providers.join(' · '),
+    created_at: activity,
+    updated_at: activity,
+  }
+}
+
 // =====================================================
 // COMPONENTE RESPONSIVO PARA MOBILE
 // =====================================================
@@ -576,10 +713,121 @@ export const ChatLayoutMobile: React.FC<ChatLayoutProps> = ({
   }), [company?.chat_visibility_by_assigned_to, currentRole, userId])
 
   const chatData = useChatData(companyId, userId, undefined, visibilityContext)
-  const [activeView, setActiveView] = React.useState<'conversations' | 'chat' | 'lead'>('conversations')
-  const [lockedConversation, setLockedConversation] = React.useState<ChatConversation | null>(null)
+  const metaInstances = useMetaWhatsAppInstances(companyId)
+  const hasMeta = metaInstances.instances.length > 0
+  const [selectedWAInstance, setSelectedWAInstance] = useState<SelectedWhatsAppInstance>(() => {
+    const initial = chatData.selectedInstance
+    if (!initial || initial === 'all') return { provider: undefined, id: 'all' }
+    return { provider: 'uazapi', id: initial }
+  })
+  const [inboxSearch, setInboxSearch] = useState('')
+  const [debouncedInboxSearch, setDebouncedInboxSearch] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedInboxSearch(inboxSearch.trim()), 400)
+    return () => clearTimeout(timer)
+  }, [inboxSearch])
+  const metaInstanceId = selectedWAInstance.provider === 'meta' ? selectedWAInstance.id : undefined
+  const metaChatData = useMetaChatData(companyId, hasMeta ? metaInstanceId : undefined, {
+    filter: chatData.filter.type,
+    search: debouncedInboxSearch.length >= 2 ? debouncedInboxSearch : undefined,
+  })
+  const unifiedActive = hasMeta && selectedWAInstance.id === 'all'
+  const unifiedInbox = useUnifiedInbox(
+    unifiedActive,
+    companyId,
+    userId,
+    chatData.filter,
+    debouncedInboxSearch,
+    visibilityContext,
+  )
+  const [unifiedKey, setUnifiedKey] = useState<string | null>(null)
+  const selectedUnifiedGroup = unifiedActive
+    ? unifiedInbox.groups.find((group) => group.key === unifiedKey) ?? null
+    : null
+  const unifiedInstances = useMemo(() => [
+    ...chatData.instances.map((instance) => ({ ...instance, provider: 'uazapi' as const })),
+    ...metaInstances.instances.map((instance) => ({
+      id: instance.id,
+      instance_name: instance.display_name || instance.phone_number || instance.verified_name || instance.id,
+      phone_number: instance.phone_number ?? undefined,
+      status: instance.status,
+      provider: 'meta' as const,
+    })),
+  ], [chatData.instances, metaInstances.instances])
+  const outboundTargets = useMemo(() => {
+    if (!hasMeta) return undefined
+    return [
+      ...chatData.instances.map((instance) => ({
+        id: instance.id,
+        instance_name: instance.instance_name,
+        phone_number: instance.phone_number,
+        status: instance.status,
+        provider: 'uazapi' as const,
+        assigned_user_id: instance.assigned_user_id,
+        available_to_all: instance.available_to_all,
+      })),
+      ...metaInstances.instances.filter((instance) => instance.status === 'connected').map((instance) => ({
+        id: instance.id,
+        instance_name: instance.display_name || instance.verified_name || instance.phone_number || 'Meta',
+        phone_number: instance.phone_number ?? undefined,
+        status: instance.status,
+        provider: 'meta' as const,
+      })),
+    ]
+  }, [chatData.instances, hasMeta, metaInstances.instances])
+  const [activeView, setActiveView] = useState<'conversations' | 'chat' | 'lead'>('conversations')
+  const pendingOutbound = useRef<null | { provider: 'uazapi' | 'meta'; conversationId: string; instanceId: string }>(null)
+  const openOutboundConversation = useCallback((target: { provider: 'uazapi' | 'meta'; conversationId: string; instanceId: string }) => {
+    pendingOutbound.current = target
+    setUnifiedKey(null)
+    setSelectedWAInstance({ provider: target.provider, id: target.instanceId })
+    if (target.provider === 'uazapi') {
+      if (chatData.selectedInstance !== target.instanceId) chatData.setSelectedInstance(target.instanceId)
+      else {
+        chatData.setSelectedConversation(target.conversationId)
+        pendingOutbound.current = null
+      }
+    }
+    setActiveView('chat')
+  }, [chatData])
+  useEffect(() => {
+    const pending = pendingOutbound.current
+    if (!pending) return
+    if (pending.provider === 'meta' && selectedWAInstance.provider === 'meta' && selectedWAInstance.id === pending.instanceId) {
+      metaChatData.setSelectedConversation(pending.conversationId)
+      pendingOutbound.current = null
+    }
+    if (pending.provider === 'uazapi' && chatData.selectedInstance === pending.instanceId) {
+      chatData.setSelectedConversation(pending.conversationId)
+      pendingOutbound.current = null
+    }
+  }, [chatData.selectedInstance, chatData.setSelectedConversation, metaChatData.setSelectedConversation, selectedWAInstance])
+  const metaConversationId = selectedWAInstance.provider === 'meta' ? metaChatData.selectedConversationId : null
+  const selectedMetaConversation = metaChatData.conversations.find((conversation) => conversation.id === metaConversationId)
+  const metaLeadAdapter = useMetaChannelAdapter(
+    companyId,
+    metaConversationId,
+    metaConversationId ? {
+      beginCanonicalRead: metaChatData.beginCanonicalRead,
+      publishCanonicalConversation: metaChatData.publishCanonicalConversation,
+    } : null,
+    selectedMetaConversation?.lead_id ?? null,
+  )
+  const [lockedConversation, setLockedConversation] = useState<ChatConversation | null>(null)
 
   const handleSelectConversationMobile = useCallback((conversationId: string) => {
+    if (unifiedActive) {
+      setLockedConversation(null)
+      setUnifiedKey(conversationId)
+      setActiveView('chat')
+      return
+    }
+    if (hasMeta && selectedWAInstance.provider === 'meta') {
+      setLockedConversation(null)
+      metaChatData.setSelectedConversation(conversationId)
+      setActiveView('chat')
+      return
+    }
     const conversation = chatData.conversations.find(c => c.id === conversationId)
     if (conversation?.is_lead_over_plan) {
       setLockedConversation(conversation)
@@ -589,7 +837,23 @@ export const ChatLayoutMobile: React.FC<ChatLayoutProps> = ({
     setLockedConversation(null)
     chatData.setSelectedConversation(conversationId)
     setActiveView('chat')
-  }, [chatData])
+  }, [chatData, hasMeta, metaChatData, selectedWAInstance.provider, unifiedActive])
+
+  const handleMobileInstance = useCallback((id: string, provider?: 'uazapi' | 'meta') => {
+    setUnifiedKey(null)
+    if (!hasMeta || id === 'all') {
+      setSelectedWAInstance({ provider: undefined, id: 'all' })
+      chatData.setSelectedInstance(id === 'all' ? 'all' : id)
+      if (provider !== 'meta') return
+    }
+    if (provider === 'meta') {
+      setSelectedWAInstance({ provider: 'meta', id })
+      chatData.setSelectedInstance('all')
+      return
+    }
+    setSelectedWAInstance({ provider: 'uazapi', id })
+    chatData.setSelectedInstance(id)
+  }, [chatData, hasMeta])
 
   if (chatData.instancesLoading) {
     return (
@@ -616,7 +880,7 @@ export const ChatLayoutMobile: React.FC<ChatLayoutProps> = ({
         >
           {t('mobile.conversations')}
         </button>
-        {chatData.selectedConversation && (
+        {(chatData.selectedConversation || selectedUnifiedGroup || metaConversationId) && (
           <>
             <button
               onClick={() => setActiveView('chat')}
@@ -648,41 +912,79 @@ export const ChatLayoutMobile: React.FC<ChatLayoutProps> = ({
           <ConversationSidebar
             companyId={companyId}
             userId={userId}
-            instances={chatData.instances}
-            conversations={chatData.conversations}
-            selectedInstance={chatData.selectedInstance}
-            selectedConversation={chatData.selectedConversation}
+            instances={hasMeta ? unifiedInstances : chatData.instances}
+            conversations={unifiedActive ? unifiedInbox.groups.map(toUnifiedSidebarRow) : chatData.conversations}
+            selectedInstance={hasMeta ? selectedWAInstance.id : chatData.selectedInstance}
+            selectedConversation={unifiedActive ? (unifiedKey ?? undefined) : selectedWAInstance.provider === 'meta' ? (metaChatData.selectedConversationId ?? undefined) : chatData.selectedConversation}
             filter={chatData.filter}
-            loading={chatData.conversationsLoading}
-            onSelectInstance={chatData.setSelectedInstance}
+            loading={unifiedActive ? unifiedInbox.loading : chatData.conversationsLoading}
+            onSelectInstance={hasMeta ? handleMobileInstance : chatData.setSelectedInstance}
             onSelectConversation={handleSelectConversationMobile}
             onFilterChange={chatData.setFilter}
-            onRefresh={chatData.refreshConversations}
-            hasMoreConversations={chatData.hasMoreConversations}
-            loadMoreConversations={chatData.loadMoreConversations}
-            loadingMoreConversations={chatData.loadingMoreConversations}
+            onRefresh={unifiedActive ? unifiedInbox.refresh : chatData.refreshConversations}
+            hasMoreConversations={unifiedActive ? unifiedInbox.hasMore : chatData.hasMoreConversations}
+            loadMoreConversations={unifiedActive ? unifiedInbox.loadMore : chatData.loadMoreConversations}
+            loadingMoreConversations={unifiedActive ? unifiedInbox.loadingMore : chatData.loadingMoreConversations}
+            selectedProvider={hasMeta ? selectedWAInstance.provider : undefined}
+            serverSearch={unifiedActive}
+            onSearchTermChange={hasMeta ? setInboxSearch : undefined}
+            listNotice={unifiedActive ? (unifiedInbox.error ?? undefined) : undefined}
+            metaData={hasMeta ? {
+              conversations: metaChatData.conversations,
+              selectedConversationId: metaChatData.selectedConversationId,
+              loading: metaChatData.loading,
+              error: metaChatData.error,
+              onSelectConversation: (id: string) => {
+                metaChatData.setSelectedConversation(id)
+                setActiveView('chat')
+              },
+              onRefresh: metaChatData.refresh,
+            } : undefined}
           />
         )}
 
         {activeView === 'chat' && (
-          lockedConversation
+          lockedConversation && !unifiedActive
             ? <LockedChatPanel contactName={lockedConversation.contact_name} />
-            : chatData.selectedConversation
-              ? <ChatArea
-                  conversationId={chatData.selectedConversation}
-                  companyId={companyId}
-                  userId={userId}
-                />
-              : null
+            : unifiedActive && selectedUnifiedGroup
+              ? <UnifiedHistory companyId={companyId} userId={userId} group={selectedUnifiedGroup} />
+              : selectedWAInstance.provider === 'meta' && metaConversationId && selectedMetaConversation
+                ? <MetaChatArea companyId={companyId} conversationId={metaConversationId} conversation={selectedMetaConversation} />
+                : chatData.selectedConversation
+                  ? <ChatArea conversationId={chatData.selectedConversation} companyId={companyId} userId={userId} />
+                  : null
         )}
 
-        {activeView === 'lead' && chatData.selectedConversation && (
-          <LeadPanel
-            conversationId={chatData.selectedConversation}
-            companyId={companyId}
-            userId={userId}
-            onLeadSaved={chatData.refreshConversations}
-          />
+        {activeView === 'lead' && (
+          unifiedActive && selectedUnifiedGroup?.conversations[0]?.provider === 'uazapi' ? (
+            <LeadPanel
+              conversationId={selectedUnifiedGroup.conversations[0].id}
+              companyId={companyId}
+              userId={userId}
+              onLeadSaved={unifiedInbox.refresh}
+              outboundTargets={outboundTargets}
+              onOutboundConversation={openOutboundConversation}
+            />
+          ) : hasMeta && selectedWAInstance.provider === 'meta' && metaLeadAdapter && metaConversationId ? (
+            <LeadPanel
+              conversationId={metaConversationId}
+              companyId={companyId}
+              userId={userId}
+              adapter={metaLeadAdapter}
+              onLeadSaved={metaChatData.refresh}
+              outboundTargets={outboundTargets}
+              onOutboundConversation={openOutboundConversation}
+            />
+          ) : chatData.selectedConversation ? (
+            <LeadPanel
+              conversationId={chatData.selectedConversation}
+              companyId={companyId}
+              userId={userId}
+              onLeadSaved={chatData.refreshConversations}
+              outboundTargets={outboundTargets}
+              onOutboundConversation={openOutboundConversation}
+            />
+          ) : null
         )}
       </div>
     </div>
