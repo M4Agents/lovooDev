@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { chatApi } from '../../../services/chat/chatApi'
 import { metaWhatsAppApi } from '../../../services/metaWhatsAppApi'
+import { META_MEDIA_RENEW_MS } from '../../../services/chat/metaMediaRefresh'
 import { supabase } from '../../../lib/supabase'
 import { ChatArea, DateIndicator, MessageBubble, actualChatMessageType, safeVideoUrl } from '../ChatArea/ChatArea'
 import { MetaChatArea } from '../MetaChatArea/MetaChatArea'
@@ -51,6 +52,14 @@ export function UnifiedHistory({
   const [reactingMessageId, setReactingMessageId] = useState<string | null>(null)
   const groupRef = useRef(group)
   groupRef.current = group
+  const renewersRef = useRef<Array<() => void>>([])
+  const trackRenew = useCallback((cancel: () => void) => {
+    renewersRef.current.push(cancel)
+  }, [])
+  useEffect(() => () => {
+    for (const cancel of renewersRef.current) cancel()
+    renewersRef.current = []
+  }, [group.key])
 
   const loadInitial = useCallback(async () => {
     const current = groupRef.current
@@ -74,7 +83,7 @@ export function UnifiedHistory({
           ...existing,
           [sourceKey(conversation)]: page.length < PAGE_SIZE,
         }))
-        scheduleMedia(companyId, page, () => groupRef.current.key === generation, setLoaded)
+        scheduleMedia(companyId, page, () => groupRef.current.key === generation, setLoaded, trackRenew)
       } catch {
         if (groupRef.current.key === generation) setError('Não foi possível carregar o histórico')
       } finally {
@@ -82,7 +91,7 @@ export function UnifiedHistory({
         if (pending === 0 && groupRef.current.key === generation) setLoading(false)
       }
     }))
-  }, [companyId, userId])
+  }, [companyId, userId, trackRenew])
 
   useEffect(() => {
     void loadInitial()
@@ -96,7 +105,7 @@ export function UnifiedHistory({
         .then((page) => {
           if (groupRef.current.key !== group.key) return
           setLoaded((current) => mergeHistory(current, page))
-          scheduleMedia(companyId, page, () => groupRef.current.key === group.key, setLoaded)
+          scheduleMedia(companyId, page, () => groupRef.current.key === group.key, setLoaded, trackRenew)
         })
         .catch(() => undefined)
     }
@@ -135,7 +144,7 @@ export function UnifiedHistory({
       for (const timer of timers.values()) clearTimeout(timer)
       void supabase.removeChannel(channel)
     }
-  }, [companyId, group.key, group.conversations, userId])
+  }, [companyId, group.key, group.conversations, userId, trackRenew])
 
   const loadOlder = async () => {
     const container = listRef.current
@@ -166,7 +175,7 @@ export function UnifiedHistory({
       setExhausted(nextExhausted)
       setLoaded((current) => [...current, ...extra])
       setShown((count) => count + PAGE_SIZE)
-      scheduleMedia(companyId, extra, () => groupRef.current.key === group.key, setLoaded)
+      scheduleMedia(companyId, extra, () => groupRef.current.key === group.key, setLoaded, trackRenew)
     } catch {
       setError('Não foi possível carregar o histórico')
     } finally {
@@ -317,24 +326,45 @@ function mergeHistory(current: UnifiedHistoryMessage[], page: UnifiedHistoryMess
   return next
 }
 
+const META_HISTORY_TYPES = new Set(['audio', 'image', 'video', 'document'])
+
 function scheduleMedia(
   companyId: string,
   page: UnifiedHistoryMessage[],
   isCurrent: () => boolean,
   setLoaded: (update: (current: UnifiedHistoryMessage[]) => UnifiedHistoryMessage[]) => void,
+  track: (cancel: () => void) => void,
 ) {
   const pending = page.filter((message) => (
-    message.provider === 'meta' && message.chat?.message_type === 'audio' && !message.mediaUrl
+    message.provider === 'meta'
+    && !message.mediaUrl
+    && META_HISTORY_TYPES.has(message.chat?.message_type ?? '')
   ))
   if (pending.length === 0 || typeof metaWhatsAppApi.resolveMedia !== 'function') return
-  void metaWhatsAppApi.resolveMedia(companyId, pending[0].conversationId, pending.map((message) => message.id))
+  const ids = pending.map((message) => message.id)
+  const conversationId = pending[0].conversationId
+  const apply = (urls: Record<string, string>, renewing: boolean) => {
+    setLoaded((current) => current.map((message) => {
+      const url = urls[message.id]
+      if (!url || !message.chat) return message
+      if (renewing && message.chat.message_type === 'audio' && message.mediaUrl) return message
+      return { ...message, mediaUrl: url, chat: { ...message.chat, media_url: url } }
+    }))
+  }
+  void metaWhatsAppApi.resolveMedia(companyId, conversationId, ids)
     .then((urls) => {
       if (!isCurrent()) return
-      setLoaded((current) => current.map((message) => {
-        const url = urls[message.id]
-        if (!url || !message.chat) return message
-        return { ...message, mediaUrl: url, chat: { ...message.chat, media_url: url } }
-      }))
+      apply(urls, false)
+      const renew = setTimeout(() => {
+        if (!isCurrent()) return
+        void metaWhatsAppApi.resolveMedia(companyId, conversationId, ids)
+          .then((next) => {
+            if (!isCurrent()) return
+            apply(next, true)
+          })
+          .catch(() => undefined)
+      }, META_MEDIA_RENEW_MS)
+      track(() => clearTimeout(renew))
     })
     .catch(() => undefined)
 }

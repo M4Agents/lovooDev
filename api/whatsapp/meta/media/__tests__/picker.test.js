@@ -669,7 +669,7 @@ describe('visibilidade da mídia de conversa', () => {
     await handler(makeReq(), res);
     expect(res._status).toBe(200);
     expect(res._body.items.map((item) => item.picker_id)).toEqual([`cml:${CML_ID}`]);
-    expect(res._body.items[0].preview_url).toBe(META_PREVIEW);
+    expect(res._body.items[0].preview_url).toBeNull();
     expect(res._body.items[0]).not.toHaveProperty('source_ref');
     expect(res._body.items[0]).not.toHaveProperty('s3_key');
   });
@@ -723,7 +723,8 @@ describe('visibilidade da mídia de conversa', () => {
     const sellerRes = makeRes();
     await handler(makeReq(), sellerRes);
     expect(sellerRes._status).toBe(200);
-    expect(sellerRes._body.items[0].preview_url).toBe(META_PREVIEW);
+    expect(sellerRes._body.items[0].preview_url).toBeNull();
+    expect(bodyText(sellerRes)).not.toContain(META_PREVIEW);
 
     getSupabaseAdmin.mockReturnValue(makeSvc({ cmlRows: [meta], lmuRows: [], flag: true }));
     validateMetaCaller.mockResolvedValue(sellerAuth('manager'));

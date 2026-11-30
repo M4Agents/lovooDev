@@ -16,8 +16,8 @@
 //   5. [somente após auth.ok] Lookup de meta_conversations com auth.companyId
 //   6. [somente após conversa válida] Query de meta_messages com auth.companyId
 //   7. [somente após messages] Resolução batched de assets de mídia (MVP4B.6C)
-//      AUDIO AWS inbound: signed GetObject (TTL 3600) via helper inbound
-//      AUDIO AWS outbound: signed GetObject (TTL 3600) só com s3_key
+//      AUDIO AWS inbound/outbound: signed GetObject (TTL 300)
+//      IMAGE/VIDEO/DOCUMENT de conversa: signed URL do bucket privado (TTL 300)
 //        clientes/{companyId}/meta-outbound/{operationId}/audio.m4a
 //      s3_key nunca no DTO
 //   8. [somente outbound com wamid] Tracking batched em meta_whatsapp_messages
@@ -74,6 +74,11 @@ import {
   META_OUTBOUND_AUDIO_S3_FILENAME,
   META_OUTBOUND_AUDIO_S3_KEY_INFIX,
 } from '../../../../lib/meta-whatsapp/awsOutboundAudio.js';
+import {
+  canSignMetaChatAsset,
+  conversationPreviewUrl,
+  signMetaChatObject,
+} from '../../../../lib/meta-whatsapp/metaChatMediaStore.js';
 
 // UUID v4 básico — rejeita inputs obviamente inválidos antes de qualquer query.
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -120,7 +125,7 @@ const ALLOWED_DELIVERY_STATUS = new Set([
 // Campos internos de company_media_library para enriquecimento do DTO de mídia.
 // s3_key e company_id: somente para assinatura AWS AUDIO e boundary de tenant.
 // Nunca expostos no DTO.
-const ASSET_FIELDS = 'id, company_id, preview_url, original_filename, mime_type, file_type, file_size, s3_key';
+const ASSET_FIELDS = 'id, company_id, preview_url, original_filename, mime_type, file_type, file_size, s3_key, source_ref';
 
 const AWS_AUDIO_KEY_INFIX = 'meta-inbound';
 const AWS_CREDS_ERR = 'aws_credentials_unavailable';
@@ -144,15 +149,6 @@ function isCompatibleMediaType(messageType, fileType) {
   return true;
 }
 
-function hasPublicPreviewUrl(previewUrl) {
-  return typeof previewUrl === 'string' && previewUrl.trim().length > 0;
-}
-
-/**
- * Roteamento: AUDIO AWS inbound usa prefixo do helper.
- * Autorização efetiva permanece em signMetaInboundAudioGetUrl (tenant + path).
- * Não aceita key do caller — somente s3_key do asset já filtrado por company_id.
- */
 function isAwsMetaInboundAudioKey(companyId, s3Key) {
   if (typeof companyId !== 'string' || typeof s3Key !== 'string') return false;
   const key = s3Key.trim();
@@ -164,7 +160,6 @@ function shouldSignAwsInboundAudio(messageType, asset, companyId) {
   if (messageType !== 'audio') return false;
   if (!asset || asset.file_type !== 'audio') return false;
   if (asset.company_id !== companyId) return false;
-  if (hasPublicPreviewUrl(asset.preview_url)) return false;
   return isAwsMetaInboundAudioKey(companyId, asset.s3_key);
 }
 
@@ -209,7 +204,6 @@ function shouldSignAwsOutboundAudio(message, asset, companyId) {
   if (!message.media_asset_id) return false;
   if (!asset || asset.file_type !== 'audio') return false;
   if (asset.company_id !== companyId) return false;
-  if (hasPublicPreviewUrl(asset.preview_url)) return false;
   return isAwsMetaOutboundAudioKey(companyId, asset.s3_key);
 }
 
@@ -307,11 +301,40 @@ async function signAudioBatch(svc, companyId, inboundToSign, outboundToSign) {
   return signed;
 }
 
-export async function signedAudioUrlsForRows(svc, companyId, rawMessages, assetMap) {
+async function signChatStorageBatch(svc, jobs) {
+  const signed = new Map();
+  if (jobs.length === 0) return signed;
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < jobs.length) {
+      const job = jobs[cursor];
+      cursor += 1;
+      try {
+        const url = await signMetaChatObject({
+          svc,
+          companyId: job.companyId,
+          objectKey: job.objectKey,
+        });
+        signed.set(job.assetId, url);
+      } catch {
+        console.error('[meta/messages] chat_media_sign_failed');
+      }
+    }
+  };
+  await Promise.all(Array.from(
+    { length: Math.min(AUDIO_SIGN_CONCURRENCY, jobs.length) },
+    () => worker(),
+  ));
+  return signed;
+}
+
+export async function signedAudioUrlsForRows(svc, companyId, rawMessages, assetMap, conversationId) {
   const inboundToSign = new Map();
   const outboundToSign = new Map();
+  const storageJobs = [];
   for (const msg of rawMessages) {
-    if (msg.message_type !== 'audio' || !msg.media_asset_id) continue;
+    if (!msg.media_asset_id) continue;
+    if (conversationId && msg.conversation_id !== conversationId) continue;
     const asset = assetMap.get(msg.media_asset_id);
     if (shouldSignAwsInboundAudio(msg.message_type, asset, companyId)) {
       inboundToSign.set(asset.id, asset.s3_key);
@@ -319,9 +342,17 @@ export async function signedAudioUrlsForRows(svc, companyId, rawMessages, assetM
     }
     if (shouldSignAwsOutboundAudio(msg, asset, companyId)) {
       outboundToSign.set(asset.id, asset.s3_key);
+      continue;
+    }
+    if (canSignMetaChatAsset({ companyId, conversationId, message: msg, asset })) {
+      storageJobs.push({ assetId: asset.id, companyId, objectKey: asset.s3_key });
     }
   }
-  return signAudioBatch(svc, companyId, inboundToSign, outboundToSign);
+  const [audio, storage] = await Promise.all([
+    signAudioBatch(svc, companyId, inboundToSign, outboundToSign),
+    signChatStorageBatch(svc, storageJobs),
+  ]);
+  return new Map([...audio, ...storage]);
 }
 
 const UNKNOWN_WINDOW = Object.freeze({ state: 'unknown', expiresAt: null });
@@ -542,7 +573,7 @@ export default async function handler(req, res) {
   // Nunca logar object key, signed URL ou credenciais.
   const signedUrlByAssetId = deferMedia
     ? new Map()
-    : await signedAudioUrlsForRows(svc, auth.companyId, rawMessages, assetMap);
+    : await signedAudioUrlsForRows(svc, auth.companyId, rawMessages, assetMap, conversation.id);
 
   // ── 8. Delivery status — batched, tenant-safe ─────────────────────────────
   // Somente outbound com wamid. Uma query para o lote; nunca N+1.
@@ -587,10 +618,10 @@ export default async function handler(req, res) {
     if (media_asset_id) {
       const asset = assetMap.get(media_asset_id);
       if (asset && isCompatibleMediaType(msg.message_type, asset.file_type)) {
-        let url = hasPublicPreviewUrl(asset.preview_url) ? asset.preview_url : null;
-        if (signedUrlByAssetId.has(asset.id)) {
-          url = signedUrlByAssetId.get(asset.id);
-        }
+        const signed = signedUrlByAssetId.get(asset.id);
+        const url = typeof signed === 'string' && signed.length > 0
+          ? signed
+          : conversationPreviewUrl(asset, auth.companyId);
         media = {
           type:      asset.file_type,
           url,

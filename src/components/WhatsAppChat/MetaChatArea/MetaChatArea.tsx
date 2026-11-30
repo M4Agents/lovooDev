@@ -406,25 +406,22 @@ function MetaMessageBubble({ message }: MetaMessageBubbleProps) {
   // INBOUND-VID: video inbound somente com media.type='video' e URL válida.
   // INBOUND-AUD: audio inbound somente com media.type='audio' e URL válida.
   // Tipos desconhecidos continuam "Mensagem não suportada".
-  const isInboundImage =
-    message.message_type === 'image' &&
-    message.media?.type === 'image' &&
-    Boolean(message.media.url)
-  const isInboundVideo =
-    message.message_type === 'video' &&
-    message.media?.type === 'video' &&
-    Boolean(message.media.url)
-  const isInboundAudio =
-    message.message_type === 'audio' &&
-    message.media?.type === 'audio' &&
-    Boolean(message.media.url)
+  const isInboundImageType =
+    message.message_type === 'image' && message.media?.type === 'image'
+  const isInboundVideoType =
+    message.message_type === 'video' && message.media?.type === 'video'
+  const isInboundAudioType =
+    message.message_type === 'audio' && message.media?.type === 'audio'
+  const isInboundImage = isInboundImageType && Boolean(message.media?.url)
+  const isInboundVideo = isInboundVideoType && Boolean(message.media?.url)
+  const isInboundAudio = isInboundAudioType && Boolean(message.media?.url)
   const isRenderable =
     message.message_type === 'text'     ||
     message.message_type === 'template' ||
     (message.message_type === 'document' && message.media?.type === 'document') ||
-    isInboundImage ||
-    isInboundVideo ||
-    isInboundAudio
+    isInboundImageType ||
+    isInboundVideoType ||
+    isInboundAudioType
 
   // Fail-closed: image/video/audio sem URL, sem media, ou media.type divergente → hasMedia = false.
   const hasMedia =

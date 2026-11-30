@@ -13,7 +13,7 @@
 //   AU-06  falha AWS transitória (upload)
 //   AU-07  falha AWS não transitória (upload)
 //   AU-08  signed URL via getSignedUrl mockado (não URL pública montada)
-//   AU-09  TTL 3600 segundos
+//   AU-09  TTL 300 segundos
 //   AU-10  rejeição de key de outro tenant
 //   AU-11  rejeição de key Uazapi (whatsapp/)
 //   AU-12  rejeição de path traversal
@@ -410,7 +410,7 @@ describe('signMetaInboundAudioGetUrl', () => {
     expect(commandArg.__type).toBe('GetObject');
     expect(commandArg.input.Key).toBe(AUTHORIZED_KEY);
     expect(commandArg.input.Bucket).toBe('aws-lovoocrm-media');
-    expect(optsArg).toEqual({ expiresIn: 3600 });
+    expect(optsArg).toEqual({ expiresIn: 300 });
 
     expect(result.url).toBe(FAKE_SIGNED_URL);
     expect(result.url).toContain('X-Amz-Signature=');
@@ -419,7 +419,7 @@ describe('signMetaInboundAudioGetUrl', () => {
     );
   });
 
-  it('AU-09: TTL explícito = 3600 segundos', async () => {
+  it('AU-09: TTL explícito = 300 segundos', async () => {
     const svc = makeSvc(makeCreds(COMPANY_A, 'A'));
 
     const result = await signMetaInboundAudioGetUrl({
@@ -428,9 +428,9 @@ describe('signMetaInboundAudioGetUrl', () => {
       objectKey: AUTHORIZED_KEY,
     });
 
-    expect(SIGNED_URL_TTL_SECONDS).toBe(3600);
-    expect(result.expiresIn).toBe(3600);
-    expect(mockGetSignedUrl.mock.calls[0][2].expiresIn).toBe(3600);
+    expect(SIGNED_URL_TTL_SECONDS).toBe(300);
+    expect(result.expiresIn).toBe(300);
+    expect(mockGetSignedUrl.mock.calls[0][2].expiresIn).toBe(300);
   });
 
   it('AU-10: key de outro tenant é rejeitada; getSignedUrl = 0', async () => {

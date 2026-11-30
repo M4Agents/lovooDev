@@ -701,7 +701,7 @@ describe('STORAGE — destinationKey e upload', () => {
 
     await downloadAndStoreInboundMedia({ ...BASE_PARAMS, svc });
 
-    expect(mockStorageFrom).toHaveBeenCalledWith('aws-lovoocrm-media');
+    expect(mockStorageFrom).toHaveBeenCalledWith('meta-chat-media');
     expect(uploadMetaInboundAudio).not.toHaveBeenCalled();
     const uploadKey = mockUpload.mock.calls[0][0];
     expect(uploadKey).toMatch(
@@ -709,12 +709,12 @@ describe('STORAGE — destinationKey e upload', () => {
     );
   });
 
-  it('B-19b: bucket hardcoded = aws-lovoocrm-media', async () => {
+  it('B-19b: bucket hardcoded = meta-chat-media', async () => {
     const { svc, mockStorageFrom } = makeSvc();
     await downloadAndStoreInboundMedia({ ...BASE_PARAMS, svc });
     // Todas chamadas ao storage.from devem usar o bucket correto
     for (const call of mockStorageFrom.mock.calls) {
-      expect(call[0]).toBe('aws-lovoocrm-media');
+      expect(call[0]).toBe('meta-chat-media');
     }
   });
 
@@ -745,7 +745,7 @@ describe('STORAGE — destinationKey e upload', () => {
     expect(options.upsert).toBe(false);
 
     // Bucket hardcoded — nunca vindo do caller
-    expect(mockStorageFrom).toHaveBeenCalledWith('aws-lovoocrm-media');
+    expect(mockStorageFrom).toHaveBeenCalledWith('meta-chat-media');
   });
 
   it('B-20: storage upload failure → inbound_media_storage_failed, sem CML insert', async () => {
@@ -774,6 +774,7 @@ describe('CML INSERT — campos e created_by', () => {
     const payload = mockInsert.mock.calls[0][0];
     expect(payload.company_id).toBe(FAKE_COMPANY_ID);
     expect(payload.source_ref).toBe(`meta-inbound:${FAKE_WAMID}`);
+    expect(payload.preview_url).toBeNull();
   });
 
   it('B-21b: insert contém file_type lowercase correto', async () => {

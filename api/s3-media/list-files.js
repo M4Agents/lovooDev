@@ -7,6 +7,7 @@
 // Segurança multi-tenant garantida
 
 import { createClient } from '@supabase/supabase-js'
+import { conversationPreviewUrl } from '../lib/meta-whatsapp/metaChatMediaStore.js'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY)
 
@@ -132,7 +133,7 @@ export default async function handler(req, res) {
         file_type: file.file_type,
         mime_type: file.mime_type,
         file_size: file.file_size,
-        preview_url: file.preview_url,
+        preview_url: conversationPreviewUrl(file, file.company_id),
         created_at: file.created_at,
         company_id: file.company_id,
         folder_id: file.folder_id,

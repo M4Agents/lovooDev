@@ -298,7 +298,7 @@ describe('MetaChatArea — MVP3D', () => {
         conversation={CONV_FULL}
       />
     )
-    expect(mockUseMetaChatMessages).toHaveBeenCalledWith(COMPANY_ID, CONV_ID)
+    expect(mockUseMetaChatMessages).toHaveBeenCalledWith(COMPANY_ID, CONV_ID, { windowOnly: false })
   })
 
   // MA-02 — header: contact_name presente
@@ -1812,10 +1812,10 @@ describe('MetaChatArea — INBOUND IMAGE render', () => {
     expect(screen.queryByTestId('msg-media-image')).toBeNull()
   })
 
-  it('F-INB-IMG-05: image + media.url=null → Mensagem não suportada (não inventa conteúdo)', () => {
+  it('F-INB-IMG-05: image sem URL permanece no balão e não inventa mídia', () => {
     mockIdle({ messages: [makeInboundImgMsg({ url: null })] })
     render(<MetaChatArea companyId={COMPANY_ID} conversationId={CONV_ID} conversation={CONV_FULL} />)
-    expect(screen.getByText('Mensagem não suportada')).toBeTruthy()
+    expect(screen.queryByText('Mensagem não suportada')).toBeNull()
     expect(screen.queryByTestId('msg-media-image')).toBeNull()
   })
 
@@ -1925,10 +1925,10 @@ describe('MetaChatArea — INBOUND VIDEO render', () => {
     expect(screen.queryByTestId('msg-media-video')).toBeNull()
   })
 
-  it('F-INB-VID-05: video + media.url=null → Mensagem não suportada (não inventa conteúdo)', () => {
+  it('F-INB-VID-05: video sem URL permanece no balão e não inventa mídia', () => {
     mockIdle({ messages: [makeInboundVidMsg({ url: null })] })
     render(<MetaChatArea companyId={COMPANY_ID} conversationId={CONV_ID} conversation={CONV_FULL} />)
-    expect(screen.getByText('Mensagem não suportada')).toBeTruthy()
+    expect(screen.queryByText('Mensagem não suportada')).toBeNull()
     expect(screen.queryByTestId('msg-media-video')).toBeNull()
   })
 
@@ -2382,10 +2382,10 @@ describe('MetaChatArea — INBOUND AUDIO render', () => {
     expect(screen.queryByText('Mensagem não suportada')).toBeNull()
   })
 
-  it('F-INB-AUD-03: URL ausente → Mensagem não suportada', () => {
+  it('F-INB-AUD-03: URL ausente não mostra player e não marca como formato inválido', () => {
     mockIdle({ messages: [makeInboundAudMsg({ url: null })] })
     render(<MetaChatArea companyId={COMPANY_ID} conversationId={CONV_ID} conversation={CONV_FULL} />)
-    expect(screen.getByText('Mensagem não suportada')).toBeTruthy()
+    expect(screen.queryByText('Mensagem não suportada')).toBeNull()
     expect(screen.queryByTestId('msg-media-audio')).toBeNull()
     expect(screen.queryByTestId('msg-media-audio-link')).toBeNull()
   })

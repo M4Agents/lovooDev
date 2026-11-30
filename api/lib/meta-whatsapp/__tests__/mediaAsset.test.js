@@ -523,4 +523,17 @@ describe('validateMediaAsset — garantias de isolamento', () => {
 
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it('conversa Meta baixa do bucket privado e a biblioteca permanece no bucket público', async () => {
+    const privateKey = `biblioteca/companies/${VALID_COMPANY_ID}/meta-inbound/bbbbbbbb-0000-0000-0000-bbbbbbbbbbbb/photo.jpg`;
+    fileTypeFromBlob.mockResolvedValue({ ext: 'jpg', mime: 'image/jpeg' });
+    const privateSvc = makeSupabase({ assetRow: makeAsset({ s3_key: privateKey }) });
+    await validateMediaAsset({ supabase: privateSvc, ...VALID_IMAGE_PARAMS });
+    expect(privateSvc.storage.from).toHaveBeenCalledWith('meta-chat-media');
+
+    fileTypeFromBlob.mockResolvedValue({ ext: 'jpg', mime: 'image/jpeg' });
+    const librarySvc = makeSupabase();
+    await validateMediaAsset({ supabase: librarySvc, ...VALID_IMAGE_PARAMS });
+    expect(librarySvc.storage.from).toHaveBeenCalledWith('aws-lovoocrm-media');
+  });
 });

@@ -8,7 +8,7 @@ import { signedAudioUrlsForRows } from './messages.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_IDS = 100;
-const ASSET_FIELDS = 'id, company_id, preview_url, original_filename, mime_type, file_type, file_size, s3_key';
+const ASSET_FIELDS = 'id, company_id, preview_url, original_filename, mime_type, file_type, file_size, s3_key, source_ref';
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
@@ -57,7 +57,7 @@ export default async function handler(req, res) {
 
     const { data: rows, error: msgErr } = await svc
       .from('meta_messages')
-      .select('id, direction, message_type, media_asset_id')
+      .select('id, direction, message_type, media_asset_id, conversation_id')
       .eq('company_id', auth.companyId)
       .eq('conversation_id', conversation.id)
       .eq('instance_id', conversation.instance_id)
@@ -76,7 +76,13 @@ export default async function handler(req, res) {
       for (const asset of assets ?? []) assetMap.set(asset.id, asset);
     }
 
-    const signed = await signedAudioUrlsForRows(svc, auth.companyId, rows ?? [], assetMap);
+    const signed = await signedAudioUrlsForRows(
+      svc,
+      auth.companyId,
+      rows ?? [],
+      assetMap,
+      conversation.id,
+    );
     const urls = {};
     for (const row of rows ?? []) {
       const url = signed.get(row.media_asset_id);

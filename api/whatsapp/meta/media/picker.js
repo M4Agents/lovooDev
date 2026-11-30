@@ -37,6 +37,7 @@ import {
   META_CONVERSATION_SOURCE_OR,
   filterAssignedCompanyMedia,
 } from '../../../lib/meta-whatsapp/metaMediaAccess.js';
+import { conversationPreviewUrl } from '../../../lib/meta-whatsapp/metaChatMediaStore.js';
 import {
   MEDIA_SIZE_LIMITS,
   MIME_TO_MEDIA_TYPE,
@@ -217,7 +218,7 @@ export default async function handler(req, res) {
         media_type:  mediaType,
         mime_type:   r.mime_type,
         file_size:   r.file_size,
-        preview_url: r.preview_url ?? null,
+        preview_url: conversationPreviewUrl(r, auth.companyId),
         _date:       r.created_at,
       }));
 
