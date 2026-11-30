@@ -14,7 +14,8 @@ vi.mock('../../../services/chat/chatApi', () => ({
     getRecentMessages: vi.fn(async () => [
       { id: 'out', conversation_id: 'uaz', instance_id: 'uaz-inst', timestamp: new Date('2026-11-30T12:00:00Z'), created_at: new Date('2026-11-30T12:00:00Z'), updated_at: new Date('2026-11-30T12:00:00Z'), direction: 'outbound', content: 'texto-uaz', message_type: 'text', status: 'read', is_scheduled: false, media_url: null },
       { id: 'img', conversation_id: 'uaz', instance_id: 'uaz-inst', timestamp: new Date('2026-11-30T12:01:00Z'), created_at: new Date('2026-11-30T12:01:00Z'), updated_at: new Date('2026-11-30T12:01:00Z'), direction: 'inbound', content: '', message_type: 'image', status: 'delivered', is_scheduled: false, media_url: 'https://cdn.example/foto.jpg', uazapi_message_id: 'wamid-img' },
-      { id: 'aud', conversation_id: 'uaz', instance_id: 'uaz-inst', timestamp: new Date('2026-11-30T12:02:00Z'), created_at: new Date('2026-11-30T12:02:00Z'), updated_at: new Date('2026-11-30T12:02:00Z'), direction: 'outbound', content: '', message_type: 'audio', status: 'delivered', is_scheduled: false, media_url: 'https://cdn.example/audio.ogg' },
+      { id: 'aud', conversation_id: 'uaz', instance_id: 'uaz-off', timestamp: new Date('2026-11-30T12:02:00Z'), created_at: new Date('2026-11-30T12:02:00Z'), updated_at: new Date('2026-11-30T12:02:00Z'), direction: 'outbound', content: '', message_type: 'audio', status: 'delivered', is_scheduled: false, media_url: 'https://cdn.example/audio.ogg' },
+      { id: 'old', conversation_id: 'uaz', timestamp: new Date('2026-11-30T12:03:00Z'), created_at: new Date('2026-11-30T12:03:00Z'), updated_at: new Date('2026-11-30T12:03:00Z'), direction: 'inbound', content: 'sem-origem', message_type: 'text', status: 'delivered', is_scheduled: false, media_url: null },
     ]),
     getOlderMessages: vi.fn(async () => []),
   },
@@ -58,7 +59,7 @@ describe('UnifiedHistory apresentação', () => {
         companyId={companyId}
         userId="user-1"
         group={group}
-        instanceLabels={{ 'uaz-inst': 'Loja', 'meta-inst': 'Comercial' }}
+        instanceLabels={{ 'uaz-inst': 'Loja', 'uaz-off': 'Antiga', 'meta-inst': 'Comercial' }}
       />
     )
 
@@ -72,8 +73,10 @@ describe('UnifiedHistory apresentação', () => {
     expect(document.querySelector('video')?.getAttribute('src')).toBe('https://cdn.example/video.mp4')
     expect(document.querySelector('audio')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'contrato.pdf' }).getAttribute('href')).toBe('https://cdn.example/contrato.pdf')
-    expect(screen.getAllByText('Loja').length).toBe(3)
+    expect(screen.getAllByText('Loja').length).toBe(2)
+    expect(screen.getAllByText('Antiga').length).toBe(1)
     expect(screen.getAllByText('Comercial').length).toBe(2)
+    expect(screen.getByText('sem-origem').closest('[data-message-date]')?.querySelector('.text-gray-400')).toBeNull()
     expect(history.textContent).not.toContain('meta-inst')
     expect(history.textContent).not.toContain('uaz-inst')
     expect(history.textContent).not.toContain(companyId)

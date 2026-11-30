@@ -8,6 +8,7 @@ import {
   takeHistoryPage,
   historySourceLabel,
   listedConversationId,
+  messageInstanceLabel,
   canQuoteOnDestination,
   replyMessageIdForSend,
   buildInstanceLabels,
@@ -124,6 +125,17 @@ describe('takeHistoryPage', () => {
     expect(second.page.map((item) => item.id)).toEqual(['3'])
     expect(second.page.every((item) => isBeforeCursor(item, cursor))).toBe(true)
     expect(second.page.some((item) => item.id === first.page[1].id)).toBe(false)
+  })
+})
+
+describe('messageInstanceLabel', () => {
+  const labels = { 'uaz-off': 'Antiga', 'meta-inst': 'Comercial' }
+  it('usa só o id da mensagem e omite origem ausente', () => {
+    expect(messageInstanceLabel('uaz-off', labels)).toBe('Antiga')
+    expect(messageInstanceLabel('meta-inst', labels)).toBe('Comercial')
+    expect(messageInstanceLabel(undefined, labels)).toBeNull()
+    expect(messageInstanceLabel('outra-empresa', labels)).toBeNull()
+    expect(messageInstanceLabel('uaz-off', { 'uaz-off': '0471366b-e3ad-4289-9fe3-24d0b012efcd' })).toBeNull()
   })
 })
 

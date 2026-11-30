@@ -14,6 +14,7 @@ import { useInstagramCommentsData } from '../../hooks/instagram/useInstagramComm
 import { useMetaWhatsAppInstances } from '../../hooks/useMetaWhatsAppInstances'
 import { useMetaChatData } from '../../hooks/chat/useMetaChatData'
 import { useUnifiedInbox, fetchUnifiedLeadGroup, singleConversationGroup } from '../../hooks/chat/useUnifiedInbox'
+import { useInstanceLabels } from '../../hooks/chat/useInstanceLabels'
 import { useAuth } from '../../contexts/AuthContext'
 import { ConversationSidebar } from './ConversationSidebar/ConversationSidebar'
 import { ChatArea } from './ChatArea/ChatArea'
@@ -23,7 +24,7 @@ import { LockedChatPanel } from './LockedChatPanel'
 import { InstagramMainArea, InstagramRightPanel } from './InstagramAreaRenderer'
 import { MetaChatArea } from './MetaChatArea/MetaChatArea'
 import { UnifiedChatPane, type SendDestination } from './UnifiedHistory/UnifiedHistory'
-import { buildInstanceLabels, listedConversationId } from '../../services/chat/unifiedInbox'
+import { listedConversationId } from '../../services/chat/unifiedInbox'
 import type { ChatConversation, ChatLayoutProps } from '../../types/whatsapp-chat'
 import type { ChatChannel } from '../../types/instagram-chat'
 import type { InstagramCommentsFilter } from '../../types/instagram-comments'
@@ -155,13 +156,7 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
     return saved === 'instagram' || saved === 'whatsapp' ? saved : 'whatsapp'
   })
   const hasMeta = metaInstances.instances.length > 0
-  const instanceLabels = useMemo(() => buildInstanceLabels([
-    ...chatData.instances.map((instance) => ({ id: instance.id, name: instance.instance_name })),
-    ...metaInstances.instances.map((instance) => ({
-      id: instance.id,
-      name: instance.display_name,
-    })),
-  ]), [chatData.instances, metaInstances.instances])
+  const instanceLabels = useInstanceLabels(companyId, metaInstances.instances)
   const unifiedList = selectedChannel === 'whatsapp' && hasMeta && selectedWAInstance.id === 'all'
   const unifiedInbox = useUnifiedInbox(
     selectedChannel === 'whatsapp' && hasMeta,
@@ -741,13 +736,7 @@ export const ChatLayoutMobile: React.FC<ChatLayoutProps> = ({
   const chatData = useChatData(companyId, userId, undefined, visibilityContext)
   const metaInstances = useMetaWhatsAppInstances(companyId)
   const hasMeta = metaInstances.instances.length > 0
-  const instanceLabels = useMemo(() => buildInstanceLabels([
-    ...chatData.instances.map((instance) => ({ id: instance.id, name: instance.instance_name })),
-    ...metaInstances.instances.map((instance) => ({
-      id: instance.id,
-      name: instance.display_name,
-    })),
-  ]), [chatData.instances, metaInstances.instances])
+  const instanceLabels = useInstanceLabels(companyId, metaInstances.instances)
   const [selectedWAInstance, setSelectedWAInstance] = useState<SelectedWhatsAppInstance>(() => {
     const initial = chatData.selectedInstance
     if (!initial || initial === 'all') return { provider: undefined, id: 'all' }

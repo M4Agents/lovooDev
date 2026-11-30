@@ -961,6 +961,20 @@ export class ChatApi {
     }
   }
 
+  static async listInstanceNames(companyId: string): Promise<Array<{ id: string; instance_name: string | null }>> {
+    const { data, error } = await supabase
+      .from('whatsapp_life_instances')
+      .select('id, instance_name')
+      .eq('company_id', companyId)
+      .is('deleted_at', null)
+    if (error || !Array.isArray(data)) return []
+    return data.flatMap((row) => (
+      row && typeof row.id === 'string'
+        ? [{ id: row.id, instance_name: typeof row.instance_name === 'string' ? row.instance_name : null }]
+        : []
+    ))
+  }
+
   // =====================================================
   // SINCRONIZAÇÃO DE STATUS EM BACKGROUND
   // =====================================================

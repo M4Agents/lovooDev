@@ -10,7 +10,7 @@ import type { MetaChatConversation, MetaChatMessage } from '../../../types/meta-
 import {
   canQuoteOnDestination,
   compareHistoryDesc,
-  historySourceLabel,
+  messageInstanceLabel,
   takeHistoryPage,
   type UnifiedGroup,
   type UnifiedHistoryMessage,
@@ -260,7 +260,7 @@ export function UnifiedHistory({
         {visible.map((message, index) => {
           const chat = message.chat || fallbackChat(message, companyId)
           const previous = index > 0 ? (visible[index - 1].chat || fallbackChat(visible[index - 1], companyId)) : null
-          const label = historySourceLabel(message.provider, instanceLabels[message.instanceId] || message.instanceName)
+          const label = messageInstanceLabel(message.instanceId, instanceLabels)
           const quoteAllowed = Boolean(sendTarget && canQuoteOnDestination(message, sendTarget))
           return (
             <div key={`${message.provider}:${message.id}`} data-message-date={chat.timestamp.toISOString()}>

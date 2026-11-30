@@ -53,6 +53,14 @@ export function historySourceLabel(_provider: InboxProvider, instanceName?: stri
   return friendlyInstanceName(instanceName)
 }
 
+export function messageInstanceLabel(
+  instanceId: string | null | undefined,
+  labels: Record<string, string>,
+): string | null {
+  if (!instanceId) return null
+  return historySourceLabel('uazapi', labels[instanceId])
+}
+
 export function canQuoteOnDestination(
   message: { provider: InboxProvider; conversationId: string },
   target: { provider: InboxProvider; conversationId: string },

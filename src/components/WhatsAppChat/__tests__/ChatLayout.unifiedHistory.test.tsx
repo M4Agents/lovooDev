@@ -182,6 +182,7 @@ vi.mock('../../../services/chat/chatApi', () => ({
       id: 'm-uaz', conversation_id: 'uaz-40861', instance_id: 'uaz-inst', timestamp: new Date('2026-11-30T12:00:00Z'), direction: 'inbound', content: 'ola-uaz', media_url: null,
     }]),
     getOlderMessages: vi.fn(async () => []),
+    listInstanceNames: vi.fn(async () => [{ id: 'uaz-inst', instance_name: 'Loja' }]),
   },
 }))
 vi.mock('../../../services/metaWhatsAppApi', () => ({
@@ -217,6 +218,8 @@ describe('ChatLayout histórico unificado', () => {
     expect(screen.getByTestId('chat-header').textContent).toBe('Contato')
     expect(screen.getByTestId('composer').textContent).toBe('uazapi:uaz-40861:true')
     expect(screen.getByTestId('selected-row').textContent).toBe('uaz-40861')
+    expect((await screen.findAllByText('Loja')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('Meta')).length).toBeGreaterThan(0)
 
     fireEvent.click(screen.getByRole('button', { name: 'trocar-destino' }))
 
@@ -227,5 +230,7 @@ describe('ChatLayout histórico unificado', () => {
     expect(screen.getByTestId('chat-header').textContent).toBe('Contato')
     expect(screen.getByTestId('list-instance').textContent).toBe('uaz-inst')
     expect(screen.getByTestId('selected-row').textContent).toBe('uaz-40861')
+    expect((await screen.findAllByText('Loja')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('Meta')).length).toBeGreaterThan(0)
   })
 })
