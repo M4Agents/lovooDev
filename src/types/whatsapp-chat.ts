@@ -205,6 +205,7 @@ export interface ChatAreaProps {
   conversationId: string
   companyId: string
   userId: string
+  composerOnly?: boolean
 }
 
 export interface LeadPanelProps {

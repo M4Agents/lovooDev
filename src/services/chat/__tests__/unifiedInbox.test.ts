@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   groupAuthorizedConversations,
+  selectLeadGroup,
   isBeforeCursor,
   pageGroups,
   rowsFromInboxPayload,
@@ -85,6 +86,19 @@ describe('groupAuthorizedConversations', () => {
     })
     expect(parsed.rows.map((row) => row.id)).toEqual(['m1'])
     expect(parsed.cursor?.key).toBe('conv:meta:m1')
+  })
+
+  it('separa o lead 16767 do grupo 40861 com o mesmo telefone', () => {
+    const phone = '5511999198369'
+    const groups = groupAuthorizedConversations(company, [
+      row({ provider: 'meta', id: 'meta-40861', leadId: 40861, contactPhone: phone }),
+      row({ provider: 'uazapi', id: 'uaz-40861', leadId: 40861, contactPhone: phone }),
+      row({ provider: 'uazapi', id: 'uaz-16767', leadId: 16767, contactPhone: phone }),
+    ])
+
+    expect(selectLeadGroup(groups, 40861)?.conversations.map((item) => item.id)).toEqual(['meta-40861', 'uaz-40861'])
+    expect(selectLeadGroup(groups, 16767)?.conversations.map((item) => item.id)).toEqual(['uaz-16767'])
+    expect(selectLeadGroup(groups, null)).toBeNull()
   })
 })
 

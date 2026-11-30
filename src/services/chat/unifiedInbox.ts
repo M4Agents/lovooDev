@@ -68,6 +68,11 @@ function compareConversation(a: AuthorizedConversation, b: AuthorizedConversatio
   return a.id < b.id ? 1 : a.id > b.id ? -1 : 0
 }
 
+export function selectLeadGroup(groups: UnifiedGroup[], leadId: number | null): UnifiedGroup | null {
+  if (leadId == null || leadId <= 0) return null
+  return groups.find((group) => group.leadId === leadId) ?? null
+}
+
 export function groupAuthorizedConversations(
   companyId: string,
   rows: AuthorizedConversation[],

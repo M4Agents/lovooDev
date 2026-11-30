@@ -6,11 +6,65 @@ import { isConversationVisibleForUser } from '../../utils/chatVisibility'
 import {
   groupAuthorizedConversations,
   rowsFromInboxPayload,
+  selectLeadGroup,
+  type AuthorizedConversation,
+  type InboxProvider,
   type UnifiedGroup,
 } from '../../services/chat/unifiedInbox'
 
 const PAGE_SIZE = 50
 const COMPANY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export async function fetchUnifiedLeadGroup(companyId: string, leadId: number, phone: string): Promise<UnifiedGroup | null> {
+  const digits = phone.replace(/\D/g, '')
+  const search = digits.length >= 10 ? digits : phone.trim()
+  if (!COMPANY_UUID.test(companyId) || leadId <= 0 || search.length < 2) return null
+  const { data, error } = await supabase.rpc('list_unified_inbox_page', {
+    p_company_id: companyId,
+    p_filter: 'all',
+    p_search: search,
+    p_limit: PAGE_SIZE,
+    p_cursor_at: null,
+    p_cursor_key: null,
+  })
+  if (error || !data?.success) return null
+  const parsed = rowsFromInboxPayload(companyId, data)
+  return selectLeadGroup(groupAuthorizedConversations(companyId, parsed.rows), leadId)
+}
+
+export function singleConversationGroup(input: {
+  companyId: string
+  provider: InboxProvider
+  id: string
+  instanceId: string
+  leadId: number | null
+  title: string
+  phone: string
+}): UnifiedGroup {
+  const leadId = input.leadId != null && input.leadId > 0 ? input.leadId : null
+  const row: AuthorizedConversation = {
+    provider: input.provider,
+    id: input.id,
+    companyId: input.companyId,
+    instanceId: input.instanceId,
+    leadId,
+    contactName: input.title,
+    contactPhone: input.phone,
+    unreadCount: 0,
+  }
+  return {
+    key: leadId ? `lead:${input.companyId}:${leadId}` : `conv:${input.provider}:${input.id}`,
+    companyId: input.companyId,
+    leadId,
+    title: input.title || input.phone || 'Conversa',
+    phone: input.phone,
+    preview: '',
+    activityAt: null,
+    unreadCount: 0,
+    providers: [input.provider],
+    conversations: [row],
+  }
+}
 
 type Cursor = { activityAt: string | null; key: string }
 

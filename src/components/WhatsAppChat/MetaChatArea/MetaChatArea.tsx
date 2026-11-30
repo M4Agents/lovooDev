@@ -199,6 +199,7 @@ export interface MetaChatAreaProps {
   companyId:      string
   conversationId: string
   conversation:   MetaChatConversation | undefined
+  composerOnly?:  boolean
 }
 
 // ── Header ────────────────────────────────────────────────────────────────────
@@ -552,7 +553,7 @@ function MetaMessageBubble({ message }: MetaMessageBubbleProps) {
 
 // ── Componente principal ──────────────────────────────────────────────────────
 
-export function MetaChatArea({ companyId, conversationId, conversation }: MetaChatAreaProps) {
+export function MetaChatArea({ companyId, conversationId, conversation, composerOnly = false }: MetaChatAreaProps) {
   const {
     messages,
     loading,
@@ -756,12 +757,13 @@ export function MetaChatArea({ companyId, conversationId, conversation }: MetaCh
   const canOpenPicker  = !isSending && !!conversation?.instance_id
 
   return (
-    <div className="flex flex-col h-full bg-white/60 backdrop-blur-sm">
+    <div className={composerOnly ? 'shrink-0 border-t border-slate-200/60 bg-white' : 'flex flex-col h-full bg-white/60 backdrop-blur-sm'}>
       {/* Header — sempre presente, mesmo com conversation undefined */}
-      <MetaChatHeader conversation={conversation} />
+      {!composerOnly && <MetaChatHeader conversation={conversation} />}
 
       {/* Área de mensagens — flex-1 + overflow-y-auto */}
       <div
+        hidden={composerOnly}
         ref={listRef}
         className="flex-1 overflow-y-auto px-4 py-3 bg-gradient-to-b from-slate-50/40 to-white/40"
       >

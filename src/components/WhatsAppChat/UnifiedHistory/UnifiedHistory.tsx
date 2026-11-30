@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { chatApi } from '../../../services/chat/chatApi'
 import { metaWhatsAppApi } from '../../../services/metaWhatsAppApi'
+import { supabase } from '../../../lib/supabase'
+import { ChatArea } from '../ChatArea/ChatArea'
+import { MetaChatArea } from '../MetaChatArea/MetaChatArea'
+import type { MetaChatConversation } from '../../../types/meta-whatsapp'
 import {
   compareHistoryDesc,
   takeHistoryPage,
@@ -25,11 +29,15 @@ export function UnifiedHistory({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const groupRef = useRef(group)
+  groupRef.current = group
+
   const loadInitial = useCallback(async () => {
+    const current = groupRef.current
     setLoading(true)
     setError(null)
     try {
-      const batches = await Promise.all(group.conversations.map(async (conversation) => {
+      const batches = await Promise.all(current.conversations.map(async (conversation) => {
         const page = await fetchPage(companyId, userId, conversation, null)
         return { key: sourceKey(conversation), page }
       }))
@@ -47,11 +55,45 @@ export function UnifiedHistory({
     } finally {
       setLoading(false)
     }
-  }, [companyId, group, userId])
+  }, [companyId, userId])
 
   useEffect(() => {
     void loadInitial()
-  }, [loadInitial])
+  }, [loadInitial, group.key])
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const refreshRecent = () => {
+      void (async () => {
+        const batches = await Promise.all(groupRef.current.conversations.map((conversation) => (
+          fetchPage(companyId, userId, conversation, null)
+        )))
+        const fresh = batches.flat()
+        setLoaded((current) => {
+          const seen = new Set(current.map((message) => `${message.provider}:${message.id}`))
+          const extra = fresh.filter((message) => !seen.has(`${message.provider}:${message.id}`))
+          return extra.length > 0 ? [...current, ...extra] : current
+        })
+      })()
+    }
+    const channel = supabase.channel(`unified-history-${companyId}-${group.key}`)
+    for (const table of ['chat_messages', 'meta_messages']) {
+      channel.on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table,
+        filter: `company_id=eq.${companyId}`,
+      }, () => {
+        if (timer) clearTimeout(timer)
+        timer = setTimeout(refreshRecent, 400)
+      })
+    }
+    channel.subscribe()
+    return () => {
+      if (timer) clearTimeout(timer)
+      void supabase.removeChannel(channel)
+    }
+  }, [companyId, group.key, userId])
 
   const loadOlder = async () => {
     if (loaded.length > shown) {
@@ -85,7 +127,7 @@ export function UnifiedHistory({
   const hasMore = loaded.length > shown || Object.values(exhausted).some((done) => !done)
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col" data-testid="unified-history">
       <div className="border-b border-slate-200 px-4 py-3">
         <h3 className="text-sm font-semibold text-slate-800">{group.title}</h3>
         <p className="text-xs text-slate-500">{group.providers.join(' · ')}</p>
@@ -163,4 +205,68 @@ async function fetchPage(
     text: row.body || '',
     mediaUrl: row.media?.url || null,
   }))
+}
+
+export type SendDestination = {
+  provider: 'uazapi' | 'meta'
+  conversationId: string
+  instanceId: string
+}
+
+export function UnifiedChatPane({
+  companyId,
+  userId,
+  group,
+  sendTarget,
+}: {
+  companyId: string
+  userId: string
+  group: UnifiedGroup
+  sendTarget: SendDestination
+}) {
+  const metaConversation: MetaChatConversation | undefined = sendTarget.provider === 'meta'
+    ? metaComposerConversation(group, sendTarget)
+    : undefined
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="min-h-0 flex-1">
+        <UnifiedHistory key={group.key} companyId={companyId} userId={userId} group={group} />
+      </div>
+      {sendTarget.provider === 'meta' ? (
+        <MetaChatArea
+          composerOnly
+          companyId={companyId}
+          conversationId={sendTarget.conversationId}
+          conversation={metaConversation}
+        />
+      ) : (
+        <ChatArea
+          composerOnly
+          conversationId={sendTarget.conversationId}
+          companyId={companyId}
+          userId={userId}
+        />
+      )}
+    </div>
+  )
+}
+
+function metaComposerConversation(group: UnifiedGroup, target: SendDestination): MetaChatConversation {
+  const row = group.conversations.find((conversation) => conversation.id === target.conversationId)
+  const at = row?.activityAt || new Date(0).toISOString()
+  return {
+    id: target.conversationId,
+    instance_id: target.instanceId,
+    wa_id: row?.contactPhone || group.phone || '',
+    contact_name: row?.contactName || group.title || null,
+    status: 'active',
+    unread_count: row?.unreadCount || 0,
+    last_message_at: row?.activityAt || null,
+    last_message_preview: row?.preview || null,
+    created_at: at,
+    updated_at: at,
+    lead_id: group.leadId,
+    assigned_to: row?.assignedTo ?? null,
+    profile_picture_url: null,
+  }
 }

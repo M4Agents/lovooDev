@@ -41,7 +41,8 @@ import { ContactAttemptModal } from '../ContactAttemptModal'
 export const ChatArea: React.FC<ChatAreaProps> = ({
   conversationId,
   companyId,
-  userId
+  userId,
+  composerOnly = false,
 }) => {
   const { t } = useTranslation('chat')
   const { user } = useAuth()
@@ -1193,13 +1194,13 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
   return (
     <div 
-      className="flex flex-col h-full relative"
+      className={`flex flex-col relative ${composerOnly ? 'shrink-0' : 'h-full'}`}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
       {/* Header */}
-      <div className="px-6 py-4 border-b border-gray-200 bg-white">
+      <div className={`px-6 py-4 border-b border-gray-200 bg-white ${composerOnly ? 'hidden' : ''}`}>
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-3">
             <div className="w-10 h-10 rounded-full overflow-hidden bg-gray-300 flex items-center justify-center">
@@ -1526,7 +1527,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       {/* Mensagens */}
       <div 
         ref={messagesContainerRef}
-        className="flex-1 overflow-y-auto p-4 space-y-4 bg-[#f5f2eb] relative"
+        className={`flex-1 overflow-y-auto p-4 space-y-4 bg-[#f5f2eb] relative ${composerOnly ? 'hidden' : ''}`}
         onScroll={handleScroll}
       >
         {/* Indicador de data flutuante */}
