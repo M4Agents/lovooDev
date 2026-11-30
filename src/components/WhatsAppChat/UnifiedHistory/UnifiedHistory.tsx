@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { chatApi } from '../../../services/chat/chatApi'
 import { metaWhatsAppApi } from '../../../services/metaWhatsAppApi'
 import { supabase } from '../../../lib/supabase'
-import { ChatArea } from '../ChatArea/ChatArea'
+import { ChatArea, DateIndicator, MessageBubble, actualChatMessageType, safeVideoUrl } from '../ChatArea/ChatArea'
 import { MetaChatArea } from '../MetaChatArea/MetaChatArea'
-import type { MetaChatConversation } from '../../../types/meta-whatsapp'
+import type { ChatConversation, ChatMessage } from '../../../types/whatsapp-chat'
+import type { MetaChatConversation, MetaChatMessage } from '../../../types/meta-whatsapp'
 import {
+  canQuoteOnDestination,
   compareHistoryDesc,
+  historySourceLabel,
   takeHistoryPage,
   type UnifiedGroup,
   type UnifiedHistoryMessage,
@@ -18,10 +22,16 @@ export function UnifiedHistory({
   companyId,
   userId,
   group,
+  instanceLabels = {},
+  sendTarget = null,
+  onQuote,
 }: {
   companyId: string
   userId: string
   group: UnifiedGroup
+  instanceLabels?: Record<string, string>
+  sendTarget?: SendDestination | null
+  onQuote?: (message: ChatMessage) => void
 }) {
   const [loaded, setLoaded] = useState<UnifiedHistoryMessage[]>([])
   const [shown, setShown] = useState(PAGE_SIZE)
@@ -29,32 +39,49 @@ export function UnifiedHistory({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const { t } = useTranslation('chat')
+  const listRef = useRef<HTMLDivElement>(null)
+  const endRef = useRef<HTMLDivElement>(null)
+  const atBottomRef = useRef(true)
+  const preserveScrollRef = useRef(false)
+  const [expandedVideoId, setExpandedVideoId] = useState<string | null>(null)
+  const [videoErrors, setVideoErrors] = useState<Set<string>>(new Set())
+  const [visibleDate, setVisibleDate] = useState('')
+  const [showDate, setShowDate] = useState(false)
+  const [reactingMessageId, setReactingMessageId] = useState<string | null>(null)
   const groupRef = useRef(group)
   groupRef.current = group
 
   const loadInitial = useCallback(async () => {
     const current = groupRef.current
+    const generation = current.key
     setLoading(true)
     setError(null)
-    try {
-      const batches = await Promise.all(current.conversations.map(async (conversation) => {
-        const page = await fetchPage(companyId, userId, conversation, null)
-        return { key: sourceKey(conversation), page }
-      }))
-      const nextExhausted: Record<string, boolean> = {}
-      const rows: UnifiedHistoryMessage[] = []
-      for (const batch of batches) {
-        nextExhausted[batch.key] = batch.page.length < PAGE_SIZE
-        rows.push(...batch.page)
-      }
-      setLoaded(rows)
-      setExhausted(nextExhausted)
-      setShown(PAGE_SIZE)
-    } catch {
-      setError('Não foi possível carregar o histórico')
-    } finally {
+    setLoaded([])
+    setExhausted({})
+    setShown(PAGE_SIZE)
+    if (current.conversations.length === 0) {
       setLoading(false)
+      return
     }
+    let pending = current.conversations.length
+    await Promise.all(current.conversations.map(async (conversation) => {
+      try {
+        const page = await fetchPage(companyId, userId, conversation, null)
+        if (groupRef.current.key !== generation) return
+        setLoaded((existing) => mergeHistory(existing, page))
+        setExhausted((existing) => ({
+          ...existing,
+          [sourceKey(conversation)]: page.length < PAGE_SIZE,
+        }))
+        scheduleMedia(companyId, page, () => groupRef.current.key === generation, setLoaded)
+      } catch {
+        if (groupRef.current.key === generation) setError('Não foi possível carregar o histórico')
+      } finally {
+        pending -= 1
+        if (pending === 0 && groupRef.current.key === generation) setLoading(false)
+      }
+    }))
   }, [companyId, userId])
 
   useEffect(() => {
@@ -62,42 +89,65 @@ export function UnifiedHistory({
   }, [loadInitial, group.key])
 
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const refreshRecent = () => {
-      void (async () => {
-        const batches = await Promise.all(groupRef.current.conversations.map((conversation) => (
-          fetchPage(companyId, userId, conversation, null)
-        )))
-        const fresh = batches.flat()
-        setLoaded((current) => {
-          const seen = new Set(current.map((message) => `${message.provider}:${message.id}`))
-          const extra = fresh.filter((message) => !seen.has(`${message.provider}:${message.id}`))
-          return extra.length > 0 ? [...current, ...extra] : current
+    const timers = new Map<string, ReturnType<typeof setTimeout>>()
+    let connected = false
+    const refreshConversation = (conversation: UnifiedGroup['conversations'][number]) => {
+      void fetchPage(companyId, userId, conversation, null)
+        .then((page) => {
+          if (groupRef.current.key !== group.key) return
+          setLoaded((current) => mergeHistory(current, page))
+          scheduleMedia(companyId, page, () => groupRef.current.key === group.key, setLoaded)
         })
-      })()
+        .catch(() => undefined)
+    }
+    const schedule = (conversation: UnifiedGroup['conversations'][number]) => {
+      const key = sourceKey(conversation)
+      const existing = timers.get(key)
+      if (existing) clearTimeout(existing)
+      timers.set(key, setTimeout(() => refreshConversation(conversation), 400))
     }
     const channel = supabase.channel(`unified-history-${companyId}-${group.key}`)
-    for (const table of ['chat_messages', 'meta_messages']) {
+    for (const conversation of group.conversations) {
+      const table = conversation.provider === 'meta' ? 'meta_messages' : 'chat_messages'
       channel.on('postgres_changes', {
         event: '*',
         schema: 'public',
         table,
-        filter: `company_id=eq.${companyId}`,
-      }, () => {
-        if (timer) clearTimeout(timer)
-        timer = setTimeout(refreshRecent, 400)
+        filter: `conversation_id=eq.${conversation.id}`,
+      }, (payload: unknown) => {
+        const row = payload && typeof payload === 'object' ? (payload as { new?: Record<string, unknown> }).new : null
+        if (row && typeof row.company_id === 'string' && row.company_id !== companyId) return
+        if (row && typeof row.conversation_id === 'string' && row.conversation_id !== conversation.id) return
+        schedule(conversation)
       })
     }
-    channel.subscribe()
+    channel.subscribe((status: string) => {
+      if (status === 'SUBSCRIBED') {
+        if (connected) {
+          for (const conversation of groupRef.current.conversations) refreshConversation(conversation)
+        }
+        connected = true
+        return
+      }
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') connected = true
+    })
     return () => {
-      if (timer) clearTimeout(timer)
+      for (const timer of timers.values()) clearTimeout(timer)
       void supabase.removeChannel(channel)
     }
-  }, [companyId, group.key, userId])
+  }, [companyId, group.key, group.conversations, userId])
 
   const loadOlder = async () => {
+    const container = listRef.current
+    const scrollHeight = container?.scrollHeight ?? 0
+    const scrollTop = container?.scrollTop ?? 0
+    preserveScrollRef.current = true
     if (loaded.length > shown) {
       setShown((count) => count + PAGE_SIZE)
+      requestAnimationFrame(() => {
+        if (!container) return
+        container.scrollTop = scrollTop + container.scrollHeight - scrollHeight
+      })
       return
     }
     setLoading(true)
@@ -116,39 +166,137 @@ export function UnifiedHistory({
       setExhausted(nextExhausted)
       setLoaded((current) => [...current, ...extra])
       setShown((count) => count + PAGE_SIZE)
+      scheduleMedia(companyId, extra, () => groupRef.current.key === group.key, setLoaded)
     } catch {
       setError('Não foi possível carregar o histórico')
     } finally {
       setLoading(false)
+      requestAnimationFrame(() => {
+        if (!container) return
+        container.scrollTop = scrollTop + container.scrollHeight - scrollHeight
+      })
     }
   }
 
   const visible = takeHistoryPage(loaded, shown).page.slice().reverse()
   const hasMore = loaded.length > shown || Object.values(exhausted).some((done) => !done)
 
+  const reactTo = async (message: UnifiedHistoryMessage, messageId: string, emoji: string | null) => {
+    if (message.provider !== 'uazapi' || reactingMessageId === messageId) return
+    setReactingMessageId(messageId)
+    let previous: UnifiedHistoryMessage[] | null = null
+    setLoaded((current) => {
+      previous = current
+      return current.map((item) => item.id === messageId && item.chat
+        ? { ...item, chat: { ...item.chat, my_reaction: emoji || undefined } }
+        : item)
+    })
+    try {
+      await chatApi.reactToMessage(messageId, message.conversationId, companyId, emoji)
+    } catch {
+      if (previous) setLoaded(previous)
+    } finally {
+      setReactingMessageId(null)
+    }
+  }
+
+  useEffect(() => {
+    if (preserveScrollRef.current) {
+      preserveScrollRef.current = false
+      return
+    }
+    if (atBottomRef.current) endRef.current?.scrollIntoView?.()
+  }, [visible.length])
+
+  const onScroll = () => {
+    const container = listRef.current
+    if (!container) return
+    atBottomRef.current = container.scrollTop + container.clientHeight >= container.scrollHeight - 50
+    if (atBottomRef.current) {
+      setShowDate(false)
+      return
+    }
+    const containerTop = container.getBoundingClientRect().top
+    const nodes = container.querySelectorAll<HTMLElement>('[data-message-date]')
+    for (const node of nodes) {
+      const top = node.getBoundingClientRect().top
+      if (top >= containerTop && top <= containerTop + 100) {
+        const raw = node.dataset.messageDate
+        if (!raw) return
+        const date = new Date(raw)
+        if (Number.isNaN(date.getTime()) || date.toDateString() === new Date().toDateString()) {
+          setShowDate(false)
+          return
+        }
+        const yesterday = new Date()
+        yesterday.setDate(yesterday.getDate() - 1)
+        setVisibleDate(date.toDateString() === yesterday.toDateString() ? t('dates.yesterday') : date.toLocaleDateString('pt-BR'))
+        setShowDate(true)
+        return
+      }
+    }
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="unified-history">
-      <div className="border-b border-slate-200 px-4 py-3">
-        <h3 className="text-sm font-semibold text-slate-800">{group.title}</h3>
-        <p className="text-xs text-slate-500">{group.providers.join(' · ')}</p>
-      </div>
-      <div className="flex-1 space-y-2 overflow-y-auto px-4 py-3">
+      <div
+        ref={listRef}
+        className="relative min-h-0 flex-1 space-y-4 overflow-y-auto bg-[#f5f2eb] p-4"
+        onScroll={onScroll}
+      >
+        <DateIndicator date={visibleDate} visible={showDate} />
         {hasMore && (
-          <button type="button" disabled={loading} onClick={() => void loadOlder()} className="text-xs text-blue-600 hover:underline disabled:opacity-50">
-            Carregar anteriores
-          </button>
+          <div className="mb-4 border-b border-gray-200 pb-3 text-center">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void loadOlder()}
+              className="inline-flex items-center rounded-lg px-4 py-2 text-sm text-blue-600 hover:bg-blue-50 hover:text-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {loading ? t('chatArea.loadMoreLoading') : t('chatArea.loadMore')}
+            </button>
+          </div>
         )}
-        {visible.map((message) => (
-          <article key={`${message.provider}:${message.id}`} className="rounded-lg bg-white px-3 py-2 text-sm shadow-sm">
-            <p className="text-[11px] text-slate-500">{message.provider} · {message.instanceName || message.instanceId}</p>
-            {message.text && <p className="text-slate-800">{message.text}</p>}
-            {message.mediaUrl && (
-              <a href={message.mediaUrl} target="_blank" rel="noreferrer" className="text-xs text-blue-600">Abrir mídia</a>
-            )}
-          </article>
-        ))}
+        {visible.map((message, index) => {
+          const chat = message.chat || fallbackChat(message, companyId)
+          const previous = index > 0 ? (visible[index - 1].chat || fallbackChat(visible[index - 1], companyId)) : null
+          const label = historySourceLabel(message.provider, instanceLabels[message.instanceId] || message.instanceName)
+          const quoteAllowed = Boolean(sendTarget && canQuoteOnDestination(message, sendTarget))
+          return (
+            <div key={`${message.provider}:${message.id}`} data-message-date={chat.timestamp.toISOString()}>
+              {label && (
+                <p className={`mb-1 px-1 text-[10px] text-gray-400 ${chat.direction === 'outbound' ? 'text-right' : 'text-left'}`}>
+                  {label}
+                </p>
+              )}
+              <MessageBubble
+                message={chat}
+                isOwn={chat.direction === 'outbound'}
+                showTimestamp={showsTimeSeparator(chat, previous)}
+                expandedVideoId={expandedVideoId}
+                onToggleVideoExpansion={(messageId, event) => {
+                  event.stopPropagation()
+                  event.preventDefault()
+                  setExpandedVideoId((current) => current === messageId ? null : messageId)
+                }}
+                getActualMessageType={actualChatMessageType}
+                videoErrors={videoErrors}
+                getSafeVideoUrl={safeVideoUrl}
+                onVideoError={(messageId) => setVideoErrors((current) => new Set(current).add(messageId))}
+                onResetVideoError={(messageId) => setVideoErrors((current) => {
+                  const next = new Set(current)
+                  next.delete(messageId)
+                  return next
+                })}
+                onReply={quoteAllowed && onQuote ? () => onQuote(chat) : undefined}
+                onReact={message.provider === 'uazapi' ? (messageId, emoji) => { void reactTo(message, messageId, emoji) } : undefined}
+                reactingMessageId={reactingMessageId}
+              />
+            </div>
+          )
+        })}
         {error && <p className="text-xs text-red-500">{error}</p>}
-        {loading && <p className="text-xs text-slate-400">Carregando</p>}
+        <div ref={endRef} />
       </div>
     </div>
   )
@@ -156,6 +304,39 @@ export function UnifiedHistory({
 
 function sourceKey(conversation: UnifiedGroup['conversations'][number]): string {
   return `${conversation.provider}:${conversation.id}`
+}
+
+function mergeHistory(current: UnifiedHistoryMessage[], page: UnifiedHistoryMessage[]): UnifiedHistoryMessage[] {
+  const incoming = new Map(page.map((message) => [`${message.provider}:${message.id}`, message]))
+  const next = current.map((message) => incoming.get(`${message.provider}:${message.id}`) ?? message)
+  const seen = new Set(next.map((message) => `${message.provider}:${message.id}`))
+  for (const message of page) {
+    const key = `${message.provider}:${message.id}`
+    if (!seen.has(key)) next.push(message)
+  }
+  return next
+}
+
+function scheduleMedia(
+  companyId: string,
+  page: UnifiedHistoryMessage[],
+  isCurrent: () => boolean,
+  setLoaded: (update: (current: UnifiedHistoryMessage[]) => UnifiedHistoryMessage[]) => void,
+) {
+  const pending = page.filter((message) => (
+    message.provider === 'meta' && message.chat?.message_type === 'audio' && !message.mediaUrl
+  ))
+  if (pending.length === 0 || typeof metaWhatsAppApi.resolveMedia !== 'function') return
+  void metaWhatsAppApi.resolveMedia(companyId, pending[0].conversationId, pending.map((message) => message.id))
+    .then((urls) => {
+      if (!isCurrent()) return
+      setLoaded((current) => current.map((message) => {
+        const url = urls[message.id]
+        if (!url || !message.chat) return message
+        return { ...message, mediaUrl: url, chat: { ...message.chat, media_url: url } }
+      }))
+    })
+    .catch(() => undefined)
 }
 
 function oldestMessage(
@@ -183,10 +364,12 @@ async function fetchPage(
       id: row.id,
       conversationId: row.conversation_id,
       instanceId: row.instance_id,
+      instanceName: conversation.instanceName,
       at: row.timestamp.toISOString(),
       direction: row.direction,
       text: row.content || '',
       mediaUrl: row.media_url || null,
+      chat: row,
     }))
   }
 
@@ -195,16 +378,21 @@ async function fetchPage(
     before: oldest?.at,
     beforeId: oldest?.id,
   })
-  return rows.map((row) => ({
-    provider: 'meta' as const,
-    id: row.id,
-    conversationId: row.conversation_id,
-    instanceId: row.instance_id,
-    at: row.created_at,
-    direction: row.direction,
-    text: row.body || '',
-    mediaUrl: row.media?.url || null,
-  }))
+  return rows.map((row) => {
+    const chat = metaToChatMessage(row, companyId)
+    return {
+      provider: 'meta' as const,
+      id: row.id,
+      conversationId: row.conversation_id,
+      instanceId: row.instance_id,
+      instanceName: conversation.instanceName,
+      at: chat.timestamp.toISOString(),
+      direction: row.direction,
+      text: row.body || '',
+      mediaUrl: row.media?.url || null,
+      chat,
+    }
+  })
 }
 
 export type SendDestination = {
@@ -218,19 +406,50 @@ export function UnifiedChatPane({
   userId,
   group,
   sendTarget,
+  instanceLabels = {},
 }: {
   companyId: string
   userId: string
   group: UnifiedGroup
   sendTarget: SendDestination
+  instanceLabels?: Record<string, string>
 }) {
+  const [replyQuote, setReplyQuote] = useState<ChatMessage | null>(null)
+  const [sharedConversation, setSharedConversation] = useState<ChatConversation | null>(null)
+  const quoted = replyQuote && canQuoteOnDestination(
+    { provider: 'uazapi', conversationId: replyQuote.conversation_id },
+    sendTarget,
+  ) ? replyQuote : null
+  useEffect(() => {
+    if (replyQuote && !quoted) setReplyQuote(null)
+  }, [replyQuote, quoted])
+  const headerConversation = group.conversations.find((conversation) => conversation.provider === 'uazapi')
+    || group.conversations[0]
   const metaConversation: MetaChatConversation | undefined = sendTarget.provider === 'meta'
     ? metaComposerConversation(group, sendTarget)
     : undefined
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {headerConversation && (
+        <ChatArea
+          chrome="header"
+          conversationId={headerConversation.id}
+          companyId={companyId}
+          userId={userId}
+          contactHint={{ name: group.title, phone: group.phone }}
+          onConversationLoaded={setSharedConversation}
+        />
+      )}
       <div className="min-h-0 flex-1">
-        <UnifiedHistory key={group.key} companyId={companyId} userId={userId} group={group} />
+        <UnifiedHistory
+          key={group.key}
+          companyId={companyId}
+          userId={userId}
+          group={group}
+          instanceLabels={instanceLabels}
+          sendTarget={sendTarget}
+          onQuote={setReplyQuote}
+        />
       </div>
       {sendTarget.provider === 'meta' ? (
         <MetaChatArea
@@ -245,6 +464,9 @@ export function UnifiedChatPane({
           conversationId={sendTarget.conversationId}
           companyId={companyId}
           userId={userId}
+          replyQuote={quoted}
+          onReplyQuoteChange={setReplyQuote}
+          knownConversation={sharedConversation?.id === sendTarget.conversationId ? sharedConversation : null}
         />
       )}
     </div>
@@ -268,5 +490,61 @@ function metaComposerConversation(group: UnifiedGroup, target: SendDestination):
     lead_id: group.leadId,
     assigned_to: row?.assignedTo ?? null,
     profile_picture_url: null,
+  }
+}
+
+function showsTimeSeparator(message: ChatMessage, previous: ChatMessage | null): boolean {
+  if (!previous) return true
+  const current = message.timestamp.getTime()
+  const prior = previous.timestamp.getTime()
+  if (Number.isNaN(current) || Number.isNaN(prior)) return true
+  return Math.abs(current - prior) > 300000
+}
+
+function fallbackChat(message: UnifiedHistoryMessage, companyId: string): ChatMessage {
+  return {
+    id: message.id,
+    conversation_id: message.conversationId,
+    company_id: companyId,
+    instance_id: message.instanceId,
+    message_type: message.mediaUrl ? 'document' : 'text',
+    content: message.text,
+    media_url: message.mediaUrl || undefined,
+    direction: message.direction,
+    status: 'sent',
+    is_scheduled: false,
+    timestamp: new Date(message.at),
+    created_at: new Date(message.at),
+    updated_at: new Date(message.at),
+  }
+}
+
+function metaToChatMessage(row: MetaChatMessage, companyId: string): ChatMessage {
+  const mediaType = row.media?.type
+  const messageType = mediaType === 'image' || mediaType === 'video' || mediaType === 'audio' || mediaType === 'document'
+    ? mediaType
+    : 'text'
+  const status = row.delivery_status === 'read'
+    ? 'read'
+    : row.delivery_status === 'delivered'
+      ? 'delivered'
+      : row.delivery_status === 'failed'
+        ? 'failed'
+        : 'sent'
+  const at = row.provider_timestamp || row.created_at
+  return {
+    id: row.id,
+    conversation_id: row.conversation_id,
+    company_id: companyId,
+    instance_id: row.instance_id,
+    message_type: messageType,
+    content: row.body || '',
+    media_url: row.media?.url || undefined,
+    direction: row.direction,
+    status,
+    is_scheduled: false,
+    timestamp: new Date(at),
+    created_at: new Date(row.created_at),
+    updated_at: new Date(row.created_at),
   }
 }

@@ -38,6 +38,45 @@ export interface UnifiedHistoryMessage {
   direction: 'inbound' | 'outbound'
   text: string
   mediaUrl: string | null
+  chat?: import('../../types/whatsapp-chat').ChatMessage
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function friendlyInstanceName(name?: string | null): string | null {
+  const trimmed = name?.trim()
+  if (!trimmed || UUID_RE.test(trimmed)) return null
+  return trimmed
+}
+
+export function historySourceLabel(_provider: InboxProvider, instanceName?: string | null): string | null {
+  return friendlyInstanceName(instanceName)
+}
+
+export function canQuoteOnDestination(
+  message: { provider: InboxProvider; conversationId: string },
+  target: { provider: InboxProvider; conversationId: string },
+): boolean {
+  return message.provider === 'uazapi'
+    && target.provider === 'uazapi'
+    && message.conversationId === target.conversationId
+}
+
+export function replyMessageIdForSend(
+  quote: { id: string; conversation_id: string } | null | undefined,
+  destinationConversationId: string,
+): string | undefined {
+  if (!quote || quote.conversation_id !== destinationConversationId) return undefined
+  return quote.id
+}
+
+export function buildInstanceLabels(rows: Array<{ id: string; name?: string | null }>): Record<string, string> {
+  const labels: Record<string, string> = {}
+  for (const row of rows) {
+    const name = friendlyInstanceName(row.name)
+    if (name) labels[row.id] = name
+  }
+  return labels
 }
 
 export interface HistoryCursor {

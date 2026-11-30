@@ -13,6 +13,7 @@ import { generateTemplateMediaUrl } from '../../../services/messageTemplatesApi'
 import { useAuth } from '../../../contexts/AuthContext'
 import { useTranslation } from 'react-i18next'
 import { chatApi } from '../../../services/chat/chatApi'
+import { replyMessageIdForSend } from '../../../services/chat/unifiedInbox'
 import { applyChatManualSend, buildAudioMessage, buildAudioPreviewFile, buildCaptionMessage, useChatManualUpload } from './chatManualMediaSend'
 import { ChatEventBus, useChatEvent } from '../../../services/chat/chatEventBus'
 import { ChatFeatureManager } from '../../../config/chatFeatures'
@@ -34,6 +35,26 @@ import { AudioPreviewBar } from './AudioPreviewBar'
 import { useContactCycleState } from '../../../hooks/useContactCycleState'
 import { ContactAttemptModal } from '../ContactAttemptModal'
 
+export function actualChatMessageType(message: ChatMessage): string {
+  if (message.message_type === 'video' || message.message_type === 'image') return message.message_type
+  if (message.media_url) {
+    if (/\.(mp4|webm|ogg|avi|mov|wmv|flv|mkv)(?:$|[?#])/i.test(message.media_url)) return 'video'
+    if (/\.(jpg|jpeg|png|gif|bmp|webp|svg|tiff|ico|heic|heif)(?:$|[?#])/i.test(message.media_url)) return 'image'
+  }
+  return message.message_type
+}
+
+export function safeVideoUrl(url: string): string | null {
+  if (!url) return null
+  try {
+    new URL(url)
+    return url
+  } catch (error) {
+    console.error('URL de vídeo inválida:', url, error)
+    return null
+  }
+}
+
 // =====================================================
 // COMPONENTE PRINCIPAL
 // =====================================================
@@ -43,7 +64,14 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   companyId,
   userId,
   composerOnly = false,
+  chrome: chromeProp = 'full',
+  contactHint,
+  replyQuote = null,
+  onReplyQuoteChange,
+  knownConversation = null,
+  onConversationLoaded,
 }) => {
+  const chrome = composerOnly ? 'composer' : chromeProp
   const { t } = useTranslation('chat')
   const { user } = useAuth()
   const attendantName = user?.user_metadata?.full_name || user?.email || ''
@@ -73,7 +101,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [sentMessages, setSentMessages] = useState<ChatMessage[]>([])
 
   // Estado de reply — mensagem sendo respondida
-  const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null)
+  const [internalReply, setInternalReply] = useState<ChatMessage | null>(null)
+  const replyingTo = onReplyQuoteChange ? replyQuote : internalReply
+  const setReplyingTo = (message: ChatMessage | null) => {
+    if (onReplyQuoteChange) onReplyQuoteChange(message)
+    else setInternalReply(message)
+  }
 
   // Estados do painel de sugestão de resposta por IA
   const [showSuggestionPanel, setShowSuggestionPanel] = useState(false)
@@ -429,7 +462,9 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         }
       }
 
-      setConversation(enriched || null)
+      const published = enriched ? { ...enriched, lead_id: resolvedLeadId } : null
+      setConversation(published)
+      onConversationLoaded?.(published)
 
       // Carregar foto do contato a partir das informações detalhadas do contato
       if (conv) {
@@ -518,7 +553,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     const targetInstanceId = conversation?.instance_id || ''
 
     // 1. Criar mensagem local imediatamente (UX instantâneo)
-    const currentReply = replyingTo
+    const replyId = replyMessageIdForSend(replyingTo, targetConversationId)
+    const currentReply = replyId ? replyingTo : null
     const tempMessage: ChatMessage = {
       id: `temp-${Date.now()}`,
       conversation_id: targetConversationId,
@@ -684,33 +720,37 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     }
   }
 
-  // =====================================================
-  // EFEITOS
-  // =====================================================
+  useEffect(() => {
+    if (!onReplyQuoteChange) setInternalReply(null)
+  }, [conversationId, onReplyQuoteChange])
 
   useEffect(() => {
     if (conversationId && companyId) {
+      if (knownConversation?.id === conversationId) {
+        setConversation(knownConversation)
+        setLeadId(knownConversation.lead_id ?? null)
+        if (chrome !== 'full') return
+      } else {
+        fetchConversation()
+      }
+      if (chrome !== 'composer') {
+        ChatEventBus.emit('chat:conversation:mark-as-read', {
+          conversationId,
+          companyId,
+          timestamp: new Date()
+        })
+        chatApi.markConversationAsRead(conversationId, companyId)
+          .catch(error => console.warn('Erro ao marcar conversa como lida:', error))
+      }
+      if (chrome !== 'full') return
       // Reset de paginação ao trocar de conversa
       activeConvRef.current = conversationId
       setHasMoreMessages(true)
       setTotalMessages(null)
 
       fetchMessages()
-      fetchConversation() // CORREÇÃO: Adicionar busca dos dados da conversa para o header
-      
-      // NOVO: Auto-marcar conversa como lida quando aberta
-      // 1. Primeiro: Notificar lista para atualização local otimista (instantânea)
-      ChatEventBus.emit('chat:conversation:mark-as-read', {
-        conversationId,
-        companyId,
-        timestamp: new Date()
-      })
-      
-      // 2. Depois: Confirmar no servidor (background)
-      chatApi.markConversationAsRead(conversationId, companyId)
-        .catch(error => console.warn('Erro ao marcar conversa como lida:', error))
     }
-  }, [conversationId, companyId]) // CORREÇÃO: Removido fetchMessages para evitar loop infinito
+  }, [conversationId, companyId, chrome, knownConversation]) // CORREÇÃO: Removido fetchMessages para evitar loop infinito
 
   // Auto-scroll inteligente: só quando usuário está no final
   useEffect(() => {
@@ -729,7 +769,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
   // 🔧 BACKUP: Polling para mensagens recebidas (fallback do realtime)
   useEffect(() => {
-    if (!conversationId || !companyId) return
+    if (chrome !== 'full' || !conversationId || !companyId) return
 
     // Iniciando polling backup...
     
@@ -769,7 +809,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       // Parando polling backup
       clearInterval(pollInterval)
     }
-  }, [conversationId, companyId])
+  }, [conversationId, companyId, chrome, userId])
 
   // ✅ CORREÇÃO: Removido listener de refreshMessages que causava loop
   // O sistema de cache + tempo real agora garante atualizações sem auto-refresh
@@ -780,7 +820,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
   // Hook para receber mensagens em tempo real desta conversa
   useConversationRealtime(
-    conversationId,
+    chrome === 'full' ? conversationId : '',
     // Callback para nova mensagem recebida
     (message) => {
       // Nova mensagem recebida
@@ -1116,47 +1156,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   // DETECÇÃO INTELIGENTE DE TIPOS DE MÍDIA
   // =====================================================
   
-  // Detectar vídeo por URL (para vídeos recebidos que podem ter tipo incorreto)
-  const isVideoUrl = (url: string): boolean => {
-    if (!url) return false
-    return /\.(mp4|webm|ogg|avi|mov|wmv|flv|mkv)(?:$|[?#])/i.test(url)
-  }
-
-  // Detectar imagem por URL
-  const isImageUrl = (url: string): boolean => {
-    if (!url) return false
-    return /\.(jpg|jpeg|png|gif|bmp|webp|svg|tiff|ico|heic|heif)(?:$|[?#])/i.test(url)
-  }
-
-  // Normalizar tipo de mensagem (unificar enviados e recebidos)
-  const getActualMessageType = (message: ChatMessage): string => {
-    // Priorizar tipo definido corretamente
-    if (message.message_type === 'video' || message.message_type === 'image') {
-      return message.message_type
-    }
-    
-    // Detectar por URL se necessário (principalmente para mensagens recebidas)
-    if (message.media_url) {
-      if (isVideoUrl(message.media_url)) return 'video'
-      if (isImageUrl(message.media_url)) return 'image'
-    }
-    
-    return message.message_type
-  }
-
-  // Função para obter URL segura de vídeo
-  const getSafeVideoUrl = (url: string): string | null => {
-    if (!url) return null
-    
-    try {
-      // Validar se é uma URL válida
-      new URL(url)
-      return url
-    } catch (error) {
-      console.error('URL de vídeo inválida:', url, error)
-      return null
-    }
-  }
+  const getActualMessageType = actualChatMessageType
+  const getSafeVideoUrl = safeVideoUrl
 
   // Função para tratar erro de vídeo
   const handleVideoError = (messageId: string, error: any) => {
@@ -1177,7 +1178,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   // LOADING STATE
   // =====================================================
 
-  if (loading) {
+  if (loading && chrome === 'full') {
     return (
       <div className="flex items-center justify-center h-full">
         <div className="text-center">
@@ -1194,13 +1195,13 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
   return (
     <div 
-      className={`flex flex-col relative ${composerOnly ? 'shrink-0' : 'h-full'}`}
+      className={`flex flex-col relative ${chrome === 'full' ? 'h-full' : 'shrink-0'}`}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
       {/* Header */}
-      <div className={`px-6 py-4 border-b border-gray-200 bg-white ${composerOnly ? 'hidden' : ''}`}>
+      <div className={`px-6 py-4 border-b border-gray-200 bg-white ${chrome === 'composer' ? 'hidden' : ''}`}>
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-3">
             <div className="w-10 h-10 rounded-full overflow-hidden bg-gray-300 flex items-center justify-center">
@@ -1218,15 +1219,15 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             </div>
             <div>
               <h3 className="text-lg font-medium text-gray-900 truncate">
-                {conversation?.contact_name || conversation?.contact_phone || t('chatArea.conversationFallback')}
+                {conversation?.contact_name || contactHint?.name || conversation?.contact_phone || contactHint?.phone || t('chatArea.conversationFallback')}
                 {/* NOVO: Empresa na mesma linha com tracinho */}
                 {conversation?.company_name && conversation.company_name.trim() !== '' && (
                   <span className="text-sm text-slate-500 font-normal"> - {conversation.company_name}</span>
                 )}
               </h3>
               
-              {conversation?.contact_name && (
-                <p className="text-sm text-gray-600">{conversation.contact_phone}</p>
+              {(conversation?.contact_name || contactHint?.name) && (
+                <p className="text-sm text-gray-600">{conversation?.contact_phone || contactHint?.phone}</p>
               )}
             </div>
           </div>
@@ -1391,7 +1392,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       </div>
 
       {/* Banner de Atividade Urgente */}
-      {leadId && (
+      {leadId && chrome !== 'composer' && (
         <ActivityBanner
           leadId={leadId}
           companyId={companyId}
@@ -1401,7 +1402,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       )}
 
       {/* Alerta de Instância Desconectada/Deletada */}
-      {conversation && (
+      {conversation && chrome !== 'composer' && (
         <div className="px-6 pt-4">
           <InstanceAlert
             conversationId={conversationId}
@@ -1527,7 +1528,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       {/* Mensagens */}
       <div 
         ref={messagesContainerRef}
-        className={`flex-1 overflow-y-auto p-4 space-y-4 bg-[#f5f2eb] relative ${composerOnly ? 'hidden' : ''}`}
+        className={`flex-1 overflow-y-auto p-4 space-y-4 bg-[#f5f2eb] relative ${chrome === 'full' ? '' : 'hidden'}`}
         onScroll={handleScroll}
       >
         {/* Indicador de data flutuante */}
@@ -1620,7 +1621,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       </div>
 
       {/* Barra de reply — exibida acima do input quando há mensagem sendo respondida */}
-      {replyingTo && (
+      {replyingTo && chrome !== 'header' && (
         <div className="border-t border-gray-200 bg-gray-50 px-4 py-2 flex items-center gap-3">
           <div className="flex-1 min-w-0 border-l-4 border-green-500 pl-3">
             <p className="text-xs font-semibold text-green-700 mb-0.5">
@@ -1645,7 +1646,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       )}
 
       {/* Input */}
-      <div className="border-t border-gray-200 bg-white p-4 flex flex-col gap-2">
+      <div className={`border-t border-gray-200 bg-white p-4 flex flex-col gap-2 ${chrome === 'header' ? 'hidden' : ''}`}>
 
         {/* Painel de sugestão de resposta — exibido acima do textarea */}
         {showSuggestionPanel && (
@@ -1755,7 +1756,7 @@ const renderMessageWithLinks = (text: string) => {
 }
 
 // Componente para indicador de data flutuante (durante scroll)
-const DateIndicator: React.FC<{ date: string; visible: boolean }> = ({ date, visible }) => (
+export const DateIndicator: React.FC<{ date: string; visible: boolean }> = ({ date, visible }) => (
   <div 
     className={`
       absolute top-4 left-1/2 transform -translate-x-1/2 z-10
@@ -2045,7 +2046,7 @@ const AudioWhatsAppPlayer: React.FC<AudioWhatsAppPlayerProps> = ({
   )
 }
 
-const MessageBubble: React.FC<MessageBubbleProps> = ({
+export const MessageBubble: React.FC<MessageBubbleProps> = ({
   message,
   isOwn,
   showTimestamp,

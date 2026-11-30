@@ -239,14 +239,17 @@ function makeAwsError(code, message) {
  * Signed GetObject para chave outbound já validada no caller.
  * Credenciais por tenant via a mesma RPC inbound. Sem process.env. Sem URL pública.
  */
-async function signMetaOutboundAudioGetUrl({ svc, companyId, objectKey }) {
-  const { data, error } = await svc.rpc('webhook_resolve_aws_credentials', {
-    p_company_id: companyId,
-  });
-  const creds = readAwsCredentialsRow(data);
-  if (error || !creds) {
-    throw makeAwsError(AWS_CREDS_ERR, 'AWS credentials unavailable for tenant');
-  }
+async function signMetaOutboundAudioGetUrl({ svc, companyId, objectKey, creds: providedCreds }) {
+  const creds = providedCreds ?? await (async () => {
+    const { data, error } = await svc.rpc('webhook_resolve_aws_credentials', {
+      p_company_id: companyId,
+    });
+    const row = readAwsCredentialsRow(data);
+    if (error || !row) {
+      throw makeAwsError(AWS_CREDS_ERR, 'AWS credentials unavailable for tenant');
+    }
+    return row;
+  })();
   const client = new S3Client({
     region: creds.region,
     credentials: {
@@ -264,6 +267,61 @@ async function signMetaOutboundAudioGetUrl({ svc, companyId, objectKey }) {
     throw makeAwsError(AWS_SIGN_ERR, 'AWS request failed');
   }
   return { url, expiresIn: SIGNED_URL_TTL_SECONDS };
+}
+
+const AUDIO_SIGN_CONCURRENCY = 4;
+
+async function signAudioBatch(svc, companyId, inboundToSign, outboundToSign) {
+  const signed = new Map();
+  const jobs = [
+    ...[...inboundToSign].map(([assetId, objectKey]) => ({ assetId, objectKey, inbound: true })),
+    ...[...outboundToSign].map(([assetId, objectKey]) => ({ assetId, objectKey, inbound: false })),
+  ];
+  if (jobs.length === 0) return signed;
+  const { data, error } = await svc.rpc('webhook_resolve_aws_credentials', {
+    p_company_id: companyId,
+  });
+  const creds = readAwsCredentialsRow(data);
+  if (error || !creds) return signed;
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < jobs.length) {
+      const job = jobs[cursor];
+      cursor += 1;
+      try {
+        const signedUrl = job.inbound
+          ? await signMetaInboundAudioGetUrl({ svc, companyId, objectKey: job.objectKey, creds })
+          : await signMetaOutboundAudioGetUrl({ svc, companyId, objectKey: job.objectKey, creds });
+        if (typeof signedUrl?.url === 'string' && signedUrl.url.length > 0) {
+          signed.set(job.assetId, signedUrl.url);
+        }
+      } catch {
+        console.error('[meta/messages] aws_audio_sign_failed');
+      }
+    }
+  };
+  await Promise.all(Array.from(
+    { length: Math.min(AUDIO_SIGN_CONCURRENCY, jobs.length) },
+    () => worker(),
+  ));
+  return signed;
+}
+
+export async function signedAudioUrlsForRows(svc, companyId, rawMessages, assetMap) {
+  const inboundToSign = new Map();
+  const outboundToSign = new Map();
+  for (const msg of rawMessages) {
+    if (msg.message_type !== 'audio' || !msg.media_asset_id) continue;
+    const asset = assetMap.get(msg.media_asset_id);
+    if (shouldSignAwsInboundAudio(msg.message_type, asset, companyId)) {
+      inboundToSign.set(asset.id, asset.s3_key);
+      continue;
+    }
+    if (shouldSignAwsOutboundAudio(msg, asset, companyId)) {
+      outboundToSign.set(asset.id, asset.s3_key);
+    }
+  }
+  return signAudioBatch(svc, companyId, inboundToSign, outboundToSign);
 }
 
 const UNKNOWN_WINDOW = Object.freeze({ state: 'unknown', expiresAt: null });
@@ -295,6 +353,7 @@ export default async function handler(req, res) {
   const limitParam     = req.query?.limit;
   const beforeParam    = req.query?.before;
   const beforeIdParam  = req.query?.before_id;
+  const scopeParam     = req.query?.scope;
 
   // 2a. company_id obrigatório
   if (!companyId) {
@@ -315,6 +374,15 @@ export default async function handler(req, res) {
     }
     safeLimit = Math.min(parsed, LIMIT_MAX);
   }
+
+  if (scopeParam !== undefined && scopeParam !== 'window') {
+    return res.status(400).json({ error: 'scope inválido' });
+  }
+  const windowOnly = scopeParam === 'window';
+  if (req.query?.media !== undefined && req.query.media !== 'defer') {
+    return res.status(400).json({ error: 'media inválido' });
+  }
+  const deferMedia = req.query?.media === 'defer';
 
   const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
   let beforeIso = null;
@@ -390,6 +458,15 @@ export default async function handler(req, res) {
     return res.status(404).json({ error: 'Conversa não encontrada' });
   }
 
+  if (windowOnly) {
+    const customerServiceWindow = await readCustomerServiceWindow(svc, {
+      companyId: auth.companyId,
+      instanceId: conversation.instance_id,
+      conversationId: conversation.id,
+    });
+    return res.status(200).json({ messages: [], customerServiceWindow });
+  }
+
   // ── 6. Messages query — somente após conversa validada ────────────────────
   // conversation_id e instance_id vêm do objeto DB (nunca do caller).
   // Isso garante que qualquer UUID injetado pelo caller seja substituído
@@ -463,52 +540,9 @@ export default async function handler(req, res) {
   // Inbound: helper meta-inbound. Outbound: chave determinística meta-outbound.
   // Falha de signer → media.url null nesta mensagem; demais mensagens intactas.
   // Nunca logar object key, signed URL ou credenciais.
-  const signedUrlByAssetId = new Map();
-  {
-    const inboundToSign = new Map();
-    const outboundToSign = new Map();
-    for (const msg of rawMessages) {
-      if (msg.message_type !== 'audio' || !msg.media_asset_id) continue;
-      const asset = assetMap.get(msg.media_asset_id);
-      if (shouldSignAwsInboundAudio(msg.message_type, asset, auth.companyId)) {
-        inboundToSign.set(asset.id, asset.s3_key);
-        continue;
-      }
-      if (shouldSignAwsOutboundAudio(msg, asset, auth.companyId)) {
-        outboundToSign.set(asset.id, asset.s3_key);
-      }
-    }
-
-    for (const [assetId, objectKey] of inboundToSign) {
-      try {
-        const signed = await signMetaInboundAudioGetUrl({
-          svc,
-          companyId: auth.companyId,
-          objectKey,
-        });
-        if (typeof signed?.url === 'string' && signed.url.length > 0) {
-          signedUrlByAssetId.set(assetId, signed.url);
-        }
-      } catch {
-        console.error('[meta/messages] aws_audio_sign_failed');
-      }
-    }
-
-    for (const [assetId, objectKey] of outboundToSign) {
-      try {
-        const signed = await signMetaOutboundAudioGetUrl({
-          svc,
-          companyId: auth.companyId,
-          objectKey,
-        });
-        if (typeof signed?.url === 'string' && signed.url.length > 0) {
-          signedUrlByAssetId.set(assetId, signed.url);
-        }
-      } catch {
-        console.error('[meta/messages] aws_audio_sign_failed');
-      }
-    }
-  }
+  const signedUrlByAssetId = deferMedia
+    ? new Map()
+    : await signedAudioUrlsForRows(svc, auth.companyId, rawMessages, assetMap);
 
   // ── 8. Delivery status — batched, tenant-safe ─────────────────────────────
   // Somente outbound com wamid. Uma query para o lote; nunca N+1.

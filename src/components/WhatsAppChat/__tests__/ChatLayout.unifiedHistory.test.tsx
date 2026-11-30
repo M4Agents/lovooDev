@@ -158,9 +158,15 @@ vi.mock('../LeadPanel/LeadPanel', () => ({
   ),
 }))
 vi.mock('../ChatArea/ChatArea', () => ({
-  ChatArea: ({ composerOnly, conversationId }: { composerOnly?: boolean; conversationId: string }) => (
-    <div data-testid="composer">uazapi:{conversationId}:{String(composerOnly)}</div>
+  ChatArea: (props: { composerOnly?: boolean; conversationId: string; chrome?: string; contactHint?: { name?: string } }) => (
+    props.chrome === 'header'
+      ? <div data-testid="chat-header">{props.contactHint?.name}</div>
+      : <div data-testid="composer">uazapi:{props.conversationId}:{String(props.composerOnly)}</div>
   ),
+  MessageBubble: ({ message }: { message: { content?: string } }) => <div>{message.content}</div>,
+  DateIndicator: () => null,
+  actualChatMessageType: (message: { message_type: string }) => message.message_type,
+  safeVideoUrl: (url: string) => url,
 }))
 vi.mock('../MetaChatArea/MetaChatArea', () => ({
   MetaChatArea: ({ composerOnly, conversationId }: { composerOnly?: boolean; conversationId: string }) => (
@@ -206,6 +212,7 @@ describe('ChatLayout histórico unificado', () => {
     expect(await screen.findByText('ola-uaz')).toBeTruthy()
     expect(screen.getByText('ola-meta')).toBeTruthy()
     const history = screen.getByTestId('unified-history')
+    expect(screen.getByTestId('chat-header').textContent).toBe('Contato')
     expect(screen.getByTestId('composer').textContent).toBe('uazapi:uaz-40861:true')
 
     fireEvent.click(screen.getByRole('button', { name: 'trocar-destino' }))
@@ -214,6 +221,7 @@ describe('ChatLayout histórico unificado', () => {
     expect(screen.getByText('ola-uaz')).toBeTruthy()
     expect(screen.getByText('ola-meta')).toBeTruthy()
     expect(screen.getByTestId('composer').textContent).toBe('meta:meta-40861:true')
+    expect(screen.getByTestId('chat-header').textContent).toBe('Contato')
     expect(screen.getByTestId('list-instance').textContent).toBe('uaz-inst')
   })
 })

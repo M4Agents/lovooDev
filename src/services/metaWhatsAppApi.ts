@@ -486,6 +486,7 @@ export const metaWhatsAppApi = {
     if (options?.limit != null) params.set('limit', String(options.limit))
     if (options?.before != null) params.set('before', options.before)
     if (options?.beforeId != null) params.set('before_id', options.beforeId)
+    params.set('media', 'defer')
 
     const encodedId = encodeURIComponent(conversationId)
     const res = await fetch(
@@ -513,6 +514,49 @@ export const metaWhatsAppApi = {
       messages,
       customerServiceWindow: readCustomerServiceWindow(data.customerServiceWindow),
     }
+  },
+
+  async getServiceWindow(
+    companyId: string,
+    conversationId: string,
+  ): Promise<CustomerServiceWindow> {
+    const headers = await getAuthHeaders()
+    const params = new URLSearchParams({ company_id: companyId, scope: 'window' })
+    const encodedId = encodeURIComponent(conversationId)
+    const res = await fetch(
+      `/api/whatsapp/meta/conversations/${encodedId}/messages?${params.toString()}`,
+      {
+        method: 'GET',
+        headers: { Authorization: (headers as Record<string, string>)['Authorization'] },
+      },
+    )
+    const data = await res.json().catch(() => ({} as Record<string, unknown>)) as { customerServiceWindow?: CustomerServiceWindow; error?: string }
+    if (!res.ok) throw new Error(data.error ?? 'Erro ao carregar a janela de atendimento')
+    return readCustomerServiceWindow(data.customerServiceWindow)
+  },
+
+  async resolveMedia(
+    companyId: string,
+    conversationId: string,
+    messageIds: string[],
+  ): Promise<Record<string, string>> {
+    if (messageIds.length === 0) return {}
+    const headers = await getAuthHeaders()
+    const params = new URLSearchParams({
+      company_id: companyId,
+      ids: messageIds.join(','),
+    })
+    const encodedId = encodeURIComponent(conversationId)
+    const res = await fetch(
+      `/api/whatsapp/meta/conversations/${encodedId}/media?${params.toString()}`,
+      {
+        method: 'GET',
+        headers: { Authorization: (headers as Record<string, string>)['Authorization'] },
+      },
+    )
+    const data = await res.json().catch(() => ({} as { urls?: Record<string, string>; error?: string }))
+    if (!res.ok) throw new Error(data.error ?? 'Erro ao carregar mídia')
+    return data.urls ?? {}
   },
 
   /**

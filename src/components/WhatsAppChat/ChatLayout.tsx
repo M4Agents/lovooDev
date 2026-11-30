@@ -23,6 +23,7 @@ import { LockedChatPanel } from './LockedChatPanel'
 import { InstagramMainArea, InstagramRightPanel } from './InstagramAreaRenderer'
 import { MetaChatArea } from './MetaChatArea/MetaChatArea'
 import { UnifiedChatPane, type SendDestination } from './UnifiedHistory/UnifiedHistory'
+import { buildInstanceLabels } from '../../services/chat/unifiedInbox'
 import type { ChatConversation, ChatLayoutProps } from '../../types/whatsapp-chat'
 import type { ChatChannel } from '../../types/instagram-chat'
 import type { InstagramCommentsFilter } from '../../types/instagram-comments'
@@ -154,6 +155,13 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
     return saved === 'instagram' || saved === 'whatsapp' ? saved : 'whatsapp'
   })
   const hasMeta = metaInstances.instances.length > 0
+  const instanceLabels = useMemo(() => buildInstanceLabels([
+    ...chatData.instances.map((instance) => ({ id: instance.id, name: instance.instance_name })),
+    ...metaInstances.instances.map((instance) => ({
+      id: instance.id,
+      name: instance.display_name,
+    })),
+  ]), [chatData.instances, metaInstances.instances])
   const unifiedList = selectedChannel === 'whatsapp' && hasMeta && selectedWAInstance.id === 'all'
   const unifiedInbox = useUnifiedInbox(
     selectedChannel === 'whatsapp' && hasMeta,
@@ -539,6 +547,7 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
             userId={userId}
             group={openGroup}
             sendTarget={sendTarget}
+            instanceLabels={instanceLabels}
           />
         ) : selectedWAInstance.provider === 'meta' ? (
           /* MVP3C.4 — MetaChatArea read-only.
@@ -721,6 +730,13 @@ export const ChatLayoutMobile: React.FC<ChatLayoutProps> = ({
   const chatData = useChatData(companyId, userId, undefined, visibilityContext)
   const metaInstances = useMetaWhatsAppInstances(companyId)
   const hasMeta = metaInstances.instances.length > 0
+  const instanceLabels = useMemo(() => buildInstanceLabels([
+    ...chatData.instances.map((instance) => ({ id: instance.id, name: instance.instance_name })),
+    ...metaInstances.instances.map((instance) => ({
+      id: instance.id,
+      name: instance.display_name,
+    })),
+  ]), [chatData.instances, metaInstances.instances])
   const [selectedWAInstance, setSelectedWAInstance] = useState<SelectedWhatsAppInstance>(() => {
     const initial = chatData.selectedInstance
     if (!initial || initial === 'all') return { provider: undefined, id: 'all' }
@@ -966,7 +982,7 @@ export const ChatLayoutMobile: React.FC<ChatLayoutProps> = ({
           lockedConversation && !hasMeta
             ? <LockedChatPanel contactName={lockedConversation.contact_name} />
             : hasMeta && openGroup && sendTarget
-              ? <UnifiedChatPane companyId={companyId} userId={userId} group={openGroup} sendTarget={sendTarget} />
+              ? <UnifiedChatPane companyId={companyId} userId={userId} group={openGroup} sendTarget={sendTarget} instanceLabels={instanceLabels} />
               : chatData.selectedConversation
                 ? <ChatArea conversationId={chatData.selectedConversation} companyId={companyId} userId={userId} />
                 : null

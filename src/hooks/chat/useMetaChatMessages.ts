@@ -67,7 +67,8 @@ interface ConfirmedWindow {
 
 export function useMetaChatMessages(
   companyId:      string | undefined,
-  conversationId: string | null | undefined
+  conversationId: string | null | undefined,
+  options?: { windowOnly?: boolean },
 ): UseMetaChatMessagesResult {
   const [messages, setMessages] = useState<MetaChatMessage[]>([])
   const [confirmedWindow, setConfirmedWindow] = useState<ConfirmedWindow | null>(null)
@@ -114,6 +115,8 @@ export function useMetaChatMessages(
   // Ambos usam fetchCountRef para arbitrar setMessages.
   // Somente normal usa normalFetchCountRef para arbitrar setLoading.
 
+  const windowOnly = options?.windowOnly === true
+
   const performFetch = useCallback(({ silent }: { silent: boolean }) => {
     // Sem IDs: somente load normal invalida fetch anterior e reseta estado.
     // silent não passa por aqui (RT effect verifica IDs antes de chamar loadSilent).
@@ -143,9 +146,14 @@ export function useMetaChatMessages(
     // Silent recebe -1 — nunca bate com um valor real do normalFetchCountRef.
     const currentNormalFetch = silent ? -1 : ++normalFetchCountRef.current
 
-    const threadRequest = typeof metaWhatsAppApi.getConversationThread === 'function'
-      ? metaWhatsAppApi.getConversationThread(companyId, conversationId)
-      : metaWhatsAppApi.getMessages(companyId, conversationId)
+    const threadRequest = windowOnly
+      ? metaWhatsAppApi.getServiceWindow(companyId, conversationId).then((window) => ({
+        messages: [] as MetaChatMessage[],
+        customerServiceWindow: window,
+      }))
+      : typeof metaWhatsAppApi.getConversationThread === 'function'
+        ? metaWhatsAppApi.getConversationThread(companyId, conversationId)
+        : metaWhatsAppApi.getMessages(companyId, conversationId)
 
     threadRequest
       .then((result) => {
@@ -158,7 +166,24 @@ export function useMetaChatMessages(
             customerServiceWindow: readCustomerServiceWindow(result.customerServiceWindow),
           }
         instanceIdRef.current = thread.messages[0]?.instance_id ?? null
-        setMessages(thread.messages)
+        if (!windowOnly) {
+          setMessages(thread.messages)
+          const pending = thread.messages
+            .filter((message) => message.media?.type === 'audio' && !message.media.url)
+            .map((message) => message.id)
+          if (pending.length > 0 && typeof metaWhatsAppApi.resolveMedia === 'function') {
+            void metaWhatsAppApi.resolveMedia(companyId, conversationId, pending)
+              .then((urls) => {
+                if (!mountedRef.current || currentFetch !== fetchCountRef.current) return
+                setMessages((current) => current.map((message) => {
+                  const url = urls[message.id]
+                  if (!url || !message.media) return message
+                  return { ...message, media: { ...message.media, url } }
+                }))
+              })
+              .catch(() => undefined)
+          }
+        }
         setConfirmedWindow({
           companyId,
           conversationId,
@@ -188,7 +213,7 @@ export function useMetaChatMessages(
           setLoading(false)
         }
       })
-  }, [companyId, conversationId])
+  }, [companyId, conversationId, windowOnly])
 
   // ── Wrappers ───────────────────────────────────────────────────────────────
 
@@ -261,6 +286,7 @@ export function useMetaChatMessages(
     // Handler compara com activeConvRef para rejeitar eventos tardios.
     const capturedConvId    = conversationId
     const capturedCompanyId = companyId
+    let connected = false
 
     const onInvalidation = (payload: unknown) => {
       // Guard unmount: não disparar GET após desmontagem.
@@ -308,7 +334,14 @@ export function useMetaChatMessages(
         },
         onInvalidation,
       )
-      .subscribe()
+      .subscribe((status: string) => {
+        if (status === 'SUBSCRIBED') {
+          if (connected) loadSilent()
+          connected = true
+          return
+        }
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') connected = true
+      })
 
     return () => {
       channel.unsubscribe()

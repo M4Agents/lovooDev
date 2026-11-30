@@ -561,7 +561,7 @@ export function MetaChatArea({ companyId, conversationId, conversation, composer
     refresh,
     customerServiceWindow: serverWindow = UNKNOWN_CUSTOMER_SERVICE_WINDOW,
     windowConfirmed = false,
-  } = useMetaChatMessages(companyId, conversationId)
+  } = useMetaChatMessages(companyId, conversationId, { windowOnly: composerOnly })
   const [nowMs, setNowMs] = useState(() => Date.now())
   const identityMatches = !conversation || conversation.id === conversationId
   const windowReady = windowConfirmed && identityMatches

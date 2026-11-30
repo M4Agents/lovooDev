@@ -154,10 +154,12 @@ function makeReq({
   company_id     = FAKE_COMPANY_ID,
   conversationId = FAKE_CONV_ID,
   limit,
+  media,
   headers        = { authorization: 'Bearer fake_token_for_tests' },
 } = {}) {
   const query = { company_id, conversationId };
   if (limit !== undefined) query.limit = limit;
+  if (media !== undefined) query.media = media;
   return { method, headers, query };
 }
 
@@ -1855,15 +1857,32 @@ describe('GET messages — AWS inbound AUDIO signed URL (MVP5.B3.2.AWS-3)', () =
     expect(JSON.stringify(res._body)).not.toContain(FAKE_AWS_AUDIO_KEY);
 
     expect(mockSignMetaInboundAudioGetUrl).toHaveBeenCalledOnce();
-    expect(mockSignMetaInboundAudioGetUrl).toHaveBeenCalledWith({
+    expect(mockSignMetaInboundAudioGetUrl).toHaveBeenCalledWith(expect.objectContaining({
       svc:       mockSvc,
       companyId: FAKE_COMPANY_ID,
       objectKey: FAKE_AWS_AUDIO_KEY,
-    });
+    }));
 
     const companyCall = assetChain.eq.mock.calls.find((c) => c[0] === 'company_id');
     expect(companyCall[1]).toBe(FAKE_COMPANY_ID);
     expect(assetChain.select.mock.calls[0][0]).toContain('s3_key');
+  });
+
+  it('media=defer devolve o balão sem esperar a URL assinada', async () => {
+    const dbMsg = makeInboundAudioDbMsg('msg-aws-aud-defer', FAKE_ASSET_ID_1);
+    mockSvc.from
+      .mockReturnValueOnce(makeConvChain(FAKE_CONV_DB))
+      .mockReturnValueOnce(makeMsgChain([dbMsg]))
+      .mockReturnValueOnce(makeAssetChain([makeAwsAudioAsset(FAKE_ASSET_ID_1)]));
+
+    const res = makeRes();
+    await handler(makeReq({ media: 'defer' }), res);
+
+    expect(res._status).toBe(200);
+    expect(res._body.messages[0].body).toBeNull();
+    expect(res._body.messages[0].media.url).toBeNull();
+    expect(mockSignMetaInboundAudioGetUrl).not.toHaveBeenCalled();
+    expect(JSON.stringify(res._body)).not.toContain('s3_key');
   });
 
   it('AWS-AUD-02: preview_url existente preserva URL atual e não assina', async () => {
@@ -2189,7 +2208,10 @@ describe('GET messages — AWS outbound AUDIO signed URL (E.2-C.1)', () => {
     expect(res._body.messages[0].media.url).toBe(FAKE_SIGNED_AUDIO_URL);
     expect(mockSignMetaInboundAudioGetUrl).toHaveBeenCalledOnce();
     expect(mockGetSignedUrl).not.toHaveBeenCalled();
-    expect(mockSvc.rpc).not.toHaveBeenCalled();
+    expect(mockSvc.rpc).toHaveBeenCalledTimes(1);
+    expect(mockSvc.rpc).toHaveBeenCalledWith('webhook_resolve_aws_credentials', {
+      p_company_id: FAKE_COMPANY_ID,
+    });
   });
 
   it('empresa divergente → 404 e nenhum signer', async () => {

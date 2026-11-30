@@ -6,6 +6,10 @@ import {
   pageGroups,
   rowsFromInboxPayload,
   takeHistoryPage,
+  historySourceLabel,
+  canQuoteOnDestination,
+  replyMessageIdForSend,
+  buildInstanceLabels,
   type AuthorizedConversation,
   type UnifiedHistoryMessage,
 } from '../unifiedInbox'
@@ -119,5 +123,30 @@ describe('takeHistoryPage', () => {
     expect(second.page.map((item) => item.id)).toEqual(['3'])
     expect(second.page.every((item) => isBeforeCursor(item, cursor))).toBe(true)
     expect(second.page.some((item) => item.id === first.page[1].id)).toBe(false)
+  })
+})
+
+describe('historySourceLabel', () => {
+  it('usa o nome real da instância e omite UUID', () => {
+    expect(historySourceLabel('meta', '0471366b-e3ad-4289-9fe3-24d0b012efcd')).toBeNull()
+    expect(historySourceLabel('meta', 'Comercial')).toBe('Comercial')
+    expect(historySourceLabel('uazapi', 'Loja')).toBe('Loja')
+    expect(buildInstanceLabels([
+      { id: 'inst', name: '0471366b-e3ad-4289-9fe3-24d0b012efcd' },
+      { id: 'loja', name: 'Loja' },
+    ])).toEqual({ loja: 'Loja' })
+  })
+
+  it('cita só mensagem Uazapi da mesma conversa de destino', () => {
+    const same = { provider: 'uazapi' as const, conversationId: 'uaz' }
+    const other = { provider: 'uazapi' as const, conversationId: 'uaz-b' }
+    const meta = { provider: 'meta' as const, conversationId: 'meta' }
+    expect(canQuoteOnDestination(same, same)).toBe(true)
+    expect(canQuoteOnDestination(same, other)).toBe(false)
+    expect(canQuoteOnDestination(meta, same)).toBe(false)
+    expect(canQuoteOnDestination(same, meta)).toBe(false)
+    expect(replyMessageIdForSend({ id: 'm1', conversation_id: 'uaz' }, 'uaz')).toBe('m1')
+    expect(replyMessageIdForSend({ id: 'meta-1', conversation_id: 'meta' }, 'uaz')).toBeUndefined()
+    expect(replyMessageIdForSend({ id: 'm2', conversation_id: 'uaz-b' }, 'uaz')).toBeUndefined()
   })
 })

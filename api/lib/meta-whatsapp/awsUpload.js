@@ -379,10 +379,10 @@ export async function uploadMetaInboundAudio({
  *
  * @returns {Promise<{ url: string, expiresIn: number }>}
  */
-export async function signMetaInboundAudioGetUrl({ svc, companyId, objectKey }) {
+export async function signMetaInboundAudioGetUrl({ svc, companyId, objectKey, creds: providedCreds }) {
   assertCompanyId(companyId);
   const key    = assertAuthorizedObjectKey(companyId, objectKey);
-  const creds  = await resolveAwsCredentials(svc, companyId);
+  const creds  = providedCreds ?? await resolveAwsCredentials(svc, companyId);
   const client = createS3Client(creds);
 
   const command = new GetObjectCommand({
