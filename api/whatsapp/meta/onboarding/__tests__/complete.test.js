@@ -161,6 +161,12 @@ vi.mock('../../../../lib/meta-whatsapp/selectionTokenCrypto.js', () => ({
   encryptSelectionPayload: (...args) => mockEncryptSelectionPayload(...args),
 }));
 
+// Mock: registro do número — implementação real coberta em register.test.js
+const mockRegisterStoredMetaPhone = vi.fn();
+vi.mock('../../../../lib/meta-whatsapp/registerStoredMetaPhone.js', () => ({
+  registerStoredMetaPhone: (...args) => mockRegisterStoredMetaPhone(...args),
+}));
+
 // Import do handler APÓS os mocks
 import handler from '../complete.js';
 
@@ -335,6 +341,7 @@ function setupHappyPath() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockRegisterStoredMetaPhone.mockResolvedValue({ ok: true });
 });
 
 afterEach(() => {
@@ -2781,5 +2788,52 @@ describe('POST /api/whatsapp/meta/onboarding/complete', () => {
     });
 
   }); // end INSTR describe
+
+  describe('REG: registro do número após a credencial', () => {
+    it('chama o registro depois do RPC, com a empresa e a instância persistidas', async () => {
+      setupHappyPath();
+      const res = makeRes();
+      await handler(makeReq(), res);
+
+      expect(res._status).toBe(200);
+      expect(mockRegisterStoredMetaPhone).toHaveBeenCalledTimes(1);
+      expect(mockRegisterStoredMetaPhone).toHaveBeenCalledWith(mockSvc, {
+        companyId: FAKE_COMPANY_ID,
+        instanceId: FAKE_INSTANCE_ID,
+      });
+      expect(mockRegisterStoredMetaPhone.mock.invocationCallOrder[0])
+        .toBeGreaterThan(mockSvc.rpc.mock.invocationCallOrder[0]);
+    });
+
+    it('falha de registro não conclui o onboarding', async () => {
+      setupHappyPath();
+      mockRegisterStoredMetaPhone.mockResolvedValue({
+        ok: false,
+        status: 502,
+        error: 'registration_failed',
+      });
+
+      const res = makeRes();
+      await handler(makeReq(), res);
+
+      expect(res._status).toBe(502);
+      expect(res._body).toEqual({ error: 'registration_failed' });
+    });
+
+    it('número já registrado conclui sem nova chamada tratada como erro', async () => {
+      setupHappyPath();
+      mockRegisterStoredMetaPhone.mockResolvedValue({
+        ok: false,
+        status: 409,
+        error: 'already_registered',
+      });
+
+      const res = makeRes();
+      await handler(makeReq(), res);
+
+      expect(res._status).toBe(200);
+      expect(res._body.instance.id).toBe(FAKE_INSTANCE_ID);
+    });
+  });
 
 }); // end outer describe
