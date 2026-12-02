@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { chatApi } from '../../../services/chat/chatApi'
 import { metaWhatsAppApi } from '../../../services/metaWhatsAppApi'
+import { META_MEDIA_RENEW_MS } from '../../../services/chat/metaMediaRefresh'
 import { supabase } from '../../../lib/supabase'
 import { ChatArea, DateIndicator, MessageBubble, actualChatMessageType, safeVideoUrl } from '../ChatArea/ChatArea'
 import { MetaChatArea } from '../MetaChatArea/MetaChatArea'
+import { dragHasPayload, type ChatDropBridge } from '../chatDropBridge'
 import type { ChatConversation, ChatMessage } from '../../../types/whatsapp-chat'
 import type { MetaChatConversation, MetaChatMessage } from '../../../types/meta-whatsapp'
 import {
@@ -25,6 +27,7 @@ export function UnifiedHistory({
   instanceLabels = {},
   sendTarget = null,
   onQuote,
+  reloadToken = 0,
 }: {
   companyId: string
   userId: string
@@ -32,6 +35,7 @@ export function UnifiedHistory({
   instanceLabels?: Record<string, string>
   sendTarget?: SendDestination | null
   onQuote?: (message: ChatMessage) => void
+  reloadToken?: number
 }) {
   const [loaded, setLoaded] = useState<UnifiedHistoryMessage[]>([])
   const [shown, setShown] = useState(PAGE_SIZE)
@@ -51,6 +55,14 @@ export function UnifiedHistory({
   const [reactingMessageId, setReactingMessageId] = useState<string | null>(null)
   const groupRef = useRef(group)
   groupRef.current = group
+  const renewersRef = useRef<Array<() => void>>([])
+  const trackRenew = useCallback((cancel: () => void) => {
+    renewersRef.current.push(cancel)
+  }, [])
+  useEffect(() => () => {
+    for (const cancel of renewersRef.current) cancel()
+    renewersRef.current = []
+  }, [group.key])
 
   const loadInitial = useCallback(async () => {
     const current = groupRef.current
@@ -74,7 +86,7 @@ export function UnifiedHistory({
           ...existing,
           [sourceKey(conversation)]: page.length < PAGE_SIZE,
         }))
-        scheduleMedia(companyId, page, () => groupRef.current.key === generation, setLoaded)
+        scheduleMedia(companyId, page, () => groupRef.current.key === generation, setLoaded, trackRenew)
       } catch {
         if (groupRef.current.key === generation) setError('Não foi possível carregar o histórico')
       } finally {
@@ -82,11 +94,27 @@ export function UnifiedHistory({
         if (pending === 0 && groupRef.current.key === generation) setLoading(false)
       }
     }))
-  }, [companyId, userId])
+  }, [companyId, userId, trackRenew])
 
   useEffect(() => {
     void loadInitial()
   }, [loadInitial, group.key])
+
+  useEffect(() => {
+    if (!reloadToken) return
+    const current = groupRef.current
+    const generation = current.key
+    void Promise.all(current.conversations.map(async (conversation) => {
+      try {
+        const page = await fetchPage(companyId, userId, conversation, null)
+        if (groupRef.current.key !== generation) return
+        setLoaded((existing) => mergeHistory(existing, page))
+        scheduleMedia(companyId, page, () => groupRef.current.key === generation, setLoaded, trackRenew)
+      } catch {
+        if (groupRef.current.key === generation) setError('Não foi possível carregar o histórico')
+      }
+    }))
+  }, [companyId, reloadToken, trackRenew, userId])
 
   useEffect(() => {
     const timers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -96,7 +124,7 @@ export function UnifiedHistory({
         .then((page) => {
           if (groupRef.current.key !== group.key) return
           setLoaded((current) => mergeHistory(current, page))
-          scheduleMedia(companyId, page, () => groupRef.current.key === group.key, setLoaded)
+          scheduleMedia(companyId, page, () => groupRef.current.key === group.key, setLoaded, trackRenew)
         })
         .catch(() => undefined)
     }
@@ -135,7 +163,7 @@ export function UnifiedHistory({
       for (const timer of timers.values()) clearTimeout(timer)
       void supabase.removeChannel(channel)
     }
-  }, [companyId, group.key, group.conversations, userId])
+  }, [companyId, group.key, group.conversations, userId, trackRenew])
 
   const loadOlder = async () => {
     const container = listRef.current
@@ -166,7 +194,7 @@ export function UnifiedHistory({
       setExhausted(nextExhausted)
       setLoaded((current) => [...current, ...extra])
       setShown((count) => count + PAGE_SIZE)
-      scheduleMedia(companyId, extra, () => groupRef.current.key === group.key, setLoaded)
+      scheduleMedia(companyId, extra, () => groupRef.current.key === group.key, setLoaded, trackRenew)
     } catch {
       setError('Não foi possível carregar o histórico')
     } finally {
@@ -317,24 +345,45 @@ function mergeHistory(current: UnifiedHistoryMessage[], page: UnifiedHistoryMess
   return next
 }
 
+const META_HISTORY_TYPES = new Set(['audio', 'image', 'video', 'document'])
+
 function scheduleMedia(
   companyId: string,
   page: UnifiedHistoryMessage[],
   isCurrent: () => boolean,
   setLoaded: (update: (current: UnifiedHistoryMessage[]) => UnifiedHistoryMessage[]) => void,
+  track: (cancel: () => void) => void,
 ) {
   const pending = page.filter((message) => (
-    message.provider === 'meta' && message.chat?.message_type === 'audio' && !message.mediaUrl
+    message.provider === 'meta'
+    && !message.mediaUrl
+    && META_HISTORY_TYPES.has(message.chat?.message_type ?? '')
   ))
   if (pending.length === 0 || typeof metaWhatsAppApi.resolveMedia !== 'function') return
-  void metaWhatsAppApi.resolveMedia(companyId, pending[0].conversationId, pending.map((message) => message.id))
+  const ids = pending.map((message) => message.id)
+  const conversationId = pending[0].conversationId
+  const apply = (urls: Record<string, string>, renewing: boolean) => {
+    setLoaded((current) => current.map((message) => {
+      const url = urls[message.id]
+      if (!url || !message.chat) return message
+      if (renewing && message.chat.message_type === 'audio' && message.mediaUrl) return message
+      return { ...message, mediaUrl: url, chat: { ...message.chat, media_url: url } }
+    }))
+  }
+  void metaWhatsAppApi.resolveMedia(companyId, conversationId, ids)
     .then((urls) => {
       if (!isCurrent()) return
-      setLoaded((current) => current.map((message) => {
-        const url = urls[message.id]
-        if (!url || !message.chat) return message
-        return { ...message, mediaUrl: url, chat: { ...message.chat, media_url: url } }
-      }))
+      apply(urls, false)
+      const renew = setTimeout(() => {
+        if (!isCurrent()) return
+        void metaWhatsAppApi.resolveMedia(companyId, conversationId, ids)
+          .then((next) => {
+            if (!isCurrent()) return
+            apply(next, true)
+          })
+          .catch(() => undefined)
+      }, META_MEDIA_RENEW_MS)
+      track(() => clearTimeout(renew))
     })
     .catch(() => undefined)
 }
@@ -416,6 +465,7 @@ export function UnifiedChatPane({
   instanceLabels?: Record<string, string>
   leadPhoto?: string | null
 }) {
+  const [historyReload, setHistoryReload] = useState(0)
   const [replyQuote, setReplyQuote] = useState<ChatMessage | null>(null)
   const [sharedConversation, setSharedConversation] = useState<ChatConversation | null>(null)
   const quoted = replyQuote && canQuoteOnDestination(
@@ -430,8 +480,39 @@ export function UnifiedChatPane({
   const metaConversation: MetaChatConversation | undefined = sendTarget.provider === 'meta'
     ? metaComposerConversation(group, sendTarget)
     : undefined
+  const { t } = useTranslation('chat')
+  const dropBridgeRef = useRef<ChatDropBridge | null>(null)
+  const [dragOver, setDragOver] = useState(false)
+  const destinationKey = `${companyId}:${sendTarget.provider}:${sendTarget.conversationId}:${sendTarget.instanceId}`
+  useEffect(() => {
+    setDragOver(false)
+    dropBridgeRef.current?.clearPending()
+  }, [destinationKey])
+  const onDragOver = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    if (dragHasPayload(event.dataTransfer.types)) setDragOver(true)
+  }
+  const onDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    const rect = event.currentTarget.getBoundingClientRect()
+    const { clientX: x, clientY: y } = event
+    if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) setDragOver(false)
+  }
+  const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    setDragOver(false)
+    dropBridgeRef.current?.acceptTransfer(event.dataTransfer)
+  }
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div
+      className="relative flex h-full min-h-0 flex-col"
+      data-testid="unified-drop"
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
       {headerConversation && (
         <ChatArea
           chrome="header"
@@ -451,6 +532,7 @@ export function UnifiedChatPane({
           instanceLabels={instanceLabels}
           sendTarget={sendTarget}
           onQuote={setReplyQuote}
+          reloadToken={historyReload}
         />
       </div>
       {sendTarget.provider === 'meta' ? (
@@ -459,6 +541,8 @@ export function UnifiedChatPane({
           companyId={companyId}
           conversationId={sendTarget.conversationId}
           conversation={metaConversation}
+          dropBridgeRef={dropBridgeRef}
+          onOutboundSent={() => setHistoryReload((token) => token + 1)}
         />
       ) : (
         <ChatArea
@@ -469,7 +553,18 @@ export function UnifiedChatPane({
           replyQuote={quoted}
           onReplyQuoteChange={setReplyQuote}
           knownConversation={sharedConversation?.id === sendTarget.conversationId ? sharedConversation : null}
+          dropBridgeRef={dropBridgeRef}
         />
+      )}
+      {dragOver && (
+        <div className="absolute inset-0 bg-green-50 bg-opacity-95 border-4 border-dashed border-green-400 flex items-center justify-center z-[9999]" data-testid="unified-drop-overlay">
+          <div className="text-center bg-white p-8 rounded-xl shadow-lg border border-green-200">
+            <div className="text-6xl mb-4">📎</div>
+            <div className="text-green-700 text-2xl font-semibold mb-2">{t('chatArea.dragTitle')}</div>
+            <div className="text-green-600 text-lg">{t('chatArea.dragSubtitle')}</div>
+            <div className="text-green-500 text-sm mt-3">{t('chatArea.dragLimits')}</div>
+          </div>
+        </div>
       )}
     </div>
   )
@@ -522,10 +617,12 @@ function fallbackChat(message: UnifiedHistoryMessage, companyId: string): ChatMe
 }
 
 function metaToChatMessage(row: MetaChatMessage, companyId: string): ChatMessage {
-  const mediaType = row.media?.type
-  const messageType = mediaType === 'image' || mediaType === 'video' || mediaType === 'audio' || mediaType === 'document'
-    ? mediaType
-    : 'text'
+  const mediaType = row.media?.type === 'image' || row.media?.type === 'video' || row.media?.type === 'audio' || row.media?.type === 'document'
+    ? row.media.type
+    : row.message_type === 'image' || row.message_type === 'video' || row.message_type === 'audio' || row.message_type === 'document'
+      ? row.message_type
+      : null
+  const messageType = mediaType ?? 'text'
   const status = row.delivery_status === 'read'
     ? 'read'
     : row.delivery_status === 'delivered'

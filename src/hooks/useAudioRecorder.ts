@@ -37,6 +37,7 @@ export interface UseAudioRecorderReturn {
   stopRecording: () => void
   cancelRecording: () => void
   clearPreview: () => void
+  adoptPreview: (blob: Blob) => void
 }
 
 function detectMimeType(): string {
@@ -266,6 +267,17 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
     setAudioMimeType(null)
   }, [])
 
+  const adoptPreview = useCallback((blob: Blob) => {
+    revokePreviewUrl(audioPreviewUrlRef.current)
+    const url = URL.createObjectURL(blob)
+    audioPreviewUrlRef.current = url
+    setAudioBlobPreview(blob)
+    setAudioPreviewUrl(url)
+    setPreviewDurationSeconds(0)
+    setAudioMimeType(blob.type || null)
+    setIsRecording(false)
+  }, [])
+
   // --------------------------------------------------
   // Cleanup ao desmontar o componente
   // --------------------------------------------------
@@ -291,5 +303,6 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
     stopRecording,
     cancelRecording,
     clearPreview,
+    adoptPreview,
   }
 }

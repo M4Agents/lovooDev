@@ -35,6 +35,10 @@
 
 import { fileTypeFromBlob } from 'file-type';
 import {
+  isAuthorizedMetaChatStorageKey,
+  META_CHAT_MEDIA_BUCKET,
+} from './metaChatMediaStore.js';
+import {
   UUID_RE,
   VALID_MEDIA_TYPES,
   MEDIA_SIZE_LIMITS,
@@ -140,8 +144,11 @@ export async function validateMediaAsset({ supabase, companyId, assetId, expecte
 
   // ── 4. Download do storage ───────────────────────────────────────────────
   // s3_key vem exclusivamente da row tenant-safe do banco — nunca do frontend.
+  const bucket = isAuthorizedMetaChatStorageKey(companyId, asset.s3_key)
+    ? META_CHAT_MEDIA_BUCKET
+    : STORAGE_BUCKET;
   const { data: blob, error: downloadError } = await supabase.storage
-    .from(STORAGE_BUCKET)
+    .from(bucket)
     .download(asset.s3_key);
 
   if (downloadError || !blob) {

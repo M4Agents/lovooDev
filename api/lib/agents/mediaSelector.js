@@ -8,6 +8,7 @@
 // =============================================================================
 
 import { INTENT_TO_USAGE_ROLE } from './mediaConstants.js'
+import { conversationPreviewUrl } from '../meta-whatsapp/metaChatMediaStore.js'
 
 /** @typedef {'product'|'service'} ItemType */
 
@@ -87,7 +88,7 @@ export async function mediaSelector(svc, params) {
     if (assetIds.length === 0) return new Map()
     const { data: libRows, error } = await svc
       .from('company_media_library')
-      .select('id, preview_url')
+      .select('id, company_id, preview_url, source_ref, s3_key')
       .eq('company_id', companyId)
       .in('id', assetIds)
 
@@ -97,7 +98,8 @@ export async function mediaSelector(svc, params) {
     }
     const m = new Map()
     for (const row of libRows ?? []) {
-      if (row.preview_url) m.set(row.id, row.preview_url)
+      const url = conversationPreviewUrl(row, companyId)
+      if (url) m.set(row.id, url)
     }
     return m
   }

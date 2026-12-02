@@ -3,7 +3,7 @@
 //
 // Responsabilidade:
 //   1. Upload de bytes já validados (PutObject).
-//   2. Signed URL verdadeira de GetObject (TTL 3600s).
+//   2. Signed URL verdadeira de GetObject (TTL 300s).
 //   3. DeleteObject de UMA key autorizada (cleanup).
 //
 // NÃO faz: download Graph, INSERT em banco, HTTP 200/500, skip permanente,
@@ -31,7 +31,7 @@ import { UUID_RE, MIME_TO_MEDIA_TYPE } from './mediaConstants.js';
 // =============================================================================
 
 /** TTL explícito da signed URL GetObject. Consumido pelo GET na etapa AWS-2. */
-export const SIGNED_URL_TTL_SECONDS = 3600;
+export const SIGNED_URL_TTL_SECONDS = 300;
 
 const KEY_INFIX = 'meta-inbound';
 const FILENAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,198}$/;

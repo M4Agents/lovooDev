@@ -9,7 +9,7 @@
 //   → metadata Graph
 //   → bytes Graph/CDN (anti-SSRF, redirect controlado, limite de stream)
 //   → validação real dos bytes (MIME pelos bytes, não pelo payload)
-//   → AUDIO: AWS S3 via awsUpload.js; IMAGE/VIDEO/DOCUMENT: Supabase Storage
+//   → AUDIO: AWS S3 via awsUpload.js; IMAGE/VIDEO/DOCUMENT: bucket privado Meta
 //   → company_media_library (idempotente via source_ref)
 //
 // NÃO conhece req/res.
@@ -36,7 +36,10 @@
 //   Não ampliar nem duplicar aqui.
 // =============================================================================
 
-import { fileTypeFromBlob }           from 'file-type';
+import { fileTypeFromBlob } from 'file-type';
+import {
+  META_CHAT_MEDIA_BUCKET,
+} from './metaChatMediaStore.js';
 import { downloadMediaMetadata, downloadMediaBytes } from './graphClient.js';
 import {
   uploadMetaInboundAudio,
@@ -55,8 +58,8 @@ import {
 // Constantes locais
 // =============================================================================
 
-// Bucket Supabase Storage — mesmo que mediaAsset.js e import.js.
-const STORAGE_BUCKET = 'aws-lovoocrm-media';
+// Bucket privado das mídias de conversa. Biblioteca e templates permanecem no bucket público.
+const STORAGE_BUCKET = META_CHAT_MEDIA_BUCKET;
 
 // Prefixo base para mídia inbound Meta.
 // Formato final: biblioteca/companies/<companyId>/meta-inbound/<uuid>/<filename>
@@ -345,7 +348,7 @@ export async function downloadAndStoreInboundMedia({
 
   // ── 9–11. Persistência dos bytes ─────────────────────────────────────────
   // AUDIO: AWS S3 (helper). Não usa supabase.storage nem URL pública.
-  // IMAGE/VIDEO/DOCUMENT: Supabase Storage (caminho original, intacto).
+  // IMAGE/VIDEO/DOCUMENT: bucket privado. preview_url permanece nulo.
   const isAudio = expectedMediaType === 'AUDIO';
   let destinationKey;
   let previewUrl = null;
@@ -389,10 +392,7 @@ export async function downloadAndStoreInboundMedia({
       throw makeError('inbound_media_storage_failed', 'inboundMediaProcessor: upload falhou');
     }
 
-    const { data: urlData } = svc.storage
-      .from(STORAGE_BUCKET)
-      .getPublicUrl(destinationKey);
-    previewUrl = urlData?.publicUrl ?? null;
+    previewUrl = null;
   }
 
   // ── 12. INSERT em company_media_library ───────────────────────────────────

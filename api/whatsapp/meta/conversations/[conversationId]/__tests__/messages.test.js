@@ -53,7 +53,7 @@ vi.mock('../../../../../lib/automation/supabaseAdmin.js', () => ({
 }));
 
 vi.mock('../../../../../lib/meta-whatsapp/awsUpload.js', () => ({
-  SIGNED_URL_TTL_SECONDS: 3600,
+  SIGNED_URL_TTL_SECONDS: 300,
   signMetaInboundAudioGetUrl: (...args) => mockSignMetaInboundAudioGetUrl(...args),
 }));
 
@@ -1885,7 +1885,7 @@ describe('GET messages — AWS inbound AUDIO signed URL (MVP5.B3.2.AWS-3)', () =
     expect(JSON.stringify(res._body)).not.toContain('s3_key');
   });
 
-  it('AWS-AUD-02: preview_url existente preserva URL atual e não assina', async () => {
+  it('AWS-AUD-02: preview_url público não é devolvido; a assinatura segue', async () => {
     const dbMsg = makeInboundAudioDbMsg('msg-aws-aud-preview', FAKE_ASSET_ID_1);
     const asset = makeAwsAudioAsset(FAKE_ASSET_ID_1, {
       preview_url: 'https://storage.example.com/inbound.ogg',
@@ -1900,8 +1900,9 @@ describe('GET messages — AWS inbound AUDIO signed URL (MVP5.B3.2.AWS-3)', () =
     await handler(makeReq(), res);
 
     expect(res._status).toBe(200);
-    expect(res._body.messages[0].media.url).toBe('https://storage.example.com/inbound.ogg');
-    expect(mockSignMetaInboundAudioGetUrl).not.toHaveBeenCalled();
+    expect(res._body.messages[0].media.url).toBe(FAKE_SIGNED_AUDIO_URL);
+    expect(JSON.stringify(res._body)).not.toContain('storage.example.com');
+    expect(mockSignMetaInboundAudioGetUrl).toHaveBeenCalledTimes(1);
   });
 
   it('AWS-AUD-03: IMAGE/VIDEO/DOCUMENT não chamam o signer', async () => {
@@ -2594,5 +2595,119 @@ describe('GET messages — visibilidade por atribuição', () => {
     expect(convChain.eq).toHaveBeenCalledWith('company_id', FAKE_COMPANY_ID);
     expect(convChain.eq).not.toHaveBeenCalledWith('assigned_to', expect.anything());
     expect(res._body).toHaveProperty('customerServiceWindow');
+  });
+});
+
+describe('mídia de conversa sem URL pública', () => {
+  const objectId = 'dddd0000-0000-4000-8000-000000000010';
+  const chatKey = `biblioteca/companies/${FAKE_COMPANY_ID}/meta-inbound/${objectId}/photo.jpg`;
+  const signed = 'https://signed.example/chat-photo';
+
+  function mockSign(impl) {
+    mockSvc.storage = {
+      from: vi.fn().mockReturnValue({
+        createSignedUrl: vi.fn(impl),
+      }),
+    };
+  }
+
+  it('imagem inbound recebe URL assinada e não devolve preview_url', async () => {
+    mockSign(async () => ({ data: { signedUrl: signed }, error: null }));
+    const dbMsg = makeMsgWithAsset('msg-chat-img', FAKE_ASSET_ID_1, { message_type: 'image', template_name: null });
+    const asset = makeAsset(FAKE_ASSET_ID_1, 'image', {
+      company_id: FAKE_COMPANY_ID,
+      source_ref: 'meta-inbound:wamid.OK',
+      s3_key: chatKey,
+      preview_url: 'https://storage.example.com/public-photo.jpg',
+    });
+    mockSvc.from
+      .mockReturnValueOnce(makeConvChain(FAKE_CONV_DB))
+      .mockReturnValueOnce(makeMsgChain([dbMsg]))
+      .mockReturnValueOnce(makeAssetChain([asset]));
+
+    const res = makeRes();
+    await handler(makeReq(), res);
+
+    expect(res._status).toBe(200);
+    expect(res._body.messages[0].media.url).toBe(signed);
+    expect(JSON.stringify(res._body)).not.toContain('public-photo.jpg');
+    expect(mockSvc.storage.from).toHaveBeenCalledWith('meta-chat-media');
+    expect(mockSvc.storage.from().createSignedUrl).toHaveBeenCalledWith(chatKey, 300);
+  });
+
+  it('chave de outra empresa ou conversa divergente não assina e não usa preview', async () => {
+    mockSign(async () => ({ data: { signedUrl: signed }, error: null }));
+    const foreign = makeMsgWithAsset('msg-chat-foreign', FAKE_ASSET_ID_1, { message_type: 'image' });
+    const otherConversation = makeMsgWithAsset('msg-chat-other', FAKE_ASSET_ID_2, {
+      message_type: 'image',
+      conversation_id: 'eeee0000-0000-4000-8000-000000000099',
+    });
+    const assets = [
+      makeAsset(FAKE_ASSET_ID_1, 'image', {
+        company_id: FAKE_COMPANY_ID,
+        source_ref: 'meta-inbound:wamid.OK',
+        s3_key: `biblioteca/companies/${OTHER_COMPANY_ID}/meta-inbound/${objectId}/photo.jpg`,
+        preview_url: 'https://storage.example.com/foreign.jpg',
+      }),
+      makeAsset(FAKE_ASSET_ID_2, 'image', {
+        company_id: FAKE_COMPANY_ID,
+        source_ref: 'meta-inbound:wamid.OK',
+        s3_key: chatKey,
+        preview_url: 'https://storage.example.com/other-conversation.jpg',
+      }),
+    ];
+    mockSvc.from
+      .mockReturnValueOnce(makeConvChain(FAKE_CONV_DB))
+      .mockReturnValueOnce(makeMsgChain([foreign, otherConversation]))
+      .mockReturnValueOnce(makeAssetChain(assets));
+
+    const res = makeRes();
+    await handler(makeReq(), res);
+
+    expect(res._body.messages.map((message) => message.media.url)).toEqual([null, null]);
+    expect(JSON.stringify(res._body)).not.toContain('storage.example.com');
+    expect(mockSvc.storage.from).not.toHaveBeenCalled();
+  });
+
+  it('template e meta-imports continuam com a URL pública da biblioteca', async () => {
+    mockSign(async () => ({ data: { signedUrl: signed }, error: null }));
+    const dbMsg = makeMsgWithAsset('msg-template-img', FAKE_ASSET_ID_1);
+    const asset = makeAsset(FAKE_ASSET_ID_1, 'image', {
+      company_id: FAKE_COMPANY_ID,
+      source_ref: null,
+      s3_key: `biblioteca/companies/${FAKE_COMPANY_ID}/meta-imports/${objectId}/header.jpg`,
+    });
+    mockSvc.from
+      .mockReturnValueOnce(makeConvChain(FAKE_CONV_DB))
+      .mockReturnValueOnce(makeMsgChain([dbMsg]))
+      .mockReturnValueOnce(makeAssetChain([asset]));
+
+    const res = makeRes();
+    await handler(makeReq(), res);
+
+    expect(res._body.messages[0].media.url).toBe(asset.preview_url);
+    expect(mockSvc.storage.from).not.toHaveBeenCalled();
+  });
+
+  it('media=defer não assina e não entrega preview da conversa', async () => {
+    mockSign(async () => ({ data: { signedUrl: signed }, error: null }));
+    const dbMsg = makeMsgWithAsset('msg-chat-defer', FAKE_ASSET_ID_1, { message_type: 'image', body: 'legenda' });
+    const asset = makeAsset(FAKE_ASSET_ID_1, 'image', {
+      company_id: FAKE_COMPANY_ID,
+      source_ref: 'meta-inbound:wamid.OK',
+      s3_key: chatKey,
+      preview_url: 'https://storage.example.com/public-photo.jpg',
+    });
+    mockSvc.from
+      .mockReturnValueOnce(makeConvChain(FAKE_CONV_DB))
+      .mockReturnValueOnce(makeMsgChain([dbMsg]))
+      .mockReturnValueOnce(makeAssetChain([asset]));
+
+    const res = makeRes();
+    await handler(makeReq({ media: 'defer' }), res);
+
+    expect(res._body.messages[0].body).toBe('legenda');
+    expect(res._body.messages[0].media.url).toBeNull();
+    expect(mockSvc.storage.from).not.toHaveBeenCalled();
   });
 });

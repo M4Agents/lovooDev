@@ -39,6 +39,11 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { metaWhatsAppApi } from '../../services/metaWhatsAppApi'
+import {
+  applyResolvedMediaUrls,
+  META_MEDIA_RENEW_MS,
+  pendingMetaMessageIds,
+} from '../../services/chat/metaMediaRefresh'
 import { readCustomerServiceWindow } from '../../utils/customerServiceWindow'
 import { supabase }              from '../../lib/supabase'
 import type { CustomerServiceWindow, MetaChatMessage } from '../../types/meta-whatsapp'
@@ -100,10 +105,12 @@ export function useMetaChatMessages(
 
   // Guard de unmount: evita setState após desmontagem do componente.
   const mountedRef = useRef(true)
+  const renewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      if (renewTimerRef.current) clearTimeout(renewTimerRef.current)
     }
   }, [])
 
@@ -168,18 +175,22 @@ export function useMetaChatMessages(
         instanceIdRef.current = thread.messages[0]?.instance_id ?? null
         if (!windowOnly) {
           setMessages(thread.messages)
-          const pending = thread.messages
-            .filter((message) => message.media?.type === 'audio' && !message.media.url)
-            .map((message) => message.id)
+          const pending = pendingMetaMessageIds(thread.messages)
           if (pending.length > 0 && typeof metaWhatsAppApi.resolveMedia === 'function') {
             void metaWhatsAppApi.resolveMedia(companyId, conversationId, pending)
               .then((urls) => {
                 if (!mountedRef.current || currentFetch !== fetchCountRef.current) return
-                setMessages((current) => current.map((message) => {
-                  const url = urls[message.id]
-                  if (!url || !message.media) return message
-                  return { ...message, media: { ...message.media, url } }
-                }))
+                setMessages((current) => applyResolvedMediaUrls(current, urls, 'fill'))
+                if (renewTimerRef.current) clearTimeout(renewTimerRef.current)
+                renewTimerRef.current = setTimeout(() => {
+                  if (!mountedRef.current || currentFetch !== fetchCountRef.current) return
+                  void metaWhatsAppApi.resolveMedia(companyId, conversationId, pending)
+                    .then((renewed) => {
+                      if (!mountedRef.current || currentFetch !== fetchCountRef.current) return
+                      setMessages((current) => applyResolvedMediaUrls(current, renewed, 'renew'))
+                    })
+                    .catch(() => undefined)
+                }, META_MEDIA_RENEW_MS)
               })
               .catch(() => undefined)
           }

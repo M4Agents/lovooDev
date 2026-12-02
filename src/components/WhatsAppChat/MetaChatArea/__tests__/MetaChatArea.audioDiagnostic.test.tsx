@@ -155,6 +155,8 @@ beforeEach(() => {
     loading: false,
     error: null,
     refresh: vi.fn(),
+    customerServiceWindow: { state: 'open', expiresAt: '2099-01-01T00:00:00.000Z' },
+    windowConfirmed: true,
   })
 })
 

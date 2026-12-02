@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { UnifiedGroup } from '../../../services/chat/unifiedInbox'
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
@@ -29,6 +29,7 @@ vi.mock('../../../services/metaWhatsAppApi', () => ({
   },
 }))
 
+import { metaWhatsAppApi } from '../../../services/metaWhatsAppApi'
 import { UnifiedHistory } from '../UnifiedHistory/UnifiedHistory'
 
 const companyId = '3cbe5c11-d834-40d1-b1cf-425e6377f099'
@@ -87,5 +88,32 @@ describe('UnifiedHistory apresentação', () => {
     fireEvent.mouseLeave(image.closest('.group')!)
     fireEvent.mouseEnter(screen.getByText('contrato').closest('.group')!)
     expect(screen.queryByRole('button', { name: 'Reagir à mensagem' })).toBeNull()
+  })
+
+  it('mostra a imagem outbound sem URL e recarrega o histórico depois do envio', async () => {
+    const getMessages = vi.mocked(metaWhatsAppApi.getMessages)
+    getMessages.mockResolvedValue([
+      {
+        id: 'pic',
+        conversation_id: 'meta',
+        instance_id: 'meta-inst',
+        direction: 'outbound',
+        message_type: 'image',
+        body: null,
+        provider_timestamp: '2026-11-30T12:10:00Z',
+        created_at: '2026-11-30T12:10:00Z',
+        media: { type: 'image', url: null, filename: null, mime_type: 'image/jpeg', file_size: 10 },
+        delivery_status: 'accepted',
+      },
+    ])
+    const view = render(
+      <UnifiedHistory companyId={companyId} userId="user-1" group={group} reloadToken={0} />
+    )
+    expect(await screen.findByTestId('msg-media-pending')).toBeTruthy()
+    const calls = getMessages.mock.calls.length
+    view.rerender(
+      <UnifiedHistory companyId={companyId} userId="user-1" group={group} reloadToken={1} />
+    )
+    await waitFor(() => expect(getMessages.mock.calls.length).toBeGreaterThan(calls))
   })
 })

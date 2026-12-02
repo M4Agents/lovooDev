@@ -30,12 +30,14 @@
 //   - mountedRef: evita setState após unmount
 // =============================================================================
 
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { useState, useRef, useEffect, useCallback, type DragEvent, type MutableRefObject } from 'react'
 import { AlertCircle, Check, CheckCheck, Clock } from 'lucide-react'
 import { useMetaChatMessages }  from '../../../hooks/chat/useMetaChatMessages'
 import { metaWhatsAppApi }      from '../../../services/metaWhatsAppApi'
 import { MetaTemplatePicker }   from './MetaTemplatePicker'
 import { MetaOutboundAudioComposer } from './MetaOutboundAudioComposer'
+import { MetaOutboundMediaComposer } from './MetaOutboundMediaComposer'
+import { dragHasPayload, type ChatDropBridge } from '../chatDropBridge'
 import {
   displayedCustomerServiceWindow,
   UNKNOWN_CUSTOMER_SERVICE_WINDOW,
@@ -200,6 +202,8 @@ export interface MetaChatAreaProps {
   conversationId: string
   conversation:   MetaChatConversation | undefined
   composerOnly?:  boolean
+  dropBridgeRef?: MutableRefObject<ChatDropBridge | null>
+  onOutboundSent?: () => void
 }
 
 // ── Header ────────────────────────────────────────────────────────────────────
@@ -406,25 +410,22 @@ function MetaMessageBubble({ message }: MetaMessageBubbleProps) {
   // INBOUND-VID: video inbound somente com media.type='video' e URL válida.
   // INBOUND-AUD: audio inbound somente com media.type='audio' e URL válida.
   // Tipos desconhecidos continuam "Mensagem não suportada".
-  const isInboundImage =
-    message.message_type === 'image' &&
-    message.media?.type === 'image' &&
-    Boolean(message.media.url)
-  const isInboundVideo =
-    message.message_type === 'video' &&
-    message.media?.type === 'video' &&
-    Boolean(message.media.url)
-  const isInboundAudio =
-    message.message_type === 'audio' &&
-    message.media?.type === 'audio' &&
-    Boolean(message.media.url)
+  const isInboundImageType =
+    message.message_type === 'image' && message.media?.type === 'image'
+  const isInboundVideoType =
+    message.message_type === 'video' && message.media?.type === 'video'
+  const isInboundAudioType =
+    message.message_type === 'audio' && message.media?.type === 'audio'
+  const isInboundImage = isInboundImageType && Boolean(message.media?.url)
+  const isInboundVideo = isInboundVideoType && Boolean(message.media?.url)
+  const isInboundAudio = isInboundAudioType && Boolean(message.media?.url)
   const isRenderable =
     message.message_type === 'text'     ||
     message.message_type === 'template' ||
     (message.message_type === 'document' && message.media?.type === 'document') ||
-    isInboundImage ||
-    isInboundVideo ||
-    isInboundAudio
+    isInboundImageType ||
+    isInboundVideoType ||
+    isInboundAudioType
 
   // Fail-closed: image/video/audio sem URL, sem media, ou media.type divergente → hasMedia = false.
   const hasMedia =
@@ -553,7 +554,20 @@ function MetaMessageBubble({ message }: MetaMessageBubbleProps) {
 
 // ── Componente principal ──────────────────────────────────────────────────────
 
-export function MetaChatArea({ companyId, conversationId, conversation, composerOnly = false }: MetaChatAreaProps) {
+export function MetaChatArea({
+  companyId,
+  conversationId,
+  conversation,
+  composerOnly = false,
+  dropBridgeRef,
+  onOutboundSent,
+}: MetaChatAreaProps) {
+  const localDropRef = useRef<ChatDropBridge | null>(null)
+  const audioBridgeRef = dropBridgeRef ?? localDropRef
+  const mediaAcceptRef = useRef<(file: File) => void>(() => {})
+  const mediaClearRef = useRef<() => void>(() => {})
+  const ownsDrop = !dropBridgeRef
+  const [dragOver, setDragOver] = useState(false)
   const {
     messages,
     loading,
@@ -653,12 +667,13 @@ export function MetaChatArea({ companyId, conversationId, conversation, composer
     if (success) {
       setText('')
       refresh()
+      onOutboundSent?.()
     } else if (caughtError instanceof Error && caughtError.message === 'send_persistence_failed') {
       setSendError(SEND_PERSISTENCE_FAILED_MSG)
     } else {
       setSendError(getSendErrorMessage(caughtError))
     }
-  }, [companyId, conversation, conversationId, refresh, sessionOpen, text])
+  }, [companyId, conversation, conversationId, onOutboundSent, refresh, sessionOpen, text])
 
   // ── handleSendTemplate (MVP4A + MVP4B + MVP4B.4D.2C) ─────────────────────
   // Reutiliza os mesmos guards anti-stale do handleSend (sendingRef, sendGenRef, mountedRef).
@@ -735,12 +750,13 @@ export function MetaChatArea({ companyId, conversationId, conversation, composer
     if (success) {
       setIsPickerOpen(false)
       refresh()
+      onOutboundSent?.()
     } else if (caughtError instanceof Error && caughtError.message === 'send_persistence_failed') {
       setSendError(SEND_PERSISTENCE_FAILED_MSG)
     } else {
       setSendError(getSendErrorMessage(caughtError))
     }
-  }, [companyId, conversation, conversationId, refresh])
+  }, [companyId, conversation, conversationId, onOutboundSent, refresh])
 
   // ── handleKeyDown (Enter envia; Shift+Enter quebra linha) ───────────────────
   const handleKeyDown = useCallback(
@@ -757,7 +773,31 @@ export function MetaChatArea({ companyId, conversationId, conversation, composer
   const canOpenPicker  = !isSending && !!conversation?.instance_id
 
   return (
-    <div className={composerOnly ? 'shrink-0 border-t border-slate-200/60 bg-white' : 'flex flex-col h-full bg-white/60 backdrop-blur-sm'}>
+    <div
+      className={`${composerOnly ? 'shrink-0 border-t border-slate-200/60 bg-white' : 'relative flex flex-col h-full bg-white/60 backdrop-blur-sm'}`}
+      {...(ownsDrop ? {
+        onDragOver: (event: DragEvent<HTMLDivElement>) => {
+          event.preventDefault()
+          event.stopPropagation()
+          if (dragHasPayload(event.dataTransfer.types)) setDragOver(true)
+        },
+        onDragLeave: (event: DragEvent<HTMLDivElement>) => {
+          event.preventDefault()
+          const rect = event.currentTarget.getBoundingClientRect()
+          const { clientX: x, clientY: y } = event
+          if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) setDragOver(false)
+        },
+        onDrop: (event: DragEvent<HTMLDivElement>) => {
+          event.preventDefault()
+          event.stopPropagation()
+          setDragOver(false)
+          audioBridgeRef.current?.acceptTransfer(event.dataTransfer)
+        },
+      } : {})}
+    >
+      {ownsDrop && dragOver && (
+        <div className="absolute inset-0 bg-green-50 bg-opacity-95 border-4 border-dashed border-green-400 z-[9999]" data-testid="meta-drop-overlay" />
+      )}
       {/* Header — sempre presente, mesmo com conversation undefined */}
       {!composerOnly && <MetaChatHeader conversation={conversation} />}
 
@@ -826,7 +866,25 @@ export function MetaChatArea({ companyId, conversationId, conversation, composer
           instanceId={conversation?.instance_id}
           conversationId={conversationId}
           sessionAllowed={sessionOpen}
-          onSent={refresh}
+          onSent={() => {
+            refresh()
+            onOutboundSent?.()
+          }}
+          dropBridgeRef={audioBridgeRef}
+          onForeignFile={(file) => mediaAcceptRef.current(file)}
+          onForeignClear={() => mediaClearRef.current()}
+        />
+        <MetaOutboundMediaComposer
+          companyId={companyId}
+          instanceId={conversation?.instance_id}
+          conversationId={conversationId}
+          sessionAllowed={sessionOpen}
+          onSent={() => {
+            refresh()
+            onOutboundSent?.()
+          }}
+          acceptRef={mediaAcceptRef}
+          clearRef={mediaClearRef}
         />
         <div className="flex items-end gap-2">
           {/* Botão Template — MVP4A */}

@@ -4,6 +4,7 @@
 // API para listar arquivos de uma pasta
 
 import { assertMediaLibraryAccess } from '../lib/mediaAccess.js'
+import { conversationPreviewUrl } from '../../lib/meta-whatsapp/metaChatMediaStore.js'
 
 export default async function handler(req, res) {
   // Apenas GET permitido
@@ -175,7 +176,7 @@ export default async function handler(req, res) {
           file_size: file.file_size,
           s3_key: file.s3_key,
           thumbnail_s3_key: file.thumbnail_s3_key || null,
-          preview_url: file.preview_url || null,
+          preview_url: conversationPreviewUrl(file, scopedCompanyId),
           received_at: file.created_at,
           source_message_id: null,
           created_at: file.created_at,
