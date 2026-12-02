@@ -104,14 +104,31 @@ export default async function handler(req, res) {
             .from('company_folders')
             .insert(generateDefaultFolders(company_id))
             .select()
-          if (insertError) {
+          if (insertError?.code === '23505') {
+            const { data: existingFolders, error: rereadError } = await supabase
+              .from('company_folders')
+              .select('*')
+              .eq('company_id', company_id)
+              .order('path', { ascending: true })
+            if (rereadError) {
+              throw rereadError
+            }
+            folders = existingFolders || []
+            if (folders.length === 0) {
+              return res.status(500).json({
+                error: 'Falha ao preparar pastas',
+                message: 'Não foi possível criar as pastas padrão'
+              })
+            }
+          } else if (insertError) {
             console.error('❌ Erro ao criar pastas padrão:', insertError)
             return res.status(500).json({
               error: 'Falha ao preparar pastas',
               message: 'Não foi possível criar as pastas padrão'
             })
+          } else {
+            folders = insertedFolders || []
           }
-          folders = insertedFolders || []
         }
 
       } catch (dbError) {

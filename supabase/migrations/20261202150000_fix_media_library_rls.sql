@@ -41,25 +41,24 @@ CREATE POLICY company_folders_update_library_access
     AND is_system_folder IS NOT TRUE
   );
 
-CREATE OR REPLACE FUNCTION public.company_folders_reject_scope_change()
+CREATE OR REPLACE FUNCTION public.company_folders_reject_system_flag_change()
 RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog
 AS $$
 BEGIN
-  IF NEW.company_id IS DISTINCT FROM OLD.company_id
-     OR NEW.is_system_folder IS DISTINCT FROM OLD.is_system_folder THEN
-    RAISE EXCEPTION 'company folder scope is immutable' USING ERRCODE = '42501';
+  IF NEW.is_system_folder IS DISTINCT FROM OLD.is_system_folder THEN
+    RAISE EXCEPTION 'system folder flag is immutable' USING ERRCODE = '42501';
   END IF;
   RETURN NEW;
 END;
 $$;
 
-DROP TRIGGER IF EXISTS company_folders_reject_scope_change ON public.company_folders;
-CREATE TRIGGER company_folders_reject_scope_change
+DROP TRIGGER IF EXISTS company_folders_reject_system_flag_change ON public.company_folders;
+CREATE TRIGGER company_folders_reject_system_flag_change
   BEFORE UPDATE ON public.company_folders
   FOR EACH ROW
-  EXECUTE FUNCTION public.company_folders_reject_scope_change();
+  EXECUTE FUNCTION public.company_folders_reject_system_flag_change();
 
 CREATE POLICY company_folders_delete_admin_access
   ON public.company_folders

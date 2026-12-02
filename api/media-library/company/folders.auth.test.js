@@ -116,6 +116,32 @@ describe('pastas da empresa', () => {
     expect(inserted.every((folder) => folder.is_system_folder === false)).toBe(true)
   })
 
+  it('reconsulta as pastas quando a constraint única rejeita a criação concorrente', async () => {
+    let reads = 0
+    const supabase = {
+      from() {
+        return {
+          select() { return this },
+          eq() { return this },
+          order() {
+            reads += 1
+            const data = reads === 1 ? [] : [{ id: 'marketing', name: 'Marketing', path: '/marketing' }]
+            return Promise.resolve({ data, error: null })
+          },
+          insert() {
+            return { select: () => Promise.resolve({ data: null, error: { code: '23505' } }) }
+          },
+        }
+      },
+    }
+    assertMediaLibraryAccess.mockResolvedValue({ ok: true, companyId: COMPANY_ID, supabase })
+    const res = response()
+    await handler({ method: 'GET', query: { company_id: COMPANY_ID }, headers: {} }, res)
+    expect(res.statusCode).toBe(200)
+    expect(res.body.data.folders).toEqual([{ id: 'marketing', name: 'Marketing', path: '/marketing' }])
+    expect(reads).toBe(2)
+  })
+
   it('não recria pastas quando a empresa já possui registros', async () => {
     let inserted = false
     const supabase = {

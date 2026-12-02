@@ -3,8 +3,8 @@
 
 BEGIN;
 
-DROP TRIGGER IF EXISTS company_folders_reject_scope_change ON public.company_folders;
-DROP FUNCTION IF EXISTS public.company_folders_reject_scope_change();
+DROP TRIGGER IF EXISTS company_folders_reject_system_flag_change ON public.company_folders;
+DROP FUNCTION IF EXISTS public.company_folders_reject_system_flag_change();
 
 DROP POLICY IF EXISTS company_folders_select_library_access ON public.company_folders;
 DROP POLICY IF EXISTS company_folders_insert_library_access ON public.company_folders;

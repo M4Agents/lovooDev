@@ -125,6 +125,10 @@ describe('migration da biblioteca', () => {
     path.join(ROOT, 'supabase/manual/20261202150000_fix_media_library_rls_rollback.sql'),
     'utf8',
   )
+  const validation = readFileSync(
+    path.join(ROOT, 'supabase/manual/20261202150000_validate_media_library_rls.sql'),
+    'utf8',
+  )
 
   it('separa SELECT, escrita comum e DELETE administrativo', () => {
     expect(migration).toContain('company_folders_insert_library_access')
@@ -133,8 +137,11 @@ describe('migration da biblioteca', () => {
     expect(migration).toContain('auth_user_is_company_admin(company_id)')
     expect(migration).toContain('auth_user_is_parent_admin(company_id)')
     expect(migration).toContain('is_system_folder IS NOT TRUE')
-    expect(migration).toContain('company_folders_reject_scope_change')
-    expect(rollback).toContain('DROP TRIGGER IF EXISTS company_folders_reject_scope_change')
+    expect(migration).toContain('company_folders_reject_system_flag_change')
+    expect(migration).not.toContain('NEW.company_id')
+    expect(rollback).toContain('DROP TRIGGER IF EXISTS company_folders_reject_system_flag_change')
+    expect(rollback).not.toContain('zzz_enforce_media_company_id_immutable')
+    expect(rollback).not.toContain('unique_company_path')
     expect(migration).not.toContain('auth.jwt()')
     expect(migration).not.toContain('auth_user_is_company_member')
     expect(migration).not.toContain('DROP POLICY IF EXISTS lead_media_delete_company_isolation')
@@ -153,5 +160,25 @@ describe('migration da biblioteca', () => {
     expect(rollback).not.toContain('auth_user_can_insert_company_library')
     expect(path.relative(ROOT, path.join(ROOT, 'supabase/manual/20261202150000_fix_media_library_rls_rollback.sql')))
       .not.toContain(`${path.sep}migrations${path.sep}`)
+  })
+
+  it('prepara a validação manual numa transação com rollback', () => {
+    expect(validation).toContain(migration.trim())
+    expect(validation).toContain("SET LOCAL lock_timeout = '2s'")
+    expect(validation).toContain("SET LOCAL statement_timeout = '60s'")
+    expect(validation).toContain('SET LOCAL ROLE anon')
+    expect(validation).toContain('pastas padrão divergentes')
+    expect(validation).toContain('unique_violation')
+    expect(validation).toContain('check_violation')
+    expect(validation).toContain('concorrencia entre sessoes nao executada')
+    expect(validation).toContain("SELECT 'VALIDATION_OK_ROLLBACK' AS marker")
+    expect(validation).toContain('ROLLBACK_CONFIRMED')
+    expect(validation).toContain('anon viu company_folders')
+    expect(validation).toContain('anon viu lead_media_unified')
+    expect(validation).toContain("'manager'")
+    expect(validation).toContain("'system_admin'")
+    expect(validation.split('\n').some((line) => /^\s*COMMIT\b/i.test(line))).toBe(false)
+    expect(validation.trim().endsWith("SELECT 'VALIDATION_OK_ROLLBACK' AS marker;")).toBe(false)
+    expect(validation.trim().endsWith('END AS rollback_result;')).toBe(true)
   })
 })
