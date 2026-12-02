@@ -33,8 +33,9 @@ function row(overrides = {}) {
 }
 
 describe('chave e assinatura da mídia de conversa', () => {
-  it('aceita só o prefixo meta-inbound da empresa', () => {
+  it('aceita meta-inbound e meta-outbound da empresa', () => {
     expect(isAuthorizedMetaChatStorageKey(COMPANY, KEY)).toBe(true);
+    expect(isAuthorizedMetaChatStorageKey(COMPANY, `biblioteca/companies/${COMPANY}/meta-outbound/${OBJECT_ID}/media.jpg`)).toBe(true);
     expect(isAuthorizedMetaChatStorageKey(OTHER, KEY)).toBe(false);
     expect(isAuthorizedMetaChatStorageKey(COMPANY, `biblioteca/companies/${COMPANY}/meta-imports/${OBJECT_ID}/a.jpg`)).toBe(false);
     expect(isAuthorizedMetaChatStorageKey(COMPANY, `clientes/${COMPANY}/whatsapp/a.ogg`)).toBe(false);
@@ -58,6 +59,16 @@ describe('chave e assinatura da mídia de conversa', () => {
       asset,
     })).toBe(false);
     expect(conversationPreviewUrl(asset, COMPANY)).toBeNull();
+    expect(canSignMetaChatAsset({
+      companyId: COMPANY,
+      conversationId: CONVERSATION,
+      message,
+      asset: {
+        ...asset,
+        source_ref: `meta-outbound-media:${OBJECT_ID}`,
+        s3_key: `biblioteca/companies/${COMPANY}/meta-outbound/${OBJECT_ID}/media.jpg`,
+      },
+    })).toBe(true);
     expect(conversationPreviewUrl({ ...asset, source_ref: null, s3_key: 'biblioteca/companies/x/meta-imports/a.jpg', company_id: COMPANY }, COMPANY)).toBe(asset.preview_url);
   });
 

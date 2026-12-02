@@ -1,3 +1,6 @@
+import type { MutableRefObject } from 'react'
+import type { ChatDropBridge } from '../components/WhatsAppChat/chatDropBridge'
+
 // =====================================================
 // WHATSAPP CHAT - TIPOS TYPESCRIPT ISOLADOS
 // =====================================================
@@ -212,6 +215,7 @@ export interface ChatAreaProps {
   onReplyQuoteChange?: (message: ChatMessage | null) => void
   knownConversation?: ChatConversation | null
   onConversationLoaded?: (conversation: ChatConversation | null) => void
+  dropBridgeRef?: MutableRefObject<ChatDropBridge | null>
 }
 
 export interface LeadPanelProps {

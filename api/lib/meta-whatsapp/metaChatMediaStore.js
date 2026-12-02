@@ -25,7 +25,8 @@ export function isAuthorizedMetaChatStorageKey(companyId, s3Key) {
   ) return false;
   const parts = key.split('/');
   if (parts.length !== 6) return false;
-  if (parts[0] !== 'biblioteca' || parts[1] !== 'companies' || parts[3] !== 'meta-inbound') return false;
+  if (parts[0] !== 'biblioteca' || parts[1] !== 'companies') return false;
+  if (parts[3] !== 'meta-inbound' && parts[3] !== 'meta-outbound') return false;
   if (parts[2].toLowerCase() !== companyId.toLowerCase()) return false;
   if (!UUID_RE.test(parts[4]) || !SAFE_FILENAME.test(parts[5])) return false;
   return true;
@@ -57,10 +58,18 @@ export function canSignMetaChatAsset({ companyId, conversationId, message, asset
   if (!UUID_RE.test(conversationId) || message.conversation_id !== conversationId) return false;
   if (message.media_asset_id !== asset.id) return false;
   if (!['image', 'video', 'document'].includes(asset.file_type)) return false;
-  if (typeof asset.source_ref !== 'string' || !asset.source_ref.startsWith('meta-inbound:')) return false;
-  const wamid = asset.source_ref.slice('meta-inbound:'.length);
-  if (!WAMID_RE.test(wamid)) return false;
-  return isAuthorizedMetaChatStorageKey(companyId, asset.s3_key);
+  if (typeof asset.source_ref !== 'string' || typeof asset.s3_key !== 'string') return false;
+  if (!isAuthorizedMetaChatStorageKey(companyId, asset.s3_key)) return false;
+  const kind = asset.s3_key.split('/')[3];
+  if (asset.source_ref.startsWith('meta-inbound:')) {
+    if (kind !== 'meta-inbound') return false;
+    return WAMID_RE.test(asset.source_ref.slice('meta-inbound:'.length));
+  }
+  if (asset.source_ref.startsWith('meta-outbound-media:')) {
+    if (kind !== 'meta-outbound') return false;
+    return UUID_RE.test(asset.source_ref.slice('meta-outbound-media:'.length));
+  }
+  return false;
 }
 
 export async function signMetaChatObject({ svc, companyId, objectKey }) {

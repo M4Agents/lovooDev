@@ -20,6 +20,7 @@ import { ChatFeatureManager } from '../../../config/chatFeatures'
 import { useConversationRealtime } from '../../../hooks/chat/useChatRealtime'
 import { SuggestionPanel } from './SuggestionPanel'
 import type { ChatMessage, SendMessageForm, ChatAreaProps, ChatConversation } from '../../../types/whatsapp-chat'
+import { dragHasPayload, type ChatDropBridge } from '../chatDropBridge'
 import data from '@emoji-mart/data'
 // @ts-ignore - tipos de emoji-mart podem não estar instalados
 import Picker from '@emoji-mart/react'
@@ -70,8 +71,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onReplyQuoteChange,
   knownConversation = null,
   onConversationLoaded,
+  dropBridgeRef,
 }) => {
   const chrome = composerOnly ? 'composer' : chromeProp
+  const ownsDrop = chrome !== 'header' && !dropBridgeRef
   const { t } = useTranslation('chat')
   const { user } = useAuth()
   const attendantName = user?.user_metadata?.full_name || user?.email || ''
@@ -977,16 +980,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     e.stopPropagation()
     
     // Verificar se tem arquivos sendo arrastados (detecção melhorada)
-    const hasFiles = e.dataTransfer.types.some(type => 
-      type === 'Files' || type === 'application/x-moz-file'
-    )
-    
-    // Verificar se é mídia da biblioteca
-    const hasMediaFile = e.dataTransfer.types.includes('mediafile')
-    
-    if (hasFiles || hasMediaFile) {
-      setIsDragOver(true)
-    }
+    if (dragHasPayload(e.dataTransfer.types)) setIsDragOver(true)
   }
   
   const handleDragLeave = (e: React.DragEvent) => {
@@ -1003,14 +997,9 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     }
   }
   
-  const handleDrop = async (e: React.DragEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    setIsDragOver(false)
-    
+  const acceptDroppedTransfer = async (dataTransfer: DataTransfer) => {
     try {
-      // Verificar se é mídia da biblioteca
-      const mediaFileData = e.dataTransfer.getData('mediaFile')
+      const mediaFileData = dataTransfer.getData('mediaFile')
       
       if (mediaFileData) {
         // Mídia arrastada da biblioteca
@@ -1048,7 +1037,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       }
       
       // Arquivos do computador (comportamento original)
-      const files = Array.from(e.dataTransfer.files)
+      const files = Array.from(dataTransfer.files)
       
       if (files.length > 0) {
         openPreviewModal(files[0])
@@ -1058,6 +1047,29 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       alert('Erro ao processar arquivo. Tente novamente.')
     }
   }
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setIsDragOver(false)
+    void acceptDroppedTransfer(e.dataTransfer)
+  }
+
+  const acceptRef = useRef(acceptDroppedTransfer)
+  acceptRef.current = acceptDroppedTransfer
+  const clearDropRef = useRef(closePreviewModal)
+  clearDropRef.current = closePreviewModal
+  useEffect(() => {
+    if (!dropBridgeRef) return
+    const bridge: ChatDropBridge = {
+      acceptTransfer: (dataTransfer) => { void acceptRef.current(dataTransfer) },
+      clearPending: () => clearDropRef.current(),
+    }
+    dropBridgeRef.current = bridge
+    return () => {
+      if (dropBridgeRef.current === bridge) dropBridgeRef.current = null
+    }
+  }, [dropBridgeRef])
 
   // =====================================================
   // MODAL DE PREVIEW - COMO WHATSAPP WEB
@@ -1081,6 +1093,15 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     }
     setPreviewFile(null)
   }
+
+  useEffect(() => {
+    setShowPreviewModal(false)
+    setCaptionMessage('')
+    setPreviewFile((current) => {
+      if (current?.url) URL.revokeObjectURL(current.url)
+      return null
+    })
+  }, [companyId, conversationId])
   
   // Enviar arquivo com legenda
   const handleSendWithCaption = async () => {
@@ -1207,9 +1228,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   return (
     <div 
       className={`flex flex-col relative ${chrome === 'full' ? 'h-full' : 'shrink-0'}`}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
+      {...(ownsDrop ? {
+        onDragOver: handleDragOver,
+        onDragLeave: handleDragLeave,
+        onDrop: handleDrop,
+      } : {})}
     >
       {/* Header */}
       <div className={`px-6 py-4 border-b border-gray-200 bg-white ${chrome === 'composer' ? 'hidden' : ''}`}>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { chatApi } from '../../../services/chat/chatApi'
 import { metaWhatsAppApi } from '../../../services/metaWhatsAppApi'
@@ -6,6 +6,7 @@ import { META_MEDIA_RENEW_MS } from '../../../services/chat/metaMediaRefresh'
 import { supabase } from '../../../lib/supabase'
 import { ChatArea, DateIndicator, MessageBubble, actualChatMessageType, safeVideoUrl } from '../ChatArea/ChatArea'
 import { MetaChatArea } from '../MetaChatArea/MetaChatArea'
+import { dragHasPayload, type ChatDropBridge } from '../chatDropBridge'
 import type { ChatConversation, ChatMessage } from '../../../types/whatsapp-chat'
 import type { MetaChatConversation, MetaChatMessage } from '../../../types/meta-whatsapp'
 import {
@@ -460,8 +461,39 @@ export function UnifiedChatPane({
   const metaConversation: MetaChatConversation | undefined = sendTarget.provider === 'meta'
     ? metaComposerConversation(group, sendTarget)
     : undefined
+  const { t } = useTranslation('chat')
+  const dropBridgeRef = useRef<ChatDropBridge | null>(null)
+  const [dragOver, setDragOver] = useState(false)
+  const destinationKey = `${companyId}:${sendTarget.provider}:${sendTarget.conversationId}:${sendTarget.instanceId}`
+  useEffect(() => {
+    setDragOver(false)
+    dropBridgeRef.current?.clearPending()
+  }, [destinationKey])
+  const onDragOver = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    if (dragHasPayload(event.dataTransfer.types)) setDragOver(true)
+  }
+  const onDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    const rect = event.currentTarget.getBoundingClientRect()
+    const { clientX: x, clientY: y } = event
+    if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) setDragOver(false)
+  }
+  const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    setDragOver(false)
+    dropBridgeRef.current?.acceptTransfer(event.dataTransfer)
+  }
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div
+      className="relative flex h-full min-h-0 flex-col"
+      data-testid="unified-drop"
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
       {headerConversation && (
         <ChatArea
           chrome="header"
@@ -489,6 +521,7 @@ export function UnifiedChatPane({
           companyId={companyId}
           conversationId={sendTarget.conversationId}
           conversation={metaConversation}
+          dropBridgeRef={dropBridgeRef}
         />
       ) : (
         <ChatArea
@@ -499,7 +532,18 @@ export function UnifiedChatPane({
           replyQuote={quoted}
           onReplyQuoteChange={setReplyQuote}
           knownConversation={sharedConversation?.id === sendTarget.conversationId ? sharedConversation : null}
+          dropBridgeRef={dropBridgeRef}
         />
+      )}
+      {dragOver && (
+        <div className="absolute inset-0 bg-green-50 bg-opacity-95 border-4 border-dashed border-green-400 flex items-center justify-center z-[9999]" data-testid="unified-drop-overlay">
+          <div className="text-center bg-white p-8 rounded-xl shadow-lg border border-green-200">
+            <div className="text-6xl mb-4">📎</div>
+            <div className="text-green-700 text-2xl font-semibold mb-2">{t('chatArea.dragTitle')}</div>
+            <div className="text-green-600 text-lg">{t('chatArea.dragSubtitle')}</div>
+            <div className="text-green-500 text-sm mt-3">{t('chatArea.dragLimits')}</div>
+          </div>
+        </div>
       )}
     </div>
   )

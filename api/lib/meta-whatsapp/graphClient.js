@@ -1152,6 +1152,76 @@ export async function sendAudioMessage(accessToken, phoneNumberId, to, mediaId, 
   return { messageId };
 }
 
+const SESSION_MEDIA_TYPES = new Set(['image', 'video', 'document']);
+
+export async function sendSessionMediaMessage(accessToken, phoneNumberId, to, mediaId, mediaType, options) {
+  if (typeof accessToken !== 'string' || accessToken.length === 0) {
+    throw makeError('send_media_invalid_input', 'Meta send media: invalid input');
+  }
+  if (typeof phoneNumberId !== 'string' || !META_ID_RE.test(phoneNumberId)) {
+    throw makeError('send_media_invalid_input', 'Meta send media: invalid input');
+  }
+  if (typeof to !== 'string' || !TO_PHONE_RE.test(to)) {
+    throw makeError('send_media_invalid_input', 'Meta send media: invalid input');
+  }
+  if (typeof mediaId !== 'string' || !META_ID_RE.test(mediaId)) {
+    throw makeError('send_media_invalid_input', 'Meta send media: invalid input');
+  }
+  if (!SESSION_MEDIA_TYPES.has(mediaType)) {
+    throw makeError('send_media_invalid_input', 'Meta send media: invalid input');
+  }
+  const timeoutMs = resolveTimeoutMs(options?.timeoutMs, GRAPH_TIMEOUT_MS);
+  if (timeoutMs == null) throw makeError('send_media_invalid_input', 'Meta send media: invalid input');
+  const caption = options?.caption;
+  if (caption != null && (typeof caption !== 'string' || caption.length > 1024)) {
+    throw makeError('send_media_invalid_input', 'Meta send media: invalid input');
+  }
+  const filename = options?.filename;
+  if (filename != null && (typeof filename !== 'string' || filename.length === 0 || filename.length > 200)) {
+    throw makeError('send_media_invalid_input', 'Meta send media: invalid input');
+  }
+
+  const { graphVersion } = getMetaServerConfig();
+  const url = new URL(`${GRAPH_BASE_URL}/${graphVersion}/${phoneNumberId}/messages`);
+  const media = { id: mediaId };
+  if (typeof caption === 'string' && caption.length > 0) media.caption = caption;
+  if (mediaType === 'document' && typeof filename === 'string') media.filename = filename;
+  const body = JSON.stringify({
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to,
+    type: mediaType,
+    [mediaType]: media,
+  });
+
+  let res;
+  try {
+    res = await fetchWithTimeout(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body,
+    }, timeoutMs);
+  } catch (err) {
+    if (err?.name === 'AbortError') throw makeError('send_media_timeout', 'Meta send media request timed out');
+    throw makeError('send_media_network_error', 'Meta send media network error');
+  }
+  if (!res.ok) throw makeError('send_media_failed', 'Meta send media failed');
+  let payload;
+  try {
+    payload = await res.json();
+  } catch {
+    throw makeError('send_media_invalid_response', 'Meta send media invalid response');
+  }
+  const messageId = payload?.messages?.[0]?.id;
+  if (typeof messageId !== 'string' || messageId.length === 0) {
+    throw makeError('send_media_invalid_response', 'Meta send media invalid response');
+  }
+  return { messageId };
+}
+
 // =============================================================================
 // registerPhoneNumber
 // =============================================================================

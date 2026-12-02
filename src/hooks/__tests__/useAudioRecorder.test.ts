@@ -147,4 +147,21 @@ describe('useAudioRecorder', () => {
     expect(result.current.audioMimeType).toBe('audio/webm')
     expect(result.current.audioBlobPreview?.type).toBe('audio/webm')
   })
+
+  it('adota um arquivo de áudio sem iniciar gravação nem envio', () => {
+    const { result } = renderHook(() => useAudioRecorder())
+    const file = new File(['audio'], 'nota.mp3', { type: 'audio/mpeg' })
+    act(() => {
+      result.current.adoptPreview(file)
+    })
+    expect(result.current.isRecording).toBe(false)
+    expect(result.current.audioBlobPreview).toBe(file)
+    expect(result.current.audioMimeType).toBe('audio/mpeg')
+    expect(result.current.audioPreviewUrl).toMatch(/^blob:/)
+    act(() => {
+      result.current.clearPreview()
+    })
+    expect(result.current.audioBlobPreview).toBeNull()
+    expect(result.current.audioPreviewUrl).toBeNull()
+  })
 })

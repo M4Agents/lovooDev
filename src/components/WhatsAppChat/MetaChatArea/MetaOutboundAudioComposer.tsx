@@ -4,6 +4,8 @@
 // =============================================================================
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { MutableRefObject } from 'react'
+import { type ChatDropBridge } from '../chatDropBridge'
 import { Mic } from 'lucide-react'
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder'
 import { AudioPreviewBar } from '../ChatArea/AudioPreviewBar'
@@ -41,6 +43,9 @@ export interface MetaOutboundAudioComposerProps {
   conversationId: string
   sessionAllowed?: boolean
   onSent: () => void
+  dropBridgeRef?: MutableRefObject<ChatDropBridge | null>
+  onForeignFile?: (file: File) => void
+  onForeignClear?: () => void
 }
 
 function micErrorMessage(code: string | null): string | null {
@@ -67,6 +72,9 @@ export function MetaOutboundAudioComposer({
   conversationId,
   sessionAllowed = true,
   onSent,
+  dropBridgeRef,
+  onForeignFile,
+  onForeignClear,
 }: MetaOutboundAudioComposerProps) {
   const {
     isRecording,
@@ -80,6 +88,7 @@ export function MetaOutboundAudioComposer({
     stopRecording,
     cancelRecording,
     clearPreview,
+    adoptPreview,
   } = useAudioRecorder()
 
   const [phase, setPhase] = useState<MetaOutboundAudioPhase>('idle')
@@ -119,7 +128,38 @@ export function MetaOutboundAudioComposer({
 
   useEffect(() => {
     resetDraft()
-  }, [conversationId, resetDraft])
+  }, [companyId, instanceId, conversationId, resetDraft])
+
+  const resetRef = useRef(resetDraft)
+  resetRef.current = resetDraft
+  const adoptRef = useRef(adoptPreview)
+  adoptRef.current = adoptPreview
+  const foreignFileRef = useRef(onForeignFile)
+  const foreignClearRef = useRef(onForeignClear)
+  foreignFileRef.current = onForeignFile
+  foreignClearRef.current = onForeignClear
+  useEffect(() => {
+    if (!dropBridgeRef) return
+    const bridge: ChatDropBridge = {
+      acceptTransfer: (dataTransfer) => {
+        const file = dataTransfer.files?.item(0) ?? null
+        if (!file) return
+        if (file.type.toLowerCase().startsWith('audio/')) {
+          adoptRef.current(file)
+          return
+        }
+        foreignFileRef.current?.(file)
+      },
+      clearPending: () => {
+        resetRef.current()
+        foreignClearRef.current?.()
+      },
+    }
+    dropBridgeRef.current = bridge
+    return () => {
+      if (dropBridgeRef.current === bridge) dropBridgeRef.current = null
+    }
+  }, [dropBridgeRef])
 
   useEffect(() => {
     if (isRecording && recordingSeconds >= META_AUDIO_DIAGNOSTIC_MAX_SECONDS) {

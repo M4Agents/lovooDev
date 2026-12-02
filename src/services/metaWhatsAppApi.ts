@@ -1258,4 +1258,81 @@ export const metaWhatsAppApi = {
     if (res.status === 404) return { status: 'not_found' }
     return { status: 'error' }
   },
+
+  async presignOutboundMedia(input: {
+    companyId: string
+    instanceId: string
+    conversationId: string
+    operationId: string
+    mimeType: string
+    sizeBytes: number
+    filename: string
+  }) {
+    const headers = await getBearerAuthHeaders()
+    const res = await fetch('/api/whatsapp/meta/messages/media/presign', {
+      method: 'POST',
+      headers: { ...headers as Record<string, string>, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        company_id: input.companyId,
+        instance_id: input.instanceId,
+        conversation_id: input.conversationId,
+        operation_id: input.operationId,
+        mime_type: input.mimeType,
+        size_bytes: input.sizeBytes,
+        filename: input.filename,
+      }),
+    })
+    const data = await res.json().catch(() => ({})) as {
+      ok?: boolean
+      error?: string
+      alreadyStored?: boolean
+      upload?: { signedUrl?: string; token?: string }
+    }
+    if (!res.ok || data.ok !== true) {
+      throw Object.assign(new Error(data.error || 'presign_failed'), { status: res.status, code: data.error || 'presign_failed' })
+    }
+    return data
+  },
+
+  async uploadOutboundMediaGrant(upload: { signedUrl: string; token: string }, file: File) {
+    const url = new URL(upload.signedUrl)
+    url.searchParams.set('token', upload.token)
+    const body = new FormData()
+    body.append('cacheControl', '3600')
+    body.append('', file)
+    const res = await fetch(url.toString(), { method: 'PUT', headers: { 'x-upsert': 'false' }, body })
+    if (!res.ok) throw Object.assign(new Error('upload_failed'), { code: 'upload_failed' })
+  },
+
+  async sendOutboundMedia(input: {
+    companyId: string
+    instanceId: string
+    conversationId: string
+    operationId: string
+    mimeType: string
+    sizeBytes: number
+    filename: string
+    caption?: string | null
+  }) {
+    const headers = await getBearerAuthHeaders()
+    const res = await fetch('/api/whatsapp/meta/messages/media/send', {
+      method: 'POST',
+      headers: { ...headers as Record<string, string>, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        company_id: input.companyId,
+        instance_id: input.instanceId,
+        conversation_id: input.conversationId,
+        operation_id: input.operationId,
+        mime_type: input.mimeType,
+        size_bytes: input.sizeBytes,
+        filename: input.filename,
+        caption: input.caption ?? null,
+      }),
+    })
+    const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string }
+    if (!res.ok || data.ok !== true) {
+      throw Object.assign(new Error(data.error || 'send_failed'), { status: res.status, code: data.error || 'send_failed' })
+    }
+    return data
+  },
 }
