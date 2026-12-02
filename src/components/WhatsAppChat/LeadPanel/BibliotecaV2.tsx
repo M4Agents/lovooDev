@@ -228,7 +228,14 @@ export const BibliotecaV2: React.FC<BibliotecaV2Props> = ({
   const fetchFolders = async () => {
     try {
       // Usar API (mesma que o menu principal usa - já funciona)
-      const response = await fetch(`/api/media-library/company/folders?company_id=${companyId}`)
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session?.access_token) {
+        console.error('❌ Sessão necessária para listar pastas')
+        return
+      }
+      const response = await fetch(`/api/media-library/company/folders?company_id=${companyId}`, {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      })
       
       if (!response.ok) {
         console.error('❌ Erro na API:', response.status)
@@ -457,9 +464,17 @@ export const BibliotecaV2: React.FC<BibliotecaV2Props> = ({
     }
     
     try {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session?.access_token) {
+        alert('Sessão necessária')
+        return
+      }
       const response = await fetch(`/api/media-library/company/folders?company_id=${companyId}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
         body: JSON.stringify({
           name: newFolderName.trim(),
           parent_id: null,

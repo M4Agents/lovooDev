@@ -6,6 +6,7 @@
 import React, { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../contexts/AuthContext'
+import { useAccessControl } from '../hooks/useAccessControl'
 import { FolderExplorer } from '../components/MediaLibrary/FolderExplorer'
 import { FileGrid } from '../components/MediaLibrary/FileGrid'
 import { DirectS3Upload } from '../components/MediaLibrary/DirectS3Upload'
@@ -34,6 +35,7 @@ interface MediaLibraryState {
   currentFolder?: MediaFolder
   selectedFiles: string[]
   loading: boolean
+  loadError: string | null
   uploading: boolean
   searchQuery: string
   viewMode: 'grid' | 'list'
@@ -49,11 +51,13 @@ interface MediaLibraryState {
 export const MediaLibrary: React.FC = () => {
   const { t } = useTranslation('mediaLibrary')
   const { company } = useAuth()
+  const { canDeleteCompanyFolder } = useAccessControl()
   const [state, setState] = useState<MediaLibraryState>({
     folders: [],
     files: [],
     selectedFiles: [],
     loading: true,
+    loadError: null,
     uploading: false,
     searchQuery: '',
     viewMode: 'grid',
@@ -84,7 +88,7 @@ export const MediaLibrary: React.FC = () => {
     if (!company?.id) return
 
     try {
-      setState(prev => ({ ...prev, loading: true }))
+      setState(prev => ({ ...prev, loading: true, loadError: null }))
 
       // Carregar hierarquia de pastas
       const folders = await mediaManagement.getFoldersHierarchy(company.id)
@@ -122,7 +126,13 @@ export const MediaLibrary: React.FC = () => {
 
     } catch (error) {
       console.error('❌ Erro ao carregar dados:', error)
-      setState(prev => ({ ...prev, loading: false }))
+      setState(prev => ({
+        ...prev,
+        loading: false,
+        folders: [],
+        files: [],
+        loadError: error instanceof Error ? error.message : 'Falha ao carregar a biblioteca'
+      }))
     }
   }
 
@@ -508,6 +518,12 @@ export const MediaLibrary: React.FC = () => {
         )}
 
         {/* Conteúdo principal */}
+        {state.loadError && (
+          <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+            {state.loadError}
+          </div>
+        )}
+
         <div className="grid grid-cols-12 gap-6">
           {/* Sidebar - Explorador de pastas */}
           <div className="col-span-3">
@@ -517,7 +533,7 @@ export const MediaLibrary: React.FC = () => {
               onFolderSelect={handleFolderSelect}
               loading={state.loading}
               onEditFolder={handleEditFolder}
-              onDeleteFolder={handleDeleteFolder}
+              onDeleteFolder={canDeleteCompanyFolder ? handleDeleteFolder : undefined}
             />
           </div>
 

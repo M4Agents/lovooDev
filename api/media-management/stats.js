@@ -3,16 +3,7 @@
 // =====================================================
 // API para estatísticas da biblioteca
 
-import { createClient } from '../lib/supabaseClient.js'
-// Configuração do Supabase
-const supabaseUrl = process.env.VITE_SUPABASE_URL
-const supabaseServiceKey = process.env.VITE_SUPABASE_ANON_KEY
-
-if (!supabaseUrl || !supabaseServiceKey) {
-  console.error('❌ Supabase configuration missing')
-}
-
-const supabase = createClient(supabaseUrl, supabaseServiceKey)
+import { assertMediaLibraryAccess } from './lib/mediaAccess.js'
 
 export default async function handler(req, res) {
   // Apenas GET permitido
@@ -34,26 +25,37 @@ export default async function handler(req, res) {
       })
     }
 
-    console.log('📊 Buscando estatísticas para empresa:', company_id)
+    const access = await assertMediaLibraryAccess(req, company_id)
+    if (!access.ok) {
+      return res.status(access.status).json({ error: access.error })
+    }
 
-    // Buscar estatísticas de arquivos
-    const { data: filesData, error: filesError } = await supabase
+    console.log('📊 Buscando estatísticas para empresa:', access.companyId)
+
+    const { data: filesData, error: filesError } = await access.supabase
       .from('lead_media_unified')
       .select('file_type, file_size')
-      .eq('company_id', company_id)
+      .eq('company_id', access.companyId)
 
     if (filesError) {
       console.error('❌ Erro ao buscar arquivos:', filesError)
+      return res.status(500).json({
+        error: 'Falha ao consultar arquivos',
+        message: 'Não foi possível calcular as estatísticas'
+      })
     }
 
-    // Buscar quantidade de pastas
-    const { count: folderCount, error: foldersError } = await supabase
+    const { count: folderCount, error: foldersError } = await access.supabase
       .from('company_folders')
       .select('*', { count: 'exact', head: true })
-      .eq('company_id', company_id)
+      .eq('company_id', access.companyId)
 
     if (foldersError) {
       console.error('❌ Erro ao buscar pastas:', foldersError)
+      return res.status(500).json({
+        error: 'Falha ao consultar pastas',
+        message: 'Não foi possível calcular as estatísticas'
+      })
     }
 
     // Calcular estatísticas

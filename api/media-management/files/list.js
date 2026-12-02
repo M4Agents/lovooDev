@@ -3,23 +3,7 @@
 // =====================================================
 // API para listar arquivos de uma pasta
 
-import { createClient } from '../../lib/supabaseClient.js'
-
-// Configuração do Supabase
-const supabaseUrl = process.env.VITE_SUPABASE_URL
-const supabaseAnonKey = process.env.VITE_SUPABASE_ANON_KEY
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-
-if (!supabaseUrl || !supabaseAnonKey) {
-  console.error('❌ Supabase configuration missing')
-}
-
-// Cliente anon para lead_media_unified (fluxo existente)
-const supabase = createClient(supabaseUrl, supabaseAnonKey)
-// Cliente service role para company_media_library (bypassa RLS)
-const supabaseAdmin = supabaseServiceKey
-  ? createClient(supabaseUrl, supabaseServiceKey, { auth: { autoRefreshToken: false, persistSession: false } })
-  : null
+import { assertMediaLibraryAccess } from '../lib/mediaAccess.js'
 
 export default async function handler(req, res) {
   // Apenas GET permitido
@@ -42,13 +26,12 @@ export default async function handler(req, res) {
       sort_order = 'desc'
     } = req.query
 
-    // Validações
-    if (!company_id) {
-      return res.status(400).json({
-        error: 'Company ID obrigatório',
-        message: 'Parâmetro company_id é necessário'
-      })
+    const access = await assertMediaLibraryAccess(req, company_id)
+    if (!access.ok) {
+      return res.status(access.status).json({ error: access.error })
     }
+    const supabase = access.supabase
+    const scopedCompanyId = access.companyId
 
     // Converter parâmetros
     const pageNum = parseInt(page)
@@ -56,7 +39,7 @@ export default async function handler(req, res) {
     const offset = (pageNum - 1) * limitNum
 
     console.log('📄 Buscando arquivos AWS S3:', { 
-      company_id, 
+      company_id: scopedCompanyId,
       folder_id, 
       file_type, 
       page: pageNum, 
@@ -75,12 +58,25 @@ export default async function handler(req, res) {
     // Resolver metadados da pasta quando folder_id informado
     let folderMeta = null
     if (folder_id) {
-      const { data: fd } = await supabase
+      const { data: fd, error: folderError } = await supabase
         .from('company_folders')
         .select('id, path, is_system_folder')
         .eq('id', folder_id)
-        .eq('company_id', company_id)
-        .single()
+        .eq('company_id', scopedCompanyId)
+        .maybeSingle()
+      if (folderError) {
+        console.error('❌ Erro ao buscar pasta:', folderError)
+        return res.status(500).json({
+          error: 'Falha ao consultar a pasta',
+          message: 'Não foi possível carregar a pasta solicitada'
+        })
+      }
+      if (!fd) {
+        return res.status(404).json({
+          error: 'Pasta não encontrada',
+          message: 'A pasta não existe nesta empresa'
+        })
+      }
       folderMeta = fd
     }
 
@@ -88,7 +84,7 @@ export default async function handler(req, res) {
     let leadQuery = supabase
       .from('lead_media_unified')
       .select('*', { count: 'exact' })
-      .eq('company_id', company_id)
+      .eq('company_id', scopedCompanyId)
       .not('s3_key', 'like', 'supabase/https://%')
 
     if (folder_id) {
@@ -149,11 +145,11 @@ export default async function handler(req, res) {
     let files = (leadData || []).map(mapLeadFile)
 
     // ── 2. Arquivos de company_media_library (pastas de sistema do catálogo) ─
-    if (folder_id && folderMeta?.is_system_folder && folderMeta?.path && supabaseAdmin) {
-      let catalogQuery = supabaseAdmin
+    if (folder_id && folderMeta?.is_system_folder && folderMeta?.path) {
+      let catalogQuery = supabase
         .from('company_media_library')
         .select('*')
-        .eq('company_id', company_id)
+        .eq('company_id', scopedCompanyId)
         .eq('folder_path', folderMeta.path)
 
       if (file_type && ['image', 'video', 'audio', 'document'].includes(file_type)) {

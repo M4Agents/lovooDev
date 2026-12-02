@@ -4,7 +4,39 @@
 // Serviço estendido para gestão completa de mídias da empresa
 // Baseado no mediaLibraryApi.ts existente
 
+import { supabase } from '../lib/supabase'
 import { MediaFile, CompanyFolder } from './mediaLibraryApi'
+
+export class MediaLibraryRequestError extends Error {
+  status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'MediaLibraryRequestError'
+    this.status = status
+  }
+}
+
+export async function mediaLibraryAuthHeaders(): Promise<Record<string, string>> {
+  const { data: { session } } = await supabase.auth.getSession()
+  const token = session?.access_token
+  if (!token) {
+    throw new MediaLibraryRequestError(401, 'Sessão necessária')
+  }
+  return {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${token}`,
+  }
+}
+
+async function readMediaResponse(response: Response) {
+  const data = await response.json().catch(() => null)
+  if (!response.ok) {
+    const message = data?.message || data?.error || `HTTP ${response.status}`
+    throw new MediaLibraryRequestError(response.status, message)
+  }
+  return data
+}
 
 // =====================================================
 // INTERFACES ESTENDIDAS
@@ -60,31 +92,19 @@ class MediaManagementService {
    * Listar pastas com hierarquia
    */
   async getFoldersHierarchy(companyId: string): Promise<MediaFolder[]> {
-    try {
-      console.log('📁 Buscando hierarquia de pastas:', companyId)
+    console.log('📁 Buscando hierarquia de pastas:', companyId)
 
-      const response = await fetch(
-        `${this.baseUrl}/folders/hierarchy?company_id=${companyId}`,
-        {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json'
-          }
-        }
-      )
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`)
-      }
-
-      const data = await response.json()
-      console.log('✅ Hierarquia obtida:', data.data.folders.length, 'pastas')
-      return data.data.folders
-
-    } catch (error) {
-      console.error('❌ Erro ao buscar hierarquia:', error)
-      return []
+    const response = await fetch(
+      `${this.baseUrl}/folders/hierarchy?company_id=${companyId}`,
+      { method: 'GET', headers: await mediaLibraryAuthHeaders() }
+    )
+    const data = await readMediaResponse(response)
+    const folders = data?.data?.folders
+    if (!Array.isArray(folders)) {
+      throw new MediaLibraryRequestError(500, 'Resposta de pastas inválida')
     }
+    console.log('✅ Hierarquia obtida:', folders.length, 'pastas')
+    return folders
   }
 
   /**
@@ -162,9 +182,7 @@ class MediaManagementService {
         `${this.baseUrl}/folders/delete?company_id=${companyId}`,
         {
           method: 'DELETE',
-          headers: {
-            'Content-Type': 'application/json'
-          },
+          headers: await mediaLibraryAuthHeaders(),
           body: JSON.stringify({ folder_id: folderId, force })
         }
       )
@@ -274,17 +292,13 @@ class MediaManagementService {
       const apiUrl = `${this.baseUrl}/files/list?${params.toString()}`
       const response = await fetch(apiUrl, {
         method: 'GET',
-        headers: {
-          'Content-Type': 'application/json'
-        }
+        headers: await mediaLibraryAuthHeaders()
       })
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`)
+      const data = await readMediaResponse(response)
+      const files = data?.data?.files
+      if (!Array.isArray(files)) {
+        throw new MediaLibraryRequestError(500, 'Resposta de arquivos inválida')
       }
-
-      const data = await response.json()
-      const files = data.data.files || []
       
       // ✅ FILTRO ADICIONAL (proteção contra bug da API)
       // Garantir que apenas arquivos com folder_id correto sejam retornados
@@ -300,20 +314,9 @@ class MediaManagementService {
         ...data.data,
         files: filteredFiles
       }
-
     } catch (error) {
       console.error('❌ Erro ao buscar arquivos:', error)
-      return {
-        files: [],
-        pagination: {
-          page: 1,
-          limit: 50,
-          totalCount: 0,
-          totalPages: 0,
-          hasNextPage: false,
-          hasPrevPage: false
-        }
-      }
+      throw error
     }
   }
 
@@ -631,30 +634,17 @@ class MediaManagementService {
 
       const response = await fetch(
         `${this.baseUrl}/stats?company_id=${companyId}`,
-        {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json'
-          }
-        }
+        { method: 'GET', headers: await mediaLibraryAuthHeaders() }
       )
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`)
+      const data = await readMediaResponse(response)
+      if (!data?.data) {
+        throw new MediaLibraryRequestError(500, 'Resposta de estatísticas inválida')
       }
-
-      const data = await response.json()
       console.log('✅ Estatísticas obtidas:', data.data)
       return data.data
-
     } catch (error) {
       console.error('❌ Erro ao buscar estatísticas:', error)
-      return {
-        totalFiles: 0,
-        totalSize: 0,
-        filesByType: {},
-        folderCount: 0
-      }
+      throw error
     }
   }
 

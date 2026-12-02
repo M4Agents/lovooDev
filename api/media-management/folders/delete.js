@@ -4,16 +4,7 @@
 // API para deletar pastas da biblioteca de mídias
 // PROTEÇÃO: Pastas do sistema não podem ser deletadas
 
-import { createClient } from '../../lib/supabaseClient.js'
-// Configuração do Supabase
-const supabaseUrl = process.env.VITE_SUPABASE_URL
-const supabaseServiceKey = process.env.VITE_SUPABASE_ANON_KEY
-
-if (!supabaseUrl || !supabaseServiceKey) {
-  console.error('❌ Supabase configuration missing')
-}
-
-const supabase = createClient(supabaseUrl, supabaseServiceKey)
+import { assertMediaLibraryDelete } from '../lib/mediaAccess.js'
 
 export default async function handler(req, res) {
   // Apenas DELETE permitido
@@ -25,18 +16,16 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { folderId } = req.body
+    const folderId = req.body?.folderId || req.body?.folder_id
     const { company_id } = req.query
 
-    console.log('🗑️ Iniciando delete de pasta:', { folderId, company_id })
-
-    // Validações básicas
-    if (!company_id) {
-      return res.status(400).json({
-        error: 'Company ID obrigatório',
-        message: 'Parâmetro company_id é necessário'
-      })
+    const access = await assertMediaLibraryDelete(req, company_id)
+    if (!access.ok) {
+      return res.status(access.status).json({ error: access.error })
     }
+    const supabase = access.supabase
+
+    console.log('🗑️ Iniciando delete de pasta:', { folderId, company_id: access.companyId })
 
     if (!folderId) {
       return res.status(400).json({
@@ -45,19 +34,18 @@ export default async function handler(req, res) {
       })
     }
 
-    // Buscar pasta para verificar se existe e se é do sistema
     const { data: folder, error: fetchError } = await supabase
       .from('company_folders')
       .select('id, name, path, is_system_folder')
-      .eq('company_id', company_id)
+      .eq('company_id', access.companyId)
       .eq('id', folderId)
-      .single()
+      .maybeSingle()
 
     if (fetchError) {
       console.error('❌ Erro ao buscar pasta:', fetchError)
       return res.status(500).json({
         error: 'Erro ao buscar pasta',
-        message: fetchError.message
+        message: 'Falha ao consultar a pasta'
       })
     }
 
@@ -88,7 +76,7 @@ export default async function handler(req, res) {
     const { data: filesInFolder, error: filesError } = await supabase
       .from('lead_media_unified')
       .select('id')
-      .eq('company_id', company_id)
+      .eq('company_id', access.companyId)
       .eq('folder_id', folderId)
       .limit(1)
 
@@ -109,17 +97,25 @@ export default async function handler(req, res) {
     }
 
     // Deletar a pasta
-    const { error: deleteError } = await supabase
+    const { data: deleted, error: deleteError } = await supabase
       .from('company_folders')
       .delete()
-      .eq('company_id', company_id)
+      .eq('company_id', access.companyId)
       .eq('id', folderId)
+      .select('id')
 
     if (deleteError) {
       console.error('❌ Erro ao deletar pasta:', deleteError)
       return res.status(500).json({
         error: 'Erro ao deletar pasta',
         message: deleteError.message
+      })
+    }
+
+    if (!deleted || deleted.length !== 1) {
+      return res.status(409).json({
+        error: 'Pasta não excluída',
+        message: 'A pasta não foi excluída'
       })
     }
 
