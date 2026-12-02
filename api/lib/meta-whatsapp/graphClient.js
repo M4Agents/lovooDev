@@ -48,6 +48,10 @@ const GRAPH_TIMEOUT_MS = 10_000; // 10 s — padrão para Graph calls simples (J
 // ao código, não resolvido aqui (plano Vercel é decisão operacional, não de código).
 const GRAPH_MEDIA_UPLOAD_TIMEOUT_MS = 60_000; // 60 s — upload de bytes de mídia (MVP4B.4A)
 
+// /register e set-pin. O prazo de 10 s estoura no provisionamento.
+// 30 s permanece abaixo do maxDuration 60 das rotas que chamam esses métodos.
+const GRAPH_PROVISION_TIMEOUT_MS = 30_000;
+
 // Teto conservador por chamada, alinhado ao maxDuration 60s de send-audio.
 // Não altera GRAPH_TIMEOUT_MS nem GRAPH_MEDIA_UPLOAD_TIMEOUT_MS.
 // Strings numéricas, 0, negativo, decimal, NaN, Infinity e valores > 60s são rejeitados.
@@ -1288,7 +1292,7 @@ export async function registerPhoneNumber(accessToken, phoneNumberId, pin) {
         'Content-Type': 'application/json',
       },
       body,
-    });
+    }, GRAPH_PROVISION_TIMEOUT_MS);
   } catch (err) {
     if (err?.name === 'AbortError') {
       throw makeError('register_timeout', 'Meta register request timed out');
@@ -1401,7 +1405,7 @@ export async function setTwoStepVerificationPin(accessToken, phoneNumberId, pin)
         'Content-Type': 'application/json',
       },
       body,
-    });
+    }, GRAPH_PROVISION_TIMEOUT_MS);
   } catch (err) {
     if (err?.name === 'AbortError') {
       throw makeError('set_pin_timeout', 'Meta set_pin request timed out');
