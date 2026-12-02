@@ -43,7 +43,7 @@
 // =============================================================================
 
 import { cronGuard }           from '../lib/cronGuard.js';
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../lib/supabaseClient.js'
 import { completedCivilDates, normalizeDashboardTimeZone } from '../lib/dashboard/companyCivilDate.js'
 import { decideCompanyRunClaim, companyRunFinalStatus } from '../lib/dashboard/companySnapshotRun.js'
 

@@ -1,3 +1,7 @@
+import { supabaseKeyFetch } from '../src/lib/supabaseKeyFetch.js'
+
+const supabaseFetch = supabaseKeyFetch(globalThis.fetch)
+
 // Endpoint para coletar dados via GET (sem CORS)
 export default async function handler(req, res) {
   // Set CORS headers
@@ -106,7 +110,7 @@ async function processLegacyBehaviorEvent(params) {
   };
 
   try {
-    const response = await fetch(
+    const response = await supabaseFetch(
       `${apiUrl}/rest/v1/rpc/public_create_tracking_behavior_event`,
       {
         method: 'POST',
@@ -241,7 +245,7 @@ async function processVisitorData(params) {
   const payload = buildCanonicalVisitPayload(params);
 
   try {
-    const response = await fetch(`${apiUrl}/rest/v1/rpc/public_create_tracking_visit`, {
+    const response = await supabaseFetch(`${apiUrl}/rest/v1/rpc/public_create_tracking_visit`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

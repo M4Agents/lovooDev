@@ -3,8 +3,7 @@
 // =====================================================
 // API para estatísticas da biblioteca
 
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../../../api/lib/supabaseClient.js'
 // Configuração do Supabase
 const supabaseUrl = process.env.VITE_SUPABASE_URL
 const supabaseServiceKey = process.env.VITE_SUPABASE_ANON_KEY

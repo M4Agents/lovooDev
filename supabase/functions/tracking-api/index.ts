@@ -1,4 +1,4 @@
-import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
+import { createClient, edgePublishableKey, edgeServiceKey } from '../_shared/supabaseClient.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -31,7 +31,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const supabaseKey = edgeServiceKey();
     const supabase = createClient(supabaseUrl, supabaseKey);
 
     if (path === '/tracking-api/event' && req.method === 'POST') {
@@ -154,8 +154,7 @@ Deno.serve(async (req: Request) => {
 async function handleTrackingVisit(req: Request): Promise<Response> {
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
-    const anonKey =
-      Deno.env.get('SUPABASE_ANON_KEY') ?? Deno.env.get('VITE_SUPABASE_ANON_KEY');
+    const anonKey = edgePublishableKey();
 
     if (!supabaseUrl || !anonKey) {
       console.error('[tracking-api/visitor] Missing anon credentials');

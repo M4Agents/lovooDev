@@ -4,8 +4,7 @@
 // Endpoint para sincronizar pastas virtuais com estrutura física S3
 // Criado: 10/01/2026 09:53 - Implementação segura
 
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../../../../../api/lib/supabaseClient.js'
 // =====================================================
 // CONFIGURAÇÃO SUPABASE
 // =====================================================

@@ -16,8 +16,7 @@
 // Nunca importar no frontend.
 // =============================================================================
 
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../supabaseClient.js'
 // ── Constantes ─────────────────────────────────────────────────────────────────
 
 const DEFAULT_PARENT_COMPANY_ID = 'dcc99d3d-9def-4b93-aeb2-1a3be5f15413'

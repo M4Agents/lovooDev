@@ -57,7 +57,7 @@ export default async function handler(req, res) {
   }
 
   // ── Criar cliente service_role ────────────────────────────────────────────
-  const { createClient } = await import('@supabase/supabase-js')
+  const { createClient } = await import('../lib/supabaseClient.js')
   const url = process.env.VITE_SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL ?? ''
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? ''
 

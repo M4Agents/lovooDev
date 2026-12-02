@@ -9,7 +9,7 @@
 // STATELESS:     nenhum arquivo ou análise é persistido
 // =============================================================================
 
-import { createClient }                      from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 import formidable                             from 'formidable';
 import fs                                     from 'fs';
 import { getOpenAIClient }                    from '../lib/openai/client.js';

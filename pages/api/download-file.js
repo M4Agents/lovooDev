@@ -8,8 +8,9 @@ const { createClient } = require('@supabase/supabase-js')
 
 // Cliente Supabase
 const supabaseUrl = 'https://etzdsywunlpbgxkphuil.supabase.co'
-const supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV0emRzeXd1bmxwYmd4a3BodWlsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDgxOTIzMDMsImV4cCI6MjA2Mzc2ODMwM30.Y_h7mr36VPO1yX_rYB4IvY2C3oFodQsl-ncr0_kVO8E'
-const supabase = createClient(supabaseUrl, supabaseAnonKey)
+const { withSupabaseKeyFetch, publicSupabaseKey } = require('../../api/lib/supabaseKeyFetch.cjs')
+const supabaseAnonKey = publicSupabaseKey()
+const supabase = createClient(supabaseUrl, supabaseAnonKey, withSupabaseKeyFetch())
 
 module.exports = async function handler(req, res) {
   if (req.method !== 'GET') {

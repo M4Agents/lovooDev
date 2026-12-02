@@ -3,7 +3,7 @@
 // Retorna execuções detalhadas de um flow com estado derivado e logs resumidos.
 // =====================================================
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../../lib/supabaseClient.js'
 import { getSupabaseAdmin } from '../../lib/automation/supabaseAdmin.js'
 
 const SUPABASE_URL      = process.env.VITE_SUPABASE_URL      ?? process.env.SUPABASE_URL      ?? process.env.NEXT_PUBLIC_SUPABASE_URL      ?? ''

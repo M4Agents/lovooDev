@@ -29,7 +29,7 @@
 //   }
 // =============================================================================
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../supabaseClient.js'
 import { CRITICAL_TOOLS, FORBIDDEN_ARG_FIELDS } from './toolDefinitions.js'
 import { INTENT_TO_USAGE_ROLE } from './mediaConstants.js'
 import { mediaSelector } from './mediaSelector.js'

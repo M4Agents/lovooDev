@@ -35,8 +35,7 @@
 //   flowOrchestrator nunca confia em dados vindos do LLM.
 // =============================================================================
 
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../supabaseClient.js'
 // ── Constantes ────────────────────────────────────────────────────────────────
 
 const VARIABLES_MAX_BYTES = 2048

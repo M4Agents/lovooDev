@@ -16,7 +16,7 @@
 // O runner decide quando chamar — com base em knowledge_mode.
 // =====================================================
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../supabaseClient.js'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getOpenAIClient } from './../../lib/openai/client.js'
 

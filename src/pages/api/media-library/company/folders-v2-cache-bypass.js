@@ -6,8 +6,7 @@
 // V2 - Cache Bypass para resolver problema do Vercel
 // Data: 12/01/2026 10:20
 
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../../../../../api/lib/supabaseClient.js'
 // =====================================================
 // CONFIGURAÇÃO SUPABASE
 // =====================================================

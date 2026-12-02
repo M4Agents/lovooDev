@@ -6,7 +6,7 @@
 //   1. CDN WhatsApp (pps.whatsapp.net / mmg.whatsapp.net) — download externo, se ainda válida
 //   2. Storage privado chat-media — download via service key, re-upload para contact-avatars
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from './lib/supabaseClient.js';
 import fetch from 'node-fetch';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;

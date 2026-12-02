@@ -15,7 +15,7 @@
 // Retorno: { ok: true, result: string }
 // =====================================================
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../lib/supabaseClient.js'
 import { runAgent } from '../lib/agents/runner.js'
 
 // ── Constantes ────────────────────────────────────────────────────────────────

@@ -8,7 +8,7 @@
 // FILTRO: agent_type = 'conversational' — nunca expõe agentes funcionais.
 // =============================================================================
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 
 const SUPABASE_URL     = 'https://etzdsywunlpbgxkphuil.supabase.co';
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';

@@ -41,7 +41,7 @@
 
 import { cronGuard }           from '../lib/cronGuard.js';
 import { randomUUID }   from 'crypto'
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../lib/supabaseClient.js'
 import { buildContext } from '../lib/agents/contextBuilder.js'
 import { executeAgent } from '../lib/agents/agentExecutor.js'
 import { compose }      from '../lib/agents/responseComposer.js'

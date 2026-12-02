@@ -1,9 +1,20 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import { assertBrowserSafeKey } from './src/lib/supabaseKeyFetch.js';
+
+function rejectAdminBrowserKey() {
+  return {
+    name: 'reject-admin-browser-key',
+    config(_config: unknown, env: { mode: string }) {
+      const loaded = loadEnv(env.mode, process.cwd(), 'VITE_');
+      assertBrowserSafeKey(loaded.VITE_SUPABASE_ANON_KEY);
+    },
+  };
+}
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), rejectAdminBrowserKey()],
   optimizeDeps: {
     exclude: ['lucide-react'],
   },

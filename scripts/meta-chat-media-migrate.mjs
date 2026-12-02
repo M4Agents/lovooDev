@@ -4,7 +4,7 @@
 // Não apaga o original e não republica objeto privado.
 
 import { createHash } from 'node:crypto';
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../api/lib/supabaseClient.js';
 import {
   planMetaChatCopy,
   planMetaChatRollback,

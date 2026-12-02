@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../../api/lib/supabaseClient.js';
 
 // Cliente Supabase para uso em webhooks Node.js (process.env, sem import.meta.env)
 

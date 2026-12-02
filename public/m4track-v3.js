@@ -17,9 +17,11 @@
       formInteractions: {}
     },
 
-    init: function(trackingCode, apiUrl) {
+    init: function(trackingCode, apiUrl, apiKey) {
       this.config.trackingCode = trackingCode;
       this.config.apiUrl = apiUrl || 'https://etzdsywunlpbgxkphuil.supabase.co';
+      this.config.appBase = this.resolveAppBase(this.config.apiUrl);
+      void apiKey;
       this.config.sessionId = this.generateUUID();
       this.config.sessionStart = Date.now();
 
@@ -444,93 +446,65 @@
       }
     },
 
+    resolveAppBase: function(apiUrl) {
+      if (typeof apiUrl === 'string' && apiUrl.indexOf('supabase.co') === -1) {
+        return apiUrl.replace(/\/$/, '');
+      }
+      try {
+        if (document.currentScript && document.currentScript.src) {
+          return new URL(document.currentScript.src).origin;
+        }
+      } catch (e) {}
+      return 'https://app.lovoocrm.com';
+    },
+
     syncSingleRecord: async function(type, data) {
       try {
-        const apiUrl = this.config.apiUrl;
-        const apiKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV0emRzeXd1bmxwYmd4a3BodWlsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDgxOTIzMDMsImV4cCI6MjA2Mzc2ODMwM30.Y_h7mr36VPO1yX_rYB4IvY2C3oFodQsl-ncr0_kVO8E';
-        
-        // Skip RPC calls - all blocked by CORS
-        console.log(`M4Track: Skipping RPC calls (CORS blocks all), using endpoint directly`);
-        
-        // Skip queue method since it's blocked by CORS
-        console.log(`M4Track: Skipping queue method (CORS blocked), using fallback only`);
-        
-        // Enhanced fallback: Multiple attempts with different methods
-        console.log(`M4Track: Attempting enhanced fallback for ${type}:`, data);
-        
-        // Method 1: Try direct RPC call with different approach
-        if (type === 'visitor' && data.tracking_code) {
+        const base = this.config.appBase || this.resolveAppBase(this.config.apiUrl);
+        const payload = Object.assign({ tracking_code: this.config.trackingCode }, data);
+        delete payload.company_id;
+        if (type === 'visitor' && payload.tracking_code) {
           try {
-            // Use fetch with no-cors mode
-            fetch(`${apiUrl}/rest/v1/rpc/public_create_visitor`, {
+            const response = await fetch(base + '/api/webhook-visitor', {
               method: 'POST',
-              mode: 'no-cors',
-              headers: {
-                'Content-Type': 'application/json',
-                'apikey': apiKey
-              },
+              headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
-                tracking_code_text: data.tracking_code,
-                session_id_text: data.session_id,
-                user_agent_text: data.user_agent,
-                device_type_text: data.device_type,
-                screen_resolution_text: data.screen_resolution,
-                referrer_text: data.referrer
+                tracking_code: payload.tracking_code,
+                session_id: payload.session_id,
+                visitor_id: payload.visitor_id || this.config.visitorId,
+                user_agent: payload.user_agent,
+                device_type: payload.device_type,
+                screen_resolution: payload.screen_resolution,
+                referrer: payload.referrer
               })
-            }).then(() => {
-              console.log(`M4Track: No-CORS request sent for ${type}`);
-            }).catch(() => {
-              console.log(`M4Track: No-CORS request failed for ${type}`);
             });
+            if (response.ok) return;
           } catch (error) {
-            console.log(`M4Track: No-CORS method failed:`, error);
+            console.log('M4Track: webhook-visitor failed, using collect');
           }
+          this.sendImage(base + '/api/collect', Object.assign({ action: 'visitor' }, payload));
+          return;
         }
-        
-        // Method 2: Image request fallback
-        const params = new URLSearchParams();
-        params.set('action', `queue_${type}`);
-        
-        // Add all data as URL parameters
-        Object.keys(data).forEach(key => {
-          if (data[key] !== null && data[key] !== undefined) {
-            params.set(key, data[key].toString());
-          }
-        });
-        
-        // Create image request (no CORS restrictions)
-        const img = new Image();
-        img.onload = () => {
-          console.log(`M4Track: Successfully queued ${type} record via image fallback`);
-        };
-        img.onerror = () => {
-          console.error(`M4Track: Error queueing ${type} record via image fallback`);
-        };
-        
-        // Use our tracking endpoint that will insert into queue
-        img.src = `https://app.lovoocrm.com/track.gif?${params.toString()}`;
-        
-        // Method 3: Beacon API as last resort
-        if (navigator.sendBeacon) {
-          try {
-            const beaconData = new FormData();
-            beaconData.append('action', `queue_${type}`);
-            Object.keys(data).forEach(key => {
-              if (data[key] !== null && data[key] !== undefined) {
-                beaconData.append(key, data[key].toString());
-              }
-            });
-            
-            navigator.sendBeacon('https://app.lovoocrm.com/track.gif', beaconData);
-            console.log(`M4Track: Beacon sent for ${type}`);
-          } catch (beaconError) {
-            console.log(`M4Track: Beacon failed:`, beaconError);
-          }
+        if (type === 'event') {
+          this.sendImage(base + '/api/track', Object.assign({ action: 'sync_event' }, payload));
+          return;
         }
-        
+        if (type === 'conversion') {
+          this.sendImage(base + '/api/track', Object.assign({ action: 'sync_conversion' }, payload));
+        }
       } catch (error) {
-        console.error(`M4Track: Error queueing single ${type} record`, error);
+        console.error('M4Track: Error queueing single ' + type + ' record', error);
       }
+    },
+
+    sendImage: function(url, data) {
+      const params = new URLSearchParams();
+      Object.keys(data).forEach(function(key) {
+        if (key === 'company_id') return;
+        if (data[key] !== null && data[key] !== undefined) params.set(key, String(data[key]));
+      });
+      const img = new Image();
+      img.src = url + '?' + params.toString();
     },
 
     startPeriodicSync: function() {

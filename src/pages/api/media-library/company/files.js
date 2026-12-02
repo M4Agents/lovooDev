@@ -4,7 +4,7 @@
 // Endpoint para obter lista de arquivos de mídia da empresa
 // Especificamente para pasta Chat - lista arquivos S3 do WhatsApp
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../../../../../api/lib/supabaseClient.js'
 import { S3Client, ListObjectsV2Command } from '@aws-sdk/client-s3'
 
 // =====================================================

@@ -30,7 +30,7 @@
 //   - agent_id
 // =============================================================================
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 import { validatePromptConfig } from '../lib/agents/promptConfigValidator.js';
 import { assemblePrompt }        from '../lib/agents/promptAssembler.js';
 import { VALID_TOOL_NAMES }      from '../lib/agents/validTools.js';

@@ -15,7 +15,7 @@
 // AUDITORIA    : 1 evento agregado em lead_import_events por sessão de importação
 // =============================================================================
 
-import { createClient }          from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 import { getPlanLimits }         from '../lib/plans/limitChecker.js';
 import { dispatchLeadCreatedTrigger } from '../lib/automation/dispatchLeadCreatedTrigger.js';
 import { scheduleAdvancedWebhooks } from '../lib/webhook/triggerAdvancedWebhooks.js';

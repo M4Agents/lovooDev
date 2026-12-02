@@ -94,7 +94,7 @@ async function createConversionSignal(params) {
   }
 
   try {
-    const { createClient } = await import('@supabase/supabase-js');
+    const { createClient } = await import('./lib/supabaseClient.js');
     const supabase = createClient(supabaseUrl, supabaseKey);
 
     const { data, error } = await supabase.rpc('public_create_conversion_signal', {

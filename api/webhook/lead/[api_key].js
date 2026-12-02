@@ -76,10 +76,11 @@ export default async function handler(req, res) {
 
 async function createLeadFromWebhook(params) {
   try {
-    const { createClient } = await import('@supabase/supabase-js');
+    const { createClient } = await import('../../lib/supabaseClient.js');
     
     const supabaseUrl = 'https://etzdsywunlpbgxkphuil.supabase.co';
-    const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV0emRzeXd1bmxwYmd4a3BodWlsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDgxOTIzMDMsImV4cCI6MjA2Mzc2ODMwM30.Y_h7mr36VPO1yX_rYB4IvY2C3oFodQsl-ncr0_kVO8E';
+    const { publicSupabaseKey } = await import('../../lib/supabaseEnv.js');
+    const supabaseKey = publicSupabaseKey();
     
     const supabase = createClient(supabaseUrl, supabaseKey);
     

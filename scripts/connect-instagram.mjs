@@ -6,7 +6,7 @@
  */
 
 import { readFileSync }  from 'fs';
-import { createClient }  from '@supabase/supabase-js';
+import { createClient } from '../api/lib/supabaseClient.js';
 import { createCipheriv, randomBytes } from 'crypto';
 
 // ── Carregar .env.local ────────────────────────────────────────────────────

@@ -32,7 +32,7 @@
 //   9. Retornar resposta
 // =====================================================
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../../lib/supabaseClient.js'
 // @ts-ignore
 import { matchesTriggerConditions } from '../../lib/automation/triggerEvaluator.js'
 // @ts-ignore

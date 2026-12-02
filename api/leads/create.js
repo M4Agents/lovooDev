@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 import { dispatchLeadCreatedTrigger } from '../lib/automation/dispatchLeadCreatedTrigger.js';
 import { triggerAdvancedWebhooks } from '../lib/webhook/triggerAdvancedWebhooks.js';
 import { getPlanLimits, checkLimit } from '../lib/plans/limitChecker.js';

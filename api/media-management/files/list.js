@@ -3,7 +3,7 @@
 // =====================================================
 // API para listar arquivos de uma pasta
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../../lib/supabaseClient.js'
 import { conversationPreviewUrl } from '../../lib/meta-whatsapp/metaChatMediaStore.js'
 
 // Configuração do Supabase

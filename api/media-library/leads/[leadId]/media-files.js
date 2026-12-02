@@ -4,8 +4,7 @@
 // NOVO NOME DE ARQUIVO PARA FORÇAR REBUILD DO VERCEL
 // Criado: 10/01/2026 09:06 - Forçar cache refresh
 
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../../../lib/supabaseClient.js'
 // =====================================================
 // CONFIGURAÇÃO SUPABASE
 // =====================================================

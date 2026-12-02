@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../../lib/supabaseClient.js'
 import { getSupabaseAdmin } from '../../lib/automation/supabaseAdmin.js'
 import { validateMetaCaller, META_SEND_ROLES } from '../../lib/meta-whatsapp/validateMetaCaller.js'
 

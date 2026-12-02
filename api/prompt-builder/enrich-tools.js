@@ -23,7 +23,7 @@
 //   O frontend exibe um diff para o usuário aprovar antes de aplicar.
 // =============================================================================
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 import { getOpenAIClient } from '../lib/openai/client.js';
 import { fetchParentOpenAISettingsForSystem } from '../lib/openai/settingsDb.js';
 

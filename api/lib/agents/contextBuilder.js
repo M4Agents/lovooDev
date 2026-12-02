@@ -32,7 +32,7 @@
 //   { success: false, skip_reason: string, error?: string }
 // =============================================================================
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../supabaseClient.js';
 import {
   buildAllVariables,
   applyPolicyVariables,

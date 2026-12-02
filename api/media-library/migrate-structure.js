@@ -4,8 +4,7 @@
 // Migração segura APENAS para pasta biblioteca/ do AWS S3
 // Criado: 10/01/2026 10:15 - Migração controlada
 
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../lib/supabaseClient.js'
 // =====================================================
 // CONFIGURAÇÃO SUPABASE
 // =====================================================

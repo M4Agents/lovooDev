@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../supabaseClient.js'
 import type { SupabaseClient, User } from '@supabase/supabase-js'
 
 // ---------------------------------------------------------------------------

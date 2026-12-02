@@ -4,8 +4,7 @@
 // Nunca expor no frontend.
 // =====================================================
 
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../supabaseClient.js'
 export function getSupabaseAdmin() {
   const url = process.env.VITE_SUPABASE_URL ?? ''
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? ''

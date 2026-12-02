@@ -1,9 +1,9 @@
 // DEBUG SIMPLES - USANDO CREDENCIAIS DO WEBHOOK
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from './api/lib/supabaseClient.js';
+import { publicSupabaseKey } from './api/lib/supabaseEnv.js';
 
-// Usar as mesmas credenciais do webhook-lead.js
 const supabaseUrl = 'https://etzdsynlpbgxkphiul.supabase.co';
-const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV0emRzeXd1bmxwYmd4a3BodWlsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDgxOTIzMDMsImV4cCI6MjA2Mzc2ODMwM30.Y_h7mr36VPO1yX_rYB4IvY2C3oFodQsl-ncr0_kVO8E';
+const supabaseKey = publicSupabaseKey();
 
 const supabase = createClient(supabaseUrl, supabaseKey);
 

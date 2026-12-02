@@ -5,7 +5,7 @@
 // Atualizado: 06/03/2026 - Suporte para is_hidden
 // =====================================================
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../../../../api/lib/supabaseClient.js';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://etzdsywunlpbgxkphuil.supabase.co';
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;

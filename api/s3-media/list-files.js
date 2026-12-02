@@ -6,7 +6,7 @@
 // Outras pastas: busca de company_media_library (uploads)
 // Segurança multi-tenant garantida
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../lib/supabaseClient.js'
 import { conversationPreviewUrl } from '../lib/meta-whatsapp/metaChatMediaStore.js'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY)

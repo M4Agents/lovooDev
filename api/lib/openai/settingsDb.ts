@@ -7,7 +7,7 @@
 // company_id = PARENT_COMPANY_ID e provider = OPENAI_PROVIDER (nunca vêm do cliente).
 // =====================================================
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../supabaseClient.js'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { PARENT_COMPANY_ID } from './config.js'
 

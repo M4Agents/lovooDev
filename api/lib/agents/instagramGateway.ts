@@ -29,7 +29,7 @@
 //   { success: false, skip_reason: string, error?: string }
 // =============================================================================
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../supabaseClient.js'
 import { sendInstagramMessage } from '../instagram/instagramMessageService.js'
 import { isByoConversation } from '../instagram/byoConversationGuard.js'
 

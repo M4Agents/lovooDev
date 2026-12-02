@@ -4,8 +4,7 @@
 // Arquivo com timestamp único para quebrar cache persistente
 // Criado: 10/01/2026 09:33 - FORÇAR REBUILD VERCEL
 
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../../../../../../api/lib/supabaseClient.js'
 // =====================================================
 // CONFIGURAÇÃO SUPABASE
 // =====================================================

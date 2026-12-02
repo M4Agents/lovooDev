@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../../../../api/lib/supabaseClient.js'
 import { createServerSupabaseClient } from '@supabase/auth-helpers-nextjs'
 
 export default async function handler(req, res) {

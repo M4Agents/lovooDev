@@ -206,7 +206,7 @@ export default async function handler(req, res) {
       return;
     }
 
-    const { createClient } = await import('@supabase/supabase-js');
+    const { createClient } = await import('./lib/supabaseClient.js');
     const anon = createClient(supabaseUrl, supabaseKey);
 
     const { data: signalData, error: signalErr } = await anon.rpc('public_create_conversion_signal', {

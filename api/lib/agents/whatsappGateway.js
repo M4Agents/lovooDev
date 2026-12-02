@@ -46,7 +46,7 @@
 //   { success: false, error: string, stage: string }
 // =============================================================================
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../supabaseClient.js';
 
 // ── Constantes ─────────────────────────────────────────────────────────────────
 

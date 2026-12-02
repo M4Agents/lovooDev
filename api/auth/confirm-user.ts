@@ -4,7 +4,7 @@
 // Fallback para quando email do Supabase não chegar
 // Admin pode confirmar usuário manualmente
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 
 const supabaseUrl = 'https://etzdsywunlpbgxkphuil.supabase.co';
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';

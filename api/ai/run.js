@@ -25,7 +25,7 @@
 //   um fallback estático (conforme fallback_mode em uses.ts).
 // =============================================================================
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 import { runAgent }     from '../lib/agents/runner.js';
 
 // ── Constantes ────────────────────────────────────────────────────────────────

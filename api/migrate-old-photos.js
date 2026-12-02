@@ -7,7 +7,7 @@
 // 
 // Após migração completa, este endpoint pode ser desativado/removido
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from './lib/supabaseClient.js';
 import fetch from 'node-fetch';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;

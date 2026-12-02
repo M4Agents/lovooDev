@@ -19,7 +19,7 @@
 // =====================================================
 
 import type { IncomingMessage, ServerResponse } from 'http'
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../../lib/supabaseClient.js'
 import { assertCanManageOpenAIIntegration } from '../../lib/openai/auth.js'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

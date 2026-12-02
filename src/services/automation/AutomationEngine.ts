@@ -10,7 +10,8 @@
 // incompatível com contexto browser. Nenhum componente ativo o importa.
 // Manter apenas para referência histórica.
 // =====================================================
-import { createClient, SupabaseClient } from '@supabase/supabase-js'
+import { createClient } from '../../../api/lib/supabaseClient.js'
+import { SupabaseClient } from '@supabase/supabase-js'
 import type { AutomationFlow, AutomationExecution, AutomationLog, Node, Edge } from '../../types/automation'
 import { notificationService } from './NotificationService'
 import { whatsAppService } from './WhatsAppService'

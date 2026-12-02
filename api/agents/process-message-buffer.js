@@ -106,7 +106,7 @@
 //   Nenhuma alteração de banco, configuração ou vercel.json.
 // =============================================================================
 
-import { createClient }                  from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 import { recoverStaleBatchExecutions }   from '../lib/agents/batchExecutionService.js';
 import {
   recoverStaleBatches,

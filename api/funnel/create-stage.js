@@ -3,7 +3,7 @@
 // Data: 03/03/2026
 // =====================================================
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 import {
   getPlanLimits,
   assertLimitFromLoaded,
