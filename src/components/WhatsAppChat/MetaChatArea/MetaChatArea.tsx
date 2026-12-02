@@ -203,6 +203,7 @@ export interface MetaChatAreaProps {
   conversation:   MetaChatConversation | undefined
   composerOnly?:  boolean
   dropBridgeRef?: MutableRefObject<ChatDropBridge | null>
+  onOutboundSent?: () => void
 }
 
 // ── Header ────────────────────────────────────────────────────────────────────
@@ -559,6 +560,7 @@ export function MetaChatArea({
   conversation,
   composerOnly = false,
   dropBridgeRef,
+  onOutboundSent,
 }: MetaChatAreaProps) {
   const localDropRef = useRef<ChatDropBridge | null>(null)
   const audioBridgeRef = dropBridgeRef ?? localDropRef
@@ -665,12 +667,13 @@ export function MetaChatArea({
     if (success) {
       setText('')
       refresh()
+      onOutboundSent?.()
     } else if (caughtError instanceof Error && caughtError.message === 'send_persistence_failed') {
       setSendError(SEND_PERSISTENCE_FAILED_MSG)
     } else {
       setSendError(getSendErrorMessage(caughtError))
     }
-  }, [companyId, conversation, conversationId, refresh, sessionOpen, text])
+  }, [companyId, conversation, conversationId, onOutboundSent, refresh, sessionOpen, text])
 
   // ── handleSendTemplate (MVP4A + MVP4B + MVP4B.4D.2C) ─────────────────────
   // Reutiliza os mesmos guards anti-stale do handleSend (sendingRef, sendGenRef, mountedRef).
@@ -747,12 +750,13 @@ export function MetaChatArea({
     if (success) {
       setIsPickerOpen(false)
       refresh()
+      onOutboundSent?.()
     } else if (caughtError instanceof Error && caughtError.message === 'send_persistence_failed') {
       setSendError(SEND_PERSISTENCE_FAILED_MSG)
     } else {
       setSendError(getSendErrorMessage(caughtError))
     }
-  }, [companyId, conversation, conversationId, refresh])
+  }, [companyId, conversation, conversationId, onOutboundSent, refresh])
 
   // ── handleKeyDown (Enter envia; Shift+Enter quebra linha) ───────────────────
   const handleKeyDown = useCallback(
@@ -862,7 +866,10 @@ export function MetaChatArea({
           instanceId={conversation?.instance_id}
           conversationId={conversationId}
           sessionAllowed={sessionOpen}
-          onSent={refresh}
+          onSent={() => {
+            refresh()
+            onOutboundSent?.()
+          }}
           dropBridgeRef={audioBridgeRef}
           onForeignFile={(file) => mediaAcceptRef.current(file)}
           onForeignClear={() => mediaClearRef.current()}
@@ -872,7 +879,10 @@ export function MetaChatArea({
           instanceId={conversation?.instance_id}
           conversationId={conversationId}
           sessionAllowed={sessionOpen}
-          onSent={refresh}
+          onSent={() => {
+            refresh()
+            onOutboundSent?.()
+          }}
           acceptRef={mediaAcceptRef}
           clearRef={mediaClearRef}
         />

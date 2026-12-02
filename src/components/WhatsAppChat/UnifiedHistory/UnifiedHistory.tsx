@@ -27,6 +27,7 @@ export function UnifiedHistory({
   instanceLabels = {},
   sendTarget = null,
   onQuote,
+  reloadToken = 0,
 }: {
   companyId: string
   userId: string
@@ -34,6 +35,7 @@ export function UnifiedHistory({
   instanceLabels?: Record<string, string>
   sendTarget?: SendDestination | null
   onQuote?: (message: ChatMessage) => void
+  reloadToken?: number
 }) {
   const [loaded, setLoaded] = useState<UnifiedHistoryMessage[]>([])
   const [shown, setShown] = useState(PAGE_SIZE)
@@ -97,6 +99,22 @@ export function UnifiedHistory({
   useEffect(() => {
     void loadInitial()
   }, [loadInitial, group.key])
+
+  useEffect(() => {
+    if (!reloadToken) return
+    const current = groupRef.current
+    const generation = current.key
+    void Promise.all(current.conversations.map(async (conversation) => {
+      try {
+        const page = await fetchPage(companyId, userId, conversation, null)
+        if (groupRef.current.key !== generation) return
+        setLoaded((existing) => mergeHistory(existing, page))
+        scheduleMedia(companyId, page, () => groupRef.current.key === generation, setLoaded, trackRenew)
+      } catch {
+        if (groupRef.current.key === generation) setError('Não foi possível carregar o histórico')
+      }
+    }))
+  }, [companyId, reloadToken, trackRenew, userId])
 
   useEffect(() => {
     const timers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -447,6 +465,7 @@ export function UnifiedChatPane({
   instanceLabels?: Record<string, string>
   leadPhoto?: string | null
 }) {
+  const [historyReload, setHistoryReload] = useState(0)
   const [replyQuote, setReplyQuote] = useState<ChatMessage | null>(null)
   const [sharedConversation, setSharedConversation] = useState<ChatConversation | null>(null)
   const quoted = replyQuote && canQuoteOnDestination(
@@ -513,6 +532,7 @@ export function UnifiedChatPane({
           instanceLabels={instanceLabels}
           sendTarget={sendTarget}
           onQuote={setReplyQuote}
+          reloadToken={historyReload}
         />
       </div>
       {sendTarget.provider === 'meta' ? (
@@ -522,6 +542,7 @@ export function UnifiedChatPane({
           conversationId={sendTarget.conversationId}
           conversation={metaConversation}
           dropBridgeRef={dropBridgeRef}
+          onOutboundSent={() => setHistoryReload((token) => token + 1)}
         />
       ) : (
         <ChatArea
@@ -596,10 +617,12 @@ function fallbackChat(message: UnifiedHistoryMessage, companyId: string): ChatMe
 }
 
 function metaToChatMessage(row: MetaChatMessage, companyId: string): ChatMessage {
-  const mediaType = row.media?.type
-  const messageType = mediaType === 'image' || mediaType === 'video' || mediaType === 'audio' || mediaType === 'document'
-    ? mediaType
-    : 'text'
+  const mediaType = row.media?.type === 'image' || row.media?.type === 'video' || row.media?.type === 'audio' || row.media?.type === 'document'
+    ? row.media.type
+    : row.message_type === 'image' || row.message_type === 'video' || row.message_type === 'audio' || row.message_type === 'document'
+      ? row.message_type
+      : null
+  const messageType = mediaType ?? 'text'
   const status = row.delivery_status === 'read'
     ? 'read'
     : row.delivery_status === 'delivered'

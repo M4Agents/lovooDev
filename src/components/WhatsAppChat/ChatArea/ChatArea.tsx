@@ -2308,6 +2308,12 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             </div>
           )}
 
+          {!message.media_url && (actualMessageType === 'image' || actualMessageType === 'video' || actualMessageType === 'document') && (
+            <p className="text-sm" data-testid="msg-media-pending">
+              {actualMessageType === 'image' ? 'Imagem' : actualMessageType === 'video' ? 'Vídeo' : 'Documento'}
+            </p>
+          )}
+
           {message.media_url && actualMessageType === 'image' && (
             <div className="mb-1">
               <img
