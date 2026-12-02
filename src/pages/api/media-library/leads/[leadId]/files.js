@@ -4,7 +4,7 @@
 // Endpoint usando S3Storage.listObjects() para buscar arquivos reais
 // Atualizado: 20/02/2026 17:33 - Conectar com AWS S3 real
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../../../../../../api/lib/supabaseClient.js'
 import { S3Storage } from '@/services/aws/s3Storage'
 
 // =====================================================

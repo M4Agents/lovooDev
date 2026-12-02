@@ -1,5 +1,5 @@
 import { google } from 'googleapis';
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../../lib/supabaseClient.js';
 import { activityToGoogleEvent } from '../helpers/event-converter.js';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://etzdsywunlpbgxkphuil.supabase.co';

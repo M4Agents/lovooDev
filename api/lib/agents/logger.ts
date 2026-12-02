@@ -26,7 +26,8 @@
 //   Ver docs/adr/ADR-001-ai-agent-logging-and-costs.md
 // =============================================================================
 
-import { createClient, SupabaseClient } from '@supabase/supabase-js'
+import { createClient } from '../supabaseClient.js'
+import { SupabaseClient } from '@supabase/supabase-js'
 import { getPricingRevision } from './pricing.js'
 
 // ── Cliente service_role ──────────────────────────────────────────────────────

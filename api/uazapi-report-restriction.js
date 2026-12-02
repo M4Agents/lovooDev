@@ -16,7 +16,7 @@
 //   - Não altera RLS nem policies
 // =====================================================
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from './lib/supabaseClient.js';
 import { isRestrictionError, recordRestriction } from './lib/uazapi/restrictions.js';
 
 const supabaseUrl = process.env.SUPABASE_URL || 'https://etzdsywunlpbgxkphuil.supabase.co';

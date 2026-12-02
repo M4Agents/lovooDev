@@ -43,7 +43,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../lib/supabaseClient.js'
 import { extractToken, getUserFromToken, assertMembership } from '../lib/dashboard/auth.js'
 // @ts-expect-error — módulo JS sem types
 import { matchesTriggerConditions } from '../lib/automation/triggerEvaluator.js'

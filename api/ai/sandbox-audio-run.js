@@ -16,7 +16,7 @@
 //   agent_id      string (opcional)
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { createClient }        from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 import { formidable }          from 'formidable';
 import { createReadStream }    from 'fs';
 import { unlink }              from 'fs/promises';

@@ -2,7 +2,7 @@
 // Lista o histórico de entradas (lead_entries) de um lead específico.
 // Requer: query param company_id + autenticação via Bearer token.
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../../lib/supabaseClient.js';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://etzdsywunlpbgxkphuil.supabase.co';
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;

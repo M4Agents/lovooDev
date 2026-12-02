@@ -1,5 +1,5 @@
 // Script de debug para verificar dados do lead ID 119
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from './api/lib/supabaseClient.js';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://your-project.supabase.co';
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || 'your-service-role-key';

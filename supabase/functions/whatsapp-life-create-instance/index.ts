@@ -3,13 +3,13 @@
 // O service_role só é criado depois do JWT e da autorização por company_users.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, edgePublishableKey, edgeServiceKey } from "../_shared/supabaseClient.ts";
 import { authorizeCreateInstance } from "./authorizeCreateInstance.js";
 import { handleCreateInstance } from "./handleCreateInstance.js";
 
 function serviceClient() {
   const url = Deno.env.get("SUPABASE_URL");
-  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const key = edgeServiceKey();
   if (!url || !key) return null;
   return createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -19,7 +19,7 @@ function serviceClient() {
 serve((req) => handleCreateInstance(req, {
   getUser: async (authHeader: string) => {
     const url = Deno.env.get("SUPABASE_URL");
-    const anon = Deno.env.get("SUPABASE_ANON_KEY");
+    const anon = edgePublishableKey();
     if (!url || !anon) return { user: null, error: new Error("config") };
     const client = createClient(url, anon, {
       global: { headers: { Authorization: authHeader } },

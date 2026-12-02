@@ -26,7 +26,7 @@
 // Apenas erros de infraestrutura (DB indisponível) retornam skipReason='db_error'.
 // =============================================================================
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../supabaseClient.js'
 import { isWithinSchedule } from './scheduleUtils.js'
 
 // ── Tipos públicos ─────────────────────────────────────────────────────────────

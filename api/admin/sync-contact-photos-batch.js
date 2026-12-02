@@ -33,7 +33,7 @@
 //   - Logs sem tokens, apiKeys ou URLs sensíveis completas
 // =============================================================================
 
-import { createClient }  from '@supabase/supabase-js'
+import { createClient } from '../lib/supabaseClient.js'
 import { createRequire } from 'node:module'
 
 const _require = createRequire(import.meta.url)

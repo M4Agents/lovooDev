@@ -48,7 +48,7 @@
 //   }
 // =====================================================
 
-import { createClient }          from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 import { orchestrateExecution } from '../lib/agents/conversationOrchestrator.js';
 import { buildContext }          from '../lib/agents/contextBuilder.js';
 import { executeAgent }          from '../lib/agents/agentExecutor.js';

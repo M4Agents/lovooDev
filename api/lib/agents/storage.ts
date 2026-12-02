@@ -8,8 +8,7 @@
 // Nunca expor URLs de download para o cliente.
 // =====================================================
 
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../supabaseClient.js'
 const BUCKET = 'lovoo-agent-docs'
 
 function getServiceSupabase() {

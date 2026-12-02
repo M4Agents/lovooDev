@@ -16,7 +16,7 @@
  *   4. Valida membership ativa + role do caller na empresa do agente
  */
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../supabaseClient.js'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 const SUPABASE_URL = 'https://etzdsywunlpbgxkphuil.supabase.co'

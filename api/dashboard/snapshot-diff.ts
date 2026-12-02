@@ -16,7 +16,7 @@
 //   ok por métrica = delta_pct <= 2
 // =====================================================
 
-import { createClient }  from '@supabase/supabase-js'
+import { createClient } from '../lib/supabaseClient.js'
 import { readCompanyTimeZone } from '../lib/dashboard/period.js'
 import { addCivilDays, companyCivilDate } from '../lib/dashboard/snapshotPeriods.js'
 

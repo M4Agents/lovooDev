@@ -5,7 +5,7 @@
 // Chamado automaticamente a cada 10 minutos via cron
 // Também pode ser chamado manualmente ao abrir página de integrações
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from './lib/supabaseClient.js';
 import { parseMessagesLimits, recordRestriction, clearRestriction } from './lib/uazapi/restrictions.js';
 
 const supabaseUrl = 'https://etzdsywunlpbgxkphuil.supabase.co';

@@ -42,7 +42,7 @@
 //   company_id revalidado internamente. Nunca confia apenas no ContextBuilderOutput.
 // =============================================================================
 
-import { createClient }         from '@supabase/supabase-js';
+import { createClient } from '../supabaseClient.js';
 import { runAgentWithConfig }   from './runner.js';
 import { evaluateTransition }   from './flowOrchestrator.js';
 import { buildPromptFromConfig } from './promptTemplate.js';

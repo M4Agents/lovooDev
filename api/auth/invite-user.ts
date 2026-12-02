@@ -5,7 +5,7 @@
 // 100% independente de SMTP — sem envio de email
 // Admin recebe o link para compartilhar manualmente (WhatsApp, etc.)
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 import { getPlanLimits, assertLimitFromLoaded, PlanEnforcementError } from '../lib/plans/limitChecker.js';
 
 const supabaseUrl = 'https://etzdsywunlpbgxkphuil.supabase.co';

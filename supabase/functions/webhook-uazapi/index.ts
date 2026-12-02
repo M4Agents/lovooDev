@@ -5,7 +5,7 @@
 // URL: https://[project].supabase.co/functions/v1/webhook-uazapi
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { createClient, edgeServiceKey } from '../_shared/supabaseClient.ts'
 
 // =====================================================
 // CONFIGURAÇÕES
@@ -41,7 +41,7 @@ serve(async (req) => {
 
     // Inicializar cliente Supabase com service role key (bypass RLS)
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!
-    const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+    const supabaseKey = edgeServiceKey()
     
     if (!supabaseUrl || !supabaseKey) {
       console.error('Missing Supabase environment variables')

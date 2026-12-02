@@ -25,7 +25,7 @@
 //   - Chunks anteriores permanecem ativos — zero downtime
 // =====================================================
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../../lib/supabaseClient.js'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { assertCanManageOpenAIIntegration } from '../../lib/openai/auth.js'
 import { assertCanManageAgentDocuments } from '../../lib/agents/agentDocumentsAuth.js'

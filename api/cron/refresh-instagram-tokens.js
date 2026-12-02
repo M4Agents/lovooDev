@@ -35,7 +35,7 @@
 // =============================================================================
 
 import { cronGuard }           from '../lib/cronGuard.js';
-import { createClient }          from '@supabase/supabase-js'
+import { createClient } from '../lib/supabaseClient.js'
 import { encryptInstagramToken,
          decryptInstagramToken } from '../lib/instagram/tokenCrypto.js'
 

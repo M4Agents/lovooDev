@@ -9,7 +9,7 @@
 //   que executa um único UPDATE com unnest(), avaliado atomicamente pelo banco.
 // =====================================================
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://etzdsywunlpbgxkphuil.supabase.co';
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;

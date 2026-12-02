@@ -1,7 +1,7 @@
 // TESTE ESPECÍFICO DA LÓGICA DO WEBHOOK - APENAS ANÁLISE
 // Simular exatamente o que acontece no webhook-lead.js para o lead 121
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from './api/lib/supabaseClient.js';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://your-project.supabase.co';
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || 'your-service-role-key';

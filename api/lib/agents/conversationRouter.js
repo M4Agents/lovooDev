@@ -50,7 +50,7 @@
 //   apm_dedup_enqueue: UNIQUE(company_id, instance_id, uazapi_message_id) WHERE instance_id IS NOT NULL
 // =============================================================================
 
-import { createClient }    from '@supabase/supabase-js';
+import { createClient } from '../supabaseClient.js';
 import { resolveFlowAgent } from './flowOrchestrator.js';
 import { isWithinSchedule } from './scheduleUtils.js';
 import {

@@ -5,7 +5,7 @@
 // Requer: caller autenticado, role admin+ na empresa, target na mesma empresa.
 // =====================================================
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 import { assertMembership, getUserFromToken, extractToken } from '../lib/dashboard/auth.js';
 
 const supabaseUrl = 'https://etzdsywunlpbgxkphuil.supabase.co';

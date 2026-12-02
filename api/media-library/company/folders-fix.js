@@ -6,8 +6,7 @@
 // FIX - Resolver problema de cache/deploy do Vercel
 // Data: 12/01/2026 10:30
 
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../../lib/supabaseClient.js'
 // =====================================================
 // CONFIGURAÇÃO SUPABASE
 // =====================================================

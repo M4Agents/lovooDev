@@ -2,7 +2,8 @@
 // Created: 2025-12-22
 // Purpose: Manage AWS credentials securely from Supabase database
 
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { createClient } from '../../../api/lib/supabaseClient.js';
+import { SupabaseClient } from '@supabase/supabase-js';
 import { AWSCredentials, S3OperationResult } from './types.js';
 
 // Server-side Supabase client (Node.js / Vercel serverless) — lazy initialized.

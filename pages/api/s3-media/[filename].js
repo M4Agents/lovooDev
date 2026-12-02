@@ -2,7 +2,7 @@
 // Created: 2025-12-22
 // Purpose: Generate signed URLs for S3 media files with authentication
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../../../api/lib/supabaseClient.js';
 
 // Configuração do Supabase
 const supabaseUrl = process.env.VITE_SUPABASE_URL

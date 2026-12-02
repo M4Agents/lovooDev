@@ -4,7 +4,7 @@
 // Solução definitiva para cache persistente do Vercel
 // Atualizado: 20/02/2026 17:46 - Conectar com AWS S3 real
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../../../../../../api/lib/supabaseClient.js'
 import { S3Storage } from '@/services/aws/s3Storage'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL

@@ -5,8 +5,8 @@
 // IMPORTANTE: Não altera sistema existente, apenas adiciona funcionalidade
 // =====================================================
 
-import { createClient, SupabaseClient } from '@supabase/supabase-js'
-
+import { createClient } from '../../../api/lib/supabaseClient.js'
+import { SupabaseClient } from '@supabase/supabase-js'
 // Cliente criado sob demanda para evitar crash em contexto browser (Vite),
 // onde process.env.SUPABASE_URL é undefined. Os métodos desta classe são
 // chamados apenas em contexto backend (cron/serverless), nunca no browser.

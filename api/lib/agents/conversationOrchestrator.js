@@ -38,7 +38,7 @@
 //   apenas após o envio completo das mensagens ao WhatsApp.
 // =============================================================================
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../supabaseClient.js';
 import { randomUUID }   from 'crypto';
 import { acquireConversationLock, releaseConversationLock } from './conversationLock.js';
 

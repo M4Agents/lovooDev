@@ -27,7 +27,7 @@
 //   o builder nunca seja alterado por usuários finais.
 // =============================================================================
 
-import { createClient }                        from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 import { getOpenAIClient }                     from '../lib/openai/client.js';
 import { fetchParentOpenAISettingsForSystem }   from '../lib/openai/settingsDb.js';
 import { validatePromptConfig, sanitizePromptConfig, normalizeField } from '../lib/agents/promptTemplate.js';

@@ -4,7 +4,7 @@
 // Valida membership em company_users via RLS.
 // =====================================================
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../supabaseClient.js'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   getSupabasePublicEnv,

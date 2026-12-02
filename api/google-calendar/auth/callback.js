@@ -1,5 +1,5 @@
 import { google } from 'googleapis';
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../../lib/supabaseClient.js';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://etzdsywunlpbgxkphuil.supabase.co';
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;

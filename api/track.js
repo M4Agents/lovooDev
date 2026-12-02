@@ -1,3 +1,7 @@
+import { supabaseKeyFetch } from '../src/lib/supabaseKeyFetch.js'
+
+const supabaseFetch = supabaseKeyFetch(globalThis.fetch)
+
 // Vercel Function para processar tracking
 // Deploy: vercel --prod
 
@@ -72,7 +76,7 @@ async function processTracking(params) {
 
       // Try to insert into tracking_queue
       try {
-        const queueResponse = await fetch(`${apiUrl}/rest/v1/tracking_queue`, {
+        const queueResponse = await supabaseFetch(`${apiUrl}/rest/v1/tracking_queue`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -106,7 +110,7 @@ async function processTracking(params) {
       console.log('Processing conversion');
 
       // Get landing page ID first
-      const pageResponse = await fetch(`${apiUrl}/rest/v1/rpc/get_landing_page_by_tracking_code`, {
+      const pageResponse = await supabaseFetch(`${apiUrl}/rest/v1/rpc/get_landing_page_by_tracking_code`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -120,7 +124,7 @@ async function processTracking(params) {
       if (pageResponse.ok) {
         const pages = await pageResponse.json();
         if (pages.length > 0) {
-          const conversionResponse = await fetch(`${apiUrl}/rest/v1/rpc/create_conversion`, {
+          const conversionResponse = await supabaseFetch(`${apiUrl}/rest/v1/rpc/create_conversion`, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -193,7 +197,7 @@ async function createCanonicalBehaviorEvent(params, apiUrl, apiKey) {
   };
 
   try {
-    const response = await fetch(
+    const response = await supabaseFetch(
       `${apiUrl}/rest/v1/rpc/public_create_tracking_behavior_event`,
       {
         method: 'POST',
@@ -315,7 +319,7 @@ async function createCanonicalVisit(params, apiUrl, apiKey) {
   };
 
   try {
-    const response = await fetch(`${apiUrl}/rest/v1/rpc/public_create_tracking_visit`, {
+    const response = await supabaseFetch(`${apiUrl}/rest/v1/rpc/public_create_tracking_visit`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

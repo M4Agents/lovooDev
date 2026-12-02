@@ -11,7 +11,7 @@
 //   - Bucket permanece privado
 // =====================================================
 
-import { createClient }    from '@supabase/supabase-js'
+import { createClient } from '../lib/supabaseClient.js'
 import { getSupabaseAdmin } from '../lib/automation/supabaseAdmin.js'
 
 export default async function handler(req, res) {

@@ -9,7 +9,7 @@
 // PAGINAÇÃO    : has_more (sem COUNT(*) por página); ORDER BY created_at DESC, id DESC
 // =============================================================================
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://etzdsywunlpbgxkphuil.supabase.co';
 const ANON_KEY     = process.env.VITE_SUPABASE_ANON_KEY

@@ -512,7 +512,7 @@ export default async function handler(req, res) {
 
     // ── 5. Clientes Supabase — fail-fast se env var ausente ───────────────────
     // Sem fallback hardcoded: ausência de env var falha explicitamente com 500
-    const { createClient } = await import('@supabase/supabase-js');
+    const { createClient } = await import('./lib/supabaseClient.js');
     const supabaseUrl = process.env.SUPABASE_URL
                      || process.env.NEXT_PUBLIC_SUPABASE_URL
                      || process.env.VITE_SUPABASE_URL;

@@ -23,6 +23,7 @@
 //   - Validação de downgrade via uso atual
 // =============================================================================
 
+import { createClient } from '../lib/supabaseClient.js'
 import { resolveCreditsContext } from '../lib/credits/authContext.js'
 import { getPlanLimits }         from '../lib/plans/limitChecker.js'
 
@@ -142,7 +143,7 @@ export default async function handler(req, res) {
     // ── 6. Obter usuário autenticado ─────────────────────────────────────────
     const authHeader = req.headers.authorization ?? ''
     const token      = authHeader.slice(7)
-    const userClient = require('@supabase/supabase-js').createClient(
+    const userClient = createClient(
       process.env.VITE_SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL ?? '',
       process.env.VITE_SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '',
       { global: { headers: { Authorization: `Bearer ${token}` } } }

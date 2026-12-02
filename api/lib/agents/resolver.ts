@@ -8,7 +8,7 @@
 // Nunca importar no frontend — server-side exclusivo.
 // =====================================================
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../supabaseClient.js'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { VALID_USE_IDS } from './uses.js'
 

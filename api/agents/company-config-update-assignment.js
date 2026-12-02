@@ -9,7 +9,7 @@
 // SEGURANÇA: whitelist explícita de campos — extras são ignorados.
 // =============================================================================
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 import { validateOperatingSchedule } from '../lib/agents/scheduleValidator.js';
 
 const SUPABASE_URL     = 'https://etzdsywunlpbgxkphuil.supabase.co';

@@ -13,7 +13,7 @@
 // Sem AutomationEngine — escopo mínimo intencional.
 // =====================================================
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../lib/supabaseClient.js'
 // @ts-ignore — arquivo JS ESM em api/lib/automation
 import { matchesTriggerConditions } from '../lib/automation/triggerEvaluator.js'
 // @ts-ignore — arquivo JS ESM em api/lib/automation

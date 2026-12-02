@@ -13,8 +13,7 @@
 //   limit          — valor do limite atual (200)
 // =====================================================
 
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../../lib/supabaseClient.js'
 const SUPABASE_URL         = process.env.VITE_SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL ?? 'https://etzdsywunlpbgxkphuil.supabase.co'
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY
 const MAX_OPPORTUNITIES    = 200

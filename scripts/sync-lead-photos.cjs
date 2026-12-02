@@ -13,14 +13,16 @@
  */
 
 const { createClient } = require('@supabase/supabase-js');
+const { withSupabaseKeyFetch } = require('../api/lib/supabaseKeyFetch.cjs');
 const fetch = require('node-fetch');
 
 // Configuração Supabase
 const SUPABASE_URL = 'https://etzdsywunlpbgxkphuil.supabase.co';
 // Usar SERVICE_ROLE_KEY para bypass do RLS e acesso completo aos dados
-const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV0emRzeXd1bmxwYmd4a3BodWlsIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc0ODE5MjMwMywiZXhwIjoyMDYzNzY4MzAzfQ.tT3zHJXOb_2lhAnii_wKQKdBvOlPbxYJQPWKGUQEKPo';
+const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
+if (!SUPABASE_SERVICE_KEY) throw new Error('SUPABASE_SERVICE_ROLE_KEY ausente');
+const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY, withSupabaseKeyFetch());
 
 // Estatísticas
 const stats = {

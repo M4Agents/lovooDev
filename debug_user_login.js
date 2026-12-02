@@ -1,11 +1,12 @@
 // Script para verificar problema de login do usuário
 // User ID: aba8bb6e-6381-4d6e-a27c-5764cbfce7
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from './api/lib/supabaseClient.js';
+import { serviceSupabaseKey } from './api/lib/supabaseEnv.js';
 
 const supabase = createClient(
   'https://etzdsywunlpbgxkphuil.supabase.co',
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV0emRzeXd1bmxwYmd4a3BodWlsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDgxOTIzMDMsImV4cCI6MjA2Mzc2ODMwM30.Y_h7mr36VPO1yX_rYB4IvY2C3oFodQsl-ncr0_kVO8E'
+  serviceSupabaseKey()
 );
 
 async function debugUserLogin() {

@@ -4,8 +4,7 @@
 // Endpoint para obter contadores de mídia por tipo
 // Implementação inicial cautelosa
 
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../../../lib/supabaseClient.js'
 // =====================================================
 // CONFIGURAÇÃO SUPABASE
 // =====================================================

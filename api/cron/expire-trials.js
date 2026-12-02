@@ -26,8 +26,7 @@
 // =============================================================================
 
 import { cronGuard }           from '../lib/cronGuard.js';
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../lib/supabaseClient.js'
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function getServiceSupabase() {

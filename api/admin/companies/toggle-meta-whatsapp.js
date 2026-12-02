@@ -48,8 +48,7 @@
 //   - UPDATE altera EXCLUSIVAMENTE meta_whatsapp_enabled + updated_at.
 // =============================================================================
 
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../../lib/supabaseClient.js'
 // ── Configuração ──────────────────────────────────────────────────────────────
 
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL ?? ''

@@ -155,7 +155,7 @@ async function fetchContactNameFromUazapi({ token, instanceName, phoneNumber }) 
 
 async function processMessage(payload) {
   try {
-    const { createClient } = await import('@supabase/supabase-js');
+    const { createClient } = await import('../../lib/supabaseClient.js');
     
     if (!process.env.VITE_SUPABASE_URL || !process.env.VITE_SUPABASE_ANON_KEY) {
       throw new Error('Missing Supabase environment variables');

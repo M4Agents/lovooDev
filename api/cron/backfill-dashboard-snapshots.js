@@ -33,8 +33,7 @@
 // =============================================================================
 
 import { cronGuard }           from '../lib/cronGuard.js';
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../lib/supabaseClient.js'
 const COMPANY_BATCH = 5     // empresas por sub-batch
 const BATCH_DELAY   = 200   // ms entre sub-batches
 const TIMEOUT_MS    = 55_000 // 55s — safety margin (limite Vercel: 60s hobby / 300s pro)

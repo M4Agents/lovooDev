@@ -33,7 +33,7 @@
 //   { success: false, error }
 // =============================================================================
 
-import { createClient }                       from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 import { getOpenAIClient }                    from '../lib/openai/client.js';
 import { fetchParentOpenAISettingsForSystem } from '../lib/openai/settingsDb.js';
 import { buildPromptFromConfig }              from '../lib/agents/promptTemplate.js';

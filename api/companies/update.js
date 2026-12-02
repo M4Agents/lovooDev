@@ -3,7 +3,7 @@
 // Autorização: admin da própria empresa OU super_admin/system_admin da empresa pai.
 // Operação final: service_role (apenas após validação completa).
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/supabaseClient.js';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://etzdsywunlpbgxkphuil.supabase.co';
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;

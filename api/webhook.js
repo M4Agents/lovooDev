@@ -12,7 +12,10 @@ export default async function handler(req, res) {
   }
   
   const apiUrl = 'https://etzdsywunlpbgxkphuil.supabase.co';
-  const apiKey = process.env.SUPABASE_SERVICE_ROLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV0emRzeXd1bmxwYmd4a3BodWlsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDgxOTIzMDMsImV4cCI6MjA2Mzc2ODMwM30.Y_h7mr36VPO1yX_rYB4IvY2C3oFodQsl-ncr0_kVO8E';
+  const apiKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!apiKey) {
+    return res.status(500).json({ success: false, error: 'Configuração ausente' });
+  }
   
   try {
     let data;

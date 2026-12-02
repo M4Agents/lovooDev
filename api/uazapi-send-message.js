@@ -5,7 +5,8 @@
 // Segue o mesmo padrão do webhook de recebimento
 // Mantém 100% de integridade do sistema existente
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from './lib/supabaseClient.js';
+import { publicSupabaseKey } from './lib/supabaseEnv.js';
 import { isRestrictionError, recordRestriction } from './lib/uazapi/restrictions.js';
 import { canonicalizeBrMobilePhone } from './lib/phone/canonicalizeBrMobile.js';
 import { isPlaceholderName } from './lib/webhook/contactNameResolver.js';
@@ -15,7 +16,7 @@ import { refreshPlaceholderLeadNameAfterSend } from './lib/webhook/leadNameRefre
 // CONFIGURAÇÕES SUPABASE
 // =====================================================
 const supabaseUrl = 'https://etzdsywunlpbgxkphuil.supabase.co';
-const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV0emRzeXd1bmxwYmd4a3BodWlsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDgxOTIzMDMsImV4cCI6MjA2Mzc2ODMwM30.Y_h7mr36VPO1yX_rYB4IvY2C3oFodQsl-ncr0_kVO8E';
+const supabaseKey = publicSupabaseKey();
 
 const supabase = createClient(supabaseUrl, supabaseKey);
 

@@ -30,8 +30,7 @@
 // =============================================================================
 
 import { cronGuard }           from '../lib/cronGuard.js';
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../lib/supabaseClient.js'
 const BATCH_LIMIT = 100
 
 function getServiceSupabase() {

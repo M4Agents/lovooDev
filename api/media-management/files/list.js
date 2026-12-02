@@ -3,7 +3,7 @@
 // =====================================================
 // API para listar arquivos de uma pasta
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from '../../lib/supabaseClient.js'
 
 // Configuração do Supabase
 const supabaseUrl = process.env.VITE_SUPABASE_URL

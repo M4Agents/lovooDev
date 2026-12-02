@@ -42,7 +42,7 @@
 //   - Nenhuma lógica de extensão está no frontend
 // =============================================================================
 
-import { createClient }      from '@supabase/supabase-js'
+import { createClient } from '../../lib/supabaseClient.js'
 import { getServiceSupabase } from '../../lib/credits/authContext.js'
 
 const SUPABASE_URL     = process.env.VITE_SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL ?? ''

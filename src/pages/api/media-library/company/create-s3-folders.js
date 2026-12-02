@@ -4,8 +4,7 @@
 // Endpoint para criar estrutura física real no S3
 // Criado: 10/01/2026 10:05 - Implementação segura
 
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../../../../../api/lib/supabaseClient.js'
 // =====================================================
 // CONFIGURAÇÃO SUPABASE
 // =====================================================

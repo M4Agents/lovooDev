@@ -39,7 +39,7 @@
 //   company_id revalidado em cada etapa. Nunca confia apenas no ContextBuilderOutput.
 // =============================================================================
 
-import { createClient }           from '@supabase/supabase-js'
+import { createClient } from '../supabaseClient.js'
 import { runAgentWithConfig }     from './runner.js'
 import { buildPromptFromConfig }  from './promptTemplate.js'
 import { routeInstagramAgent }    from './instagramAgentRouter.js'

@@ -12,8 +12,7 @@
 // Nunca importar no frontend.
 // =============================================================================
 
-import { createClient } from '@supabase/supabase-js'
-
+import { createClient } from '../supabaseClient.js'
 // ── Constantes ────────────────────────────────────────────────────────────────
 
 const NOTIFICATIONS_PROVIDER = 'notifications'
