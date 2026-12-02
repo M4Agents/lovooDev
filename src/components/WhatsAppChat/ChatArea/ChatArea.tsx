@@ -1055,22 +1055,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     void acceptDroppedTransfer(e.dataTransfer)
   }
 
-  const acceptRef = useRef(acceptDroppedTransfer)
-  acceptRef.current = acceptDroppedTransfer
-  const clearDropRef = useRef(closePreviewModal)
-  clearDropRef.current = closePreviewModal
-  useEffect(() => {
-    if (!dropBridgeRef) return
-    const bridge: ChatDropBridge = {
-      acceptTransfer: (dataTransfer) => { void acceptRef.current(dataTransfer) },
-      clearPending: () => clearDropRef.current(),
-    }
-    dropBridgeRef.current = bridge
-    return () => {
-      if (dropBridgeRef.current === bridge) dropBridgeRef.current = null
-    }
-  }, [dropBridgeRef])
-
   // =====================================================
   // MODAL DE PREVIEW - COMO WHATSAPP WEB
   // =====================================================
@@ -1093,6 +1077,22 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     }
     setPreviewFile(null)
   }
+
+  const acceptRef = useRef(acceptDroppedTransfer)
+  acceptRef.current = acceptDroppedTransfer
+  const clearDropRef = useRef(closePreviewModal)
+  clearDropRef.current = closePreviewModal
+  useEffect(() => {
+    if (!dropBridgeRef) return
+    const bridge: ChatDropBridge = {
+      acceptTransfer: (dataTransfer) => { void acceptRef.current(dataTransfer) },
+      clearPending: () => clearDropRef.current(),
+    }
+    dropBridgeRef.current = bridge
+    return () => {
+      if (dropBridgeRef.current === bridge) dropBridgeRef.current = null
+    }
+  }, [dropBridgeRef])
 
   useEffect(() => {
     setShowPreviewModal(false)
