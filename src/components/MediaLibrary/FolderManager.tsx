@@ -6,6 +6,7 @@
 import React, { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { mediaManagement, MediaFolder } from '../../services/mediaManagement'
+import { useAccessControl } from '../../hooks/useAccessControl'
 import {
   Folder,
   X,
@@ -47,6 +48,7 @@ export const FolderManager: React.FC<FolderManagerProps> = ({
   const [error, setError] = useState<string | null>(null)
 
   const isEditing = !!editFolder
+  const { canDeleteCompanyFolder } = useAccessControl()
   const title = isEditing ? t('folderManager.titleEdit') : t('folderManager.titleNew')
 
   // =====================================================
@@ -244,7 +246,7 @@ export const FolderManager: React.FC<FolderManagerProps> = ({
         <div className="flex items-center justify-between p-6 border-t border-gray-200 bg-gray-50">
           {/* Botão de excluir (apenas para edição) */}
           <div>
-            {isEditing && (
+            {isEditing && canDeleteCompanyFolder && (
               <button
                 type="button"
                 onClick={handleDelete}

@@ -5,72 +5,14 @@
 // CRUD completo com estrutura hierárquica
 // Atualizado: 29/12/2025 - Forçar redeploy para resolver cache Vercel
 
-import { createClient } from '../../lib/supabaseClient.js'
-// =====================================================
-// CONFIGURAÇÃO SUPABASE
-// =====================================================
+import { assertMediaLibraryAccess, assertMediaLibraryDelete } from '../../media-management/lib/mediaAccess.js'
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-
-// Validação robusta para prevenir falhas silenciosas
-if (!supabaseUrl || !supabaseServiceKey) {
-  console.error('❌ Supabase configuration missing:', { 
-    hasUrl: !!supabaseUrl, 
-    hasKey: !!supabaseServiceKey 
-  })
-}
-
-// Inicialização segura com fallback
-let supabase = null
-try {
-  if (supabaseUrl && supabaseServiceKey) {
-    supabase = createClient(supabaseUrl, supabaseServiceKey)
-  }
-} catch (initError) {
-  console.error('❌ Erro ao inicializar Supabase:', initError)
-}
-
-// =====================================================
-// HELPER: GERAR PASTAS PADRÃO
-// =====================================================
-
-const generateDefaultFolders = (companyId) => {
-  return [
-    {
-      company_id: companyId,
-      name: 'Marketing',
-      path: '/marketing',
-      parent_path: null,
-      icon: '📢',
-      description: 'Materiais de marketing e campanhas'
-    },
-    {
-      company_id: companyId,
-      name: 'Produtos',
-      path: '/produtos',
-      parent_path: null,
-      icon: '📦',
-      description: 'Imagens e documentos de produtos'
-    },
-    {
-      company_id: companyId,
-      name: 'Documentos',
-      path: '/documentos',
-      parent_path: null,
-      icon: '📄',
-      description: 'Documentos gerais da empresa'
-    },
-    {
-      company_id: companyId,
-      name: 'Templates',
-      path: '/templates',
-      parent_path: null,
-      icon: '📋',
-      description: 'Templates e modelos reutilizáveis'
-    }
-  ]
-}
+const generateDefaultFolders = (companyId) => ([
+  { company_id: companyId, name: 'Marketing', path: '/marketing', parent_path: null, icon: '📢', description: 'Materiais de marketing e campanhas', is_system_folder: false },
+  { company_id: companyId, name: 'Produtos', path: '/produtos', parent_path: null, icon: '📦', description: 'Imagens e documentos de produtos', is_system_folder: false },
+  { company_id: companyId, name: 'Documentos', path: '/documentos', parent_path: null, icon: '📄', description: 'Documentos gerais da empresa', is_system_folder: false },
+  { company_id: companyId, name: 'Templates', path: '/templates', parent_path: null, icon: '📋', description: 'Templates e modelos reutilizáveis', is_system_folder: false },
+])
 
 // =====================================================
 // HELPER: CALCULAR PATH A PARTIR DO PARENT_PATH
@@ -88,7 +30,7 @@ const buildFolderPath = (parentPath, folderName) => {
 // HELPER: BUSCAR PASTA PAI E RETORNAR PARENT_PATH
 // =====================================================
 
-const resolveParentPath = async (parentId, companyId) => {
+const resolveParentPath = async (supabase, parentId, companyId) => {
   if (!parentId) return null
 
   const { data: parentFolder, error } = await supabase
@@ -115,24 +57,23 @@ export default async function handler(req, res) {
   console.log(`📡 Método: ${req.method} - Company: ${req.query.company_id}`)
   
   try {
-    // Validação de inicialização do Supabase
-    if (!supabase) {
-      console.error('❌ Supabase não inicializado - verificar variáveis de ambiente')
-      return res.status(500).json({
-        error: 'Configuração inválida',
-        message: 'Serviço temporariamente indisponível - configuração ausente'
-      })
-    }
+    let { company_id } = req.query
 
-    const { company_id } = req.query
-
-    // Validação básica
     if (!company_id) {
       return res.status(400).json({
         error: 'Company ID obrigatório',
         message: 'Parâmetro company_id é necessário'
       })
     }
+
+    const access = req.method === 'DELETE'
+      ? await assertMediaLibraryDelete(req, company_id)
+      : await assertMediaLibraryAccess(req, company_id)
+    if (!access.ok) {
+      return res.status(access.status).json({ error: access.error })
+    }
+    company_id = access.companyId
+    const supabase = access.supabase
 
     // =====================================================
     // GET: LISTAR PASTAS
@@ -158,24 +99,27 @@ export default async function handler(req, res) {
 
         folders = data || []
 
-        // Se não há pastas, criar as padrão
         if (folders.length === 0) {
-          console.log('📁 Criando pastas padrão para empresa')
-          const defaultFolders = generateDefaultFolders(company_id)
-          
           const { data: insertedFolders, error: insertError } = await supabase
             .from('company_folders')
-            .insert(defaultFolders)
+            .insert(generateDefaultFolders(company_id))
             .select()
-
-          if (!insertError && insertedFolders) {
-            folders = insertedFolders
+          if (insertError) {
+            console.error('❌ Erro ao criar pastas padrão:', insertError)
+            return res.status(500).json({
+              error: 'Falha ao preparar pastas',
+              message: 'Não foi possível criar as pastas padrão'
+            })
           }
+          folders = insertedFolders || []
         }
 
       } catch (dbError) {
-        console.log('⚠️ Erro ao acessar banco, retornando lista vazia:', dbError.message)
-        folders = []
+        console.error('❌ Erro ao consultar pastas:', dbError)
+        return res.status(500).json({
+          error: 'Falha ao consultar pastas',
+          message: 'Não foi possível carregar as pastas'
+        })
       }
 
       return res.status(200).json({
@@ -206,7 +150,7 @@ export default async function handler(req, res) {
 
       try {
         // Resolver parent_path a partir do parent_id (se informado)
-        const parentPath = await resolveParentPath(parent_id, company_id)
+        const parentPath = await resolveParentPath(supabase, parent_id, company_id)
 
         // Calcular path da nova pasta
         const path = buildFolderPath(parentPath, name.trim())
@@ -358,17 +302,23 @@ export default async function handler(req, res) {
           .eq('id', folder_id)
           .eq('company_id', company_id)
           .select()
-          .single()
 
         if (error) {
           throw error
         }
 
-        console.log('✅ Pasta editada com sucesso:', data.name, 'Path:', data.path)
+        if (!data || data.length !== 1) {
+          return res.status(409).json({
+            error: 'Pasta não atualizada',
+            message: 'A pasta não foi alterada'
+          })
+        }
+
+        console.log('✅ Pasta editada com sucesso:', data[0].name, 'Path:', data[0].path)
 
         return res.status(200).json({
           success: true,
-          data: data,
+          data: data[0],
           message: 'Pasta editada com sucesso'
         })
 
@@ -411,6 +361,13 @@ export default async function handler(req, res) {
           return res.status(404).json({
             error: 'Pasta não encontrada',
             message: 'Pasta não existe ou não pertence a esta empresa'
+          })
+        }
+
+        if (existingFolder.is_system_folder) {
+          return res.status(403).json({
+            error: 'Pasta protegida',
+            message: 'Esta pasta é gerenciada pelo sistema e não pode ser excluída.'
           })
         }
 
@@ -478,14 +435,22 @@ export default async function handler(req, res) {
         }
 
         // Pasta está vazia, pode excluir
-        const { error: deleteError } = await supabase
+        const { data: deleted, error: deleteError } = await supabase
           .from('company_folders')
           .delete()
           .eq('id', folder_id)
           .eq('company_id', company_id)
+          .select('id')
 
         if (deleteError) {
           throw deleteError
+        }
+
+        if (!deleted || deleted.length !== 1) {
+          return res.status(409).json({
+            error: 'Pasta não excluída',
+            message: 'A pasta não foi excluída'
+          })
         }
 
         console.log('✅ Pasta excluída com sucesso:', existingFolder.name)

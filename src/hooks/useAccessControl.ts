@@ -52,6 +52,15 @@ export function useAccessControl() {
   const hasPlatformElevatedRole =
     userRoles.some(r => r.role === 'super_admin' || r.role === 'system_admin')
 
+  // Exclusão de pasta. O backend permanece a autoridade.
+  // admin na empresa atual; super_admin e system_admin no escopo elevado.
+  const canDeleteCompanyFolder =
+    currentRole === 'admin' ||
+    currentRole === 'super_admin' ||
+    currentRole === 'system_admin' ||
+    isImpersonating ||
+    hasPlatformElevatedRole
+
   // ── Navegação / páginas SaaS ───────────────────────────────
   // super_admin e system_admin acessam a gestão de empresas (Governância Lovoo).
   // Apenas super_admin acessa planos e analytics SaaS.
@@ -404,6 +413,7 @@ export function useAccessControl() {
     isPartner,
     isMaster,
     hasPlatformElevatedRole,
+    canDeleteCompanyFolder,
     isImpersonating,
 
     // Navegação / páginas SaaS

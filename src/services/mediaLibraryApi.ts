@@ -4,6 +4,20 @@
 // Serviço para integração com APIs da biblioteca de mídia
 // Implementação cautelosa com fallbacks
 
+import { supabase } from '../lib/supabase'
+
+async function mediaLibraryHeaders(): Promise<Record<string, string>> {
+  const { data: { session } } = await supabase.auth.getSession()
+  const token = session?.access_token
+  if (!token) {
+    throw new Error('Sessão necessária')
+  }
+  return {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${token}`,
+  }
+}
+
 // =====================================================
 // INTERFACES
 // =====================================================
@@ -301,9 +315,7 @@ class MediaLibraryApiService {
         `${this.baseUrl}/company/folders?company_id=${companyId}&t=${Date.now()}`,
         {
           method: 'GET',
-          headers: {
-            'Content-Type': 'application/json'
-          }
+          headers: await mediaLibraryHeaders()
         }
       )
 
@@ -322,9 +334,7 @@ class MediaLibraryApiService {
 
     } catch (error) {
       console.error('❌ Erro ao buscar pastas:', error)
-      
-      // Retornar lista vazia em vez de dados mock
-      return []
+      throw error
     }
   }
 
@@ -347,9 +357,7 @@ class MediaLibraryApiService {
         `${this.baseUrl}/company/folders?company_id=${companyId}&t=${Date.now()}`,
         {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json'
-          },
+          headers: await mediaLibraryHeaders(),
           body: JSON.stringify(folderData)
         }
       )
@@ -392,9 +400,7 @@ class MediaLibraryApiService {
         `${this.baseUrl}/company/folders?company_id=${companyId}&t=${Date.now()}`,
         {
           method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json'
-          },
+          headers: await mediaLibraryHeaders(),
           body: JSON.stringify({
             folder_id: folderId,
             ...folderData
@@ -436,9 +442,7 @@ class MediaLibraryApiService {
         `${this.baseUrl}/company/folders?company_id=${companyId}&t=${Date.now()}`,
         {
           method: 'DELETE',
-          headers: {
-            'Content-Type': 'application/json'
-          },
+          headers: await mediaLibraryHeaders(),
           body: JSON.stringify({
             folder_id: folderId
           })

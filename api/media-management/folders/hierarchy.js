@@ -3,16 +3,7 @@
 // =====================================================
 // API para listar pastas com hierarquia
 
-import { createClient } from '../../lib/supabaseClient.js'
-// Configuração do Supabase
-const supabaseUrl = process.env.VITE_SUPABASE_URL
-const supabaseServiceKey = process.env.VITE_SUPABASE_ANON_KEY
-
-if (!supabaseUrl || !supabaseServiceKey) {
-  console.error('❌ Supabase configuration missing')
-}
-
-const supabase = createClient(supabaseUrl, supabaseServiceKey)
+import { assertMediaLibraryAccess } from '../lib/mediaAccess.js'
 
 export default async function handler(req, res) {
   // Apenas GET permitido
@@ -34,13 +25,17 @@ export default async function handler(req, res) {
       })
     }
 
-    console.log('📁 Buscando hierarquia de pastas para empresa:', company_id)
+    const access = await assertMediaLibraryAccess(req, company_id)
+    if (!access.ok) {
+      return res.status(access.status).json({ error: access.error })
+    }
 
-    // Buscar todas as pastas da empresa
-    const { data, error } = await supabase
+    console.log('📁 Buscando hierarquia de pastas para empresa:', access.companyId)
+
+    const { data, error } = await access.supabase
       .from('company_folders')
       .select('*')
-      .eq('company_id', company_id)
+      .eq('company_id', access.companyId)
       .order('name')
 
     if (error) {

@@ -10,7 +10,7 @@ import { Upload } from 'lucide-react'
 import { DirectS3Upload } from '../../MediaLibrary/DirectS3Upload'
 import { FolderSelector } from '../../MediaLibrary/FolderSelector'
 import { FileGridSimple } from '../../MediaLibrary/FileGridSimple'
-import { mediaManagement } from '../../../services/mediaManagement'
+import { mediaLibraryAuthHeaders, mediaManagement } from '../../../services/mediaManagement'
 
 interface Folder {
   id: string
@@ -57,6 +57,8 @@ export default function FileAttachmentForm({ config, onChange, companyId }: File
   const [caption, setCaption] = useState(config.caption || '')
   const [loadingFolders, setLoadingFolders] = useState(false)
   const [loadingFiles, setLoadingFiles] = useState(false)
+  const [libraryError, setLibraryError] = useState<string | null>(null)
+  const [foldersError, setFoldersError] = useState<string | null>(null)
 
   // Buscar pastas ao montar
   useEffect(() => {
@@ -80,10 +82,12 @@ export default function FileAttachmentForm({ config, onChange, companyId }: File
   const fetchFolders = async () => {
     try {
       setLoadingFolders(true)
+      setFoldersError(null)
       const foldersList = await mediaManagement.getFoldersHierarchy(companyId)
       setFolders(foldersList)
     } catch (error) {
       console.error('Erro ao buscar pastas:', error)
+      setFoldersError(error instanceof Error ? error.message : 'Falha ao consultar pastas')
     } finally {
       setLoadingFolders(false)
     }
@@ -92,17 +96,18 @@ export default function FileAttachmentForm({ config, onChange, companyId }: File
   const fetchFolderFiles = async () => {
     try {
       setLoadingFiles(true)
+      setLibraryError(null)
       console.log('📁 Buscando arquivos da pasta:', selectedFolderId)
       
       // ✅ USAR FETCH DIRETO (mesma abordagem do BibliotecaV2)
       const response = await fetch(
-        `/api/media-management/files/list?company_id=${companyId}&folder_id=${selectedFolderId}`
+        `/api/media-management/files/list?company_id=${companyId}&folder_id=${selectedFolderId}`,
+        { headers: await mediaLibraryAuthHeaders() }
       )
       
       if (!response.ok) {
         console.error('❌ Erro na API:', response.status)
-        setLibraryFiles([])
-        return
+        throw new Error(`Falha ao consultar arquivos (${response.status})`)
       }
       
       const data = await response.json()
@@ -132,7 +137,7 @@ export default function FileAttachmentForm({ config, onChange, companyId }: File
       setLibraryFiles(filteredFiles)
     } catch (error) {
       console.error('❌ Erro ao buscar arquivos:', error)
-      setLibraryFiles([])
+      setLibraryError(error instanceof Error ? error.message : 'Falha ao consultar arquivos')
     } finally {
       setLoadingFiles(false)
     }
@@ -227,6 +232,8 @@ export default function FileAttachmentForm({ config, onChange, companyId }: File
         </label>
         {loadingFolders ? (
           <div className="text-center py-4 text-gray-500">Carregando pastas...</div>
+        ) : foldersError ? (
+          <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{foldersError}</div>
         ) : (
           <FolderSelector
             folders={folders}
@@ -264,6 +271,8 @@ export default function FileAttachmentForm({ config, onChange, companyId }: File
             </div>
           ) : loadingFiles ? (
             <div className="text-center py-8 text-gray-500">Carregando arquivos...</div>
+          ) : libraryError ? (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{libraryError}</div>
           ) : (
             <FileGridSimple
               files={libraryFiles}
