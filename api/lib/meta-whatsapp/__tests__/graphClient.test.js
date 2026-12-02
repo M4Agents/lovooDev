@@ -1044,6 +1044,13 @@ describe('sendTextMessage', () => {
     expect(result).toEqual({ messageId: FAKE_WAMID });
   });
 
+  it('TC-M01c: envio de texto permanece no prazo de 10s', async () => {
+    fetch.mockResolvedValue(makeSendOkResponse());
+    const delays = captureTimeoutDelays();
+    await sendTextMessage(FAKE_TOKEN, FAKE_PHONE_NUMBER_ID, FAKE_TO, FAKE_TEXT);
+    expect(delays).toEqual([10_000]);
+  });
+
   it('TC-M01b: retorna somente { messageId } — sem token, to, text ou payload bruto', async () => {
     fetch.mockResolvedValue(makeSendOkResponse());
     const result = await sendTextMessage(FAKE_TOKEN, FAKE_PHONE_NUMBER_ID, FAKE_TO, FAKE_TEXT);
@@ -1706,6 +1713,13 @@ describe('registerPhoneNumber', () => {
     expect(result).toEqual({ ok: true });
   });
 
+  it('TC-R01b: register usa 30s', async () => {
+    fetch.mockResolvedValue(makeOkResponse({ success: true }));
+    const delays = captureTimeoutDelays();
+    await registerPhoneNumber(FAKE_TOKEN, FAKE_PHONE_NUMBER_ID_REG, FAKE_PIN);
+    expect(delays).toEqual([30_000]);
+  });
+
   it('TC-R02: 200 com body vazio (JSON parse falha) → { ok: true } — aceita 201 empty', async () => {
     fetch.mockResolvedValue(makeJsonErrorResponse()); // json() rejeita
     // makeJsonErrorResponse usa ok:true, então JSON parse error em 2xx → { ok: true }
@@ -1939,6 +1953,13 @@ describe('setTwoStepVerificationPin', () => {
     fetch.mockResolvedValue(makeOkResponse({ success: true }));
     const result = await setTwoStepVerificationPin(FAKE_TOKEN_SP, FAKE_PHONE_ID_SP, FAKE_PIN_SP);
     expect(result).toEqual({ ok: true });
+  });
+
+  it('SP-18b: set-pin usa 30s', async () => {
+    fetch.mockResolvedValue(makeOkResponse({ success: true }));
+    const delays = captureTimeoutDelays();
+    await setTwoStepVerificationPin(FAKE_TOKEN_SP, FAKE_PHONE_ID_SP, FAKE_PIN_SP);
+    expect(delays).toEqual([30_000]);
   });
 
   // ── Construção de URL e request ─────────────────────────────────────────────
