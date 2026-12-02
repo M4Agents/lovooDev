@@ -2836,4 +2836,67 @@ describe('POST /api/whatsapp/meta/onboarding/complete', () => {
     });
   });
 
+  describe('RENEW: Embedded Signup substitui a credencial da instância existente', () => {
+    it('grava só o ciphertext na mesma empresa e instância, sem PIN nem histórico', async () => {
+      setupHappyPath();
+      mockRegisterStoredMetaPhone.mockResolvedValue({
+        ok: false,
+        status: 409,
+        error: 'already_registered',
+      });
+
+      const res = makeRes();
+      await handler(makeReq(), res);
+
+      expect(res._status).toBe(200);
+      expect(res._body.instance.id).toBe(FAKE_INSTANCE_ID);
+      expect(mockSvc.rpc).toHaveBeenCalledOnce();
+      const [rpcName, rpcParams] = mockSvc.rpc.mock.calls[0];
+      expect(rpcName).toBe('rpc_connect_or_reuse_meta_whatsapp_connection');
+      expect(rpcParams.p_company_id).toBe(FAKE_COMPANY_ID);
+      expect(rpcParams.p_phone_number_id).toBe(FAKE_PHONE_ID);
+      expect(rpcParams.p_access_token_enc).toBe(FAKE_CIPHERTEXT);
+      expect(rpcParams.p_access_token_enc).not.toBe(FAKE_ACCESS_TOKEN);
+      expect(rpcParams).not.toHaveProperty('p_registration_pin_enc');
+      expect(mockSvc.from.mock.calls.map(([table]) => table))
+        .toEqual(['meta_whatsapp_onboarding']);
+    });
+
+    it('falha da RPC não conclui e não chama o registro', async () => {
+      setupHappyPath();
+      mockSvc.rpc.mockResolvedValue({
+        data: null,
+        error: { code: 'P0003', message: 'authorization_stale' },
+      });
+
+      const res = makeRes();
+      await handler(makeReq(), res);
+
+      expect(res._status).toBe(409);
+      expect(res._body).toEqual({ error: 'authorization_stale' });
+      expect(mockSvc.rpc).toHaveBeenCalledOnce();
+      expect(mockRegisterStoredMetaPhone).not.toHaveBeenCalled();
+      expect(mockSvc.from.mock.calls.map(([table]) => table))
+        .toEqual(['meta_whatsapp_onboarding']);
+    });
+
+    it('falha depois da credencial não dispara outro write na instância', async () => {
+      setupHappyPath();
+      mockRegisterStoredMetaPhone.mockResolvedValue({
+        ok: false,
+        status: 502,
+        error: 'registration_failed',
+      });
+
+      const res = makeRes();
+      await handler(makeReq(), res);
+
+      expect(res._status).toBe(502);
+      expect(res._body).toEqual({ error: 'registration_failed' });
+      expect(mockSvc.rpc).toHaveBeenCalledOnce();
+      expect(mockSvc.from.mock.calls.map(([table]) => table))
+        .toEqual(['meta_whatsapp_onboarding']);
+    });
+  });
+
 }); // end outer describe
