@@ -19,6 +19,7 @@ import {
   resolveMetaText,
 } from './metaInterpolation.js'
 import * as customerServiceWindow from '../meta-whatsapp/customerServiceWindow.js'
+import { assertMetaProactiveConsent } from '../meta-whatsapp/leadWhatsAppConsent.js'
 
 const MAX_PAGES = 3
 
@@ -86,6 +87,28 @@ async function assertTemplatePolicy(supabase, context, instance, conversation, p
   throw fail('customer_service_window_unproven')
 }
 
+async function proactiveConsentRequired(supabase, context, instance, conversation, policy) {
+  if (policy === 'open') return false
+  if (policy === 'closed') return true
+  const loaded = await customerServiceWindow.loadLastInboundTimestamp(supabase, {
+    companyId: context.companyId,
+    instanceId: instance.id,
+    conversationId: conversation.id,
+  })
+  if (!loaded?.ok) return true
+  const window = customerServiceWindow.resolveCustomerServiceWindow({ lastInboundAt: loaded.lastInboundAt })
+  return window.state !== 'open'
+}
+
+async function assertProactiveSend(supabase, context, instance, conversation, to, policy) {
+  if (!(await proactiveConsentRequired(supabase, context, instance, conversation, policy))) return
+  await assertMetaProactiveConsent(supabase, {
+    companyId: context.companyId,
+    leadId: context.leadId || conversation.lead_id,
+    phone: to,
+  })
+}
+
 async function claim(supabase, context, nodeId) {
   const prior = context.variables?.meta_sends?.[nodeId]
   if (prior?.state === 'sent') return { duplicate: true, prior }
@@ -139,6 +162,7 @@ export async function sendMetaTemplateNode({ supabase, context, node, instance, 
   if (!hasMedia && config.headerMediaAssetId) throw fail('media_header_unexpected')
   const buttons = buildTemplateButtonsSnapshot({ analysis, parameterValues })
   await assertTemplatePolicy(supabase, context, instance, conversation, config.templateWindow)
+  await assertProactiveSend(supabase, context, instance, conversation, to, config.templateWindow)
 
   let asset = null
   if (hasMedia) {
@@ -153,6 +177,7 @@ export async function sendMetaTemplateNode({ supabase, context, node, instance, 
   const claimed = await claim(supabase, context, node.id)
   if (claimed.duplicate) return { sent: true, duplicate: true, messageId: claimed.prior.wamid }
   await assertTemplatePolicy(supabase, context, instance, conversation, config.templateWindow)
+  await assertProactiveSend(supabase, context, instance, conversation, to, config.templateWindow)
 
   let result
   try {
@@ -165,12 +190,14 @@ export async function sendMetaTemplateNode({ supabase, context, node, instance, 
       templateIdentity: { name: raw.name, language: raw.language },
       ...(headerMedia ? { headerMedia } : {}),
     })
+    await assertProactiveSend(supabase, context, instance, conversation, to, config.templateWindow)
     result = await sendTemplateMessage(token, instance.phone_number_id, to, {
       name: config.templateName,
       language: { code: config.templateLanguage },
       ...(components.length > 0 ? { components } : {}),
     })
   } catch (error) {
+    if (error?.code === 'meta_proactive_not_authorized' || error?.code === 'recipient_unavailable') throw error
     if (uncertain(error?.code)) throw fail('meta_send_uncertain')
     throw fail('meta_send_failed')
   }

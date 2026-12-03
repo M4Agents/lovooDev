@@ -236,19 +236,40 @@ export default async function handler(req, res) {
     return res.status(auth.status).json({ error: auth.error });
   }
 
+  let activeConversationId = conversationId;
   const rawLeadId = req.body?.lead_id;
-  if ((conversationId == null || conversationId === '') && rawLeadId != null) {
+  if ((activeConversationId == null || activeConversationId === '') && rawLeadId != null) {
     const leadId = Number(rawLeadId);
     if (!instanceId || !UUID_RE.test(instanceId) || !Number.isInteger(leadId) || leadId <= 0) {
       return res.status(400).json({ error: 'invalid_request' });
     }
-    const { assertProactiveMetaAuthorized, META_PROACTIVE_NOT_AUTHORIZED } = await import('../../../lib/meta-whatsapp/metaProactiveGate.js');
     try {
-      assertProactiveMetaAuthorized();
+      const { data: lead, error: leadError } = await svc
+        .from('leads')
+        .select('id, phone, phone_normalized')
+        .eq('id', leadId)
+        .eq('company_id', auth.companyId)
+        .maybeSingle();
+      if (leadError || !lead) return res.status(409).json({ error: 'recipient_unavailable' });
+      const { assertMetaProactiveConsent } = await import('../../../lib/meta-whatsapp/leadWhatsAppConsent.js');
+      const { ensureMetaOutboundConversation, normalizeLeadPhone } = await import('../../../lib/meta-whatsapp/ensureMetaOutboundConversation.js');
+      const phone = normalizeLeadPhone(lead.phone, lead.phone_normalized);
+      await assertMetaProactiveConsent(svc, { companyId: auth.companyId, leadId, phone });
+      const created = await ensureMetaOutboundConversation(svc, {
+        companyId: auth.companyId,
+        instanceId,
+        leadId,
+      });
+      activeConversationId = created.id;
     } catch (err) {
+      const code = err?.code || 'meta_proactive_not_authorized';
+      const messages = {
+        recipient_conflict: 'Este telefone já pertence a outro lead nesta conexão.',
+        meta_proactive_not_authorized: 'O envio proativo pela API Oficial está bloqueado. Não há autorização verificável de WhatsApp para este telefone.',
+      };
       return res.status(409).json({
-        error: err?.code || META_PROACTIVE_NOT_AUTHORIZED,
-        message: err?.message,
+        error: code,
+        message: messages[code] || err?.message || messages.meta_proactive_not_authorized,
       });
     }
   }
@@ -261,7 +282,7 @@ export default async function handler(req, res) {
   }
 
   // conversation_id: UUID obrigatório
-  if (!conversationId || !UUID_RE.test(conversationId)) {
+  if (!activeConversationId || !UUID_RE.test(activeConversationId)) {
     return res.status(400).json({ error: 'invalid_request' });
   }
 
@@ -340,7 +361,7 @@ export default async function handler(req, res) {
     svc,
     auth,
     scope.scope,
-    conversationId,
+    activeConversationId,
     instance.id,
   );
   if (!loaded.ok) {

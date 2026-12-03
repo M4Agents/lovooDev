@@ -209,6 +209,7 @@ function scopedDb({
   opportunityId = null,
   opportunityCompany = COMPANY,
   conversations = [],
+  consents = [],
 } = {}) {
   return {
     from(table) {
@@ -238,7 +239,9 @@ function scopedDb({
             return Promise.resolve({ data: row, error: null })
           }
           if (table === 'leads') {
-            const row = has('id', lead) && has('company_id', leadCompany) ? { id: lead } : null
+            const row = has('id', lead) && has('company_id', leadCompany)
+              ? { id: lead, phone: '5511999999999', phone_normalized: null }
+              : null
             return Promise.resolve({ data: row, error: null })
           }
           if (table === 'opportunities') {
@@ -252,7 +255,9 @@ function scopedDb({
           }
           return Promise.resolve({ data: null, error: null })
         },
-        then: (ok, fail) => Promise.resolve({ data: null, error: null }).then(ok, fail),
+        then: (ok, fail) => Promise.resolve(
+          table === 'lead_whatsapp_consents' ? { data: consents, error: null } : { data: null, error: null },
+        ).then(ok, fail),
       }
       return builder
     },
@@ -280,6 +285,7 @@ describe('gatilho independente da conexão do nó', () => {
     }), ctx, scopedDb({
       opportunityId: OPPORTUNITY,
       conversations: [onNode],
+      consents: [{ lead_id: LEAD, phone_digits: '5511999999999', status: 'granted', granted_at: '2026-01-01T00:00:00.000Z' }],
     }))
     expect(result.messageId).toBe('wamid.TPL')
     expect(sendTemplateMessage.mock.calls[0][2]).toBe('5511999999999')

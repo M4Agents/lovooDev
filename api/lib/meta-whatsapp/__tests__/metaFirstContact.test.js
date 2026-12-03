@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { assertProactiveMetaAuthorized } from '../metaProactiveGate.js'
+import { decideMetaProactiveConsent } from '../leadWhatsAppConsent.js'
 import { ensureMetaOutboundConversation, normalizeLeadPhone } from '../ensureMetaOutboundConversation.js'
 
 const COMPANY = '11111111-1111-4111-8111-111111111111'
@@ -54,8 +55,55 @@ describe('primeiro contato Meta', () => {
     expect(normalizeLeadPhone('abc', null)).toBeNull()
   })
 
-  it('bloqueia o envio proativo sem autorização verificável', () => {
-    expect(() => assertProactiveMetaAuthorized()).toThrow(/autorização verificável/)
+  it('exige consentimento do mesmo lead e do telefone atual', () => {
+    const phone = '5511999999999'
+    const granted = { lead_id: 10, phone_digits: phone, status: 'granted', granted_at: '2026-03-01T00:00:00.000Z' }
+    expect(decideMetaProactiveConsent({ leadId: 10, phone, rows: [granted] }).ok).toBe(true)
+    expect(decideMetaProactiveConsent({ leadId: 10, phone, rows: [] }).ok).toBe(false)
+    expect(decideMetaProactiveConsent({
+      leadId: 10,
+      phone,
+      rows: [{ ...granted, status: 'revoked', revoked_at: '2026-03-02T00:00:00.000Z' }],
+    }).ok).toBe(false)
+    expect(decideMetaProactiveConsent({ leadId: 11, phone, rows: [granted] }).ok).toBe(false)
+    expect(decideMetaProactiveConsent({
+      leadId: 10,
+      phone,
+      rows: [
+        { ...granted, status: 'revoked', revoked_at: '2026-03-02T00:00:00.000Z' },
+        { ...granted, granted_at: '2026-03-03T00:00:00.000Z' },
+      ],
+    }).ok).toBe(true)
+    expect(decideMetaProactiveConsent({
+      leadId: 10,
+      phone,
+      rows: [{ lead_id: 11, phone_digits: phone, status: 'revoked', revoked_at: '2026-03-04T00:00:00.000Z', granted_at: null }],
+    }).ok).toBe(false)
+    expect(decideMetaProactiveConsent({
+      leadId: 10,
+      phone,
+      rows: [
+        granted,
+        { lead_id: 11, phone_digits: phone, status: 'revoked', granted_at: granted.granted_at, revoked_at: granted.granted_at },
+      ],
+    }).ok).toBe(false)
+  })
+
+  it('isola a API Oficial e não altera a Uazapi', () => {
+    const sql = readFileSync(new URL('../../../../supabase/migrations/20261203190000_lead_whatsapp_consents.sql', import.meta.url), 'utf8')
+    const uazapi = readFileSync(new URL('../../automation/whatsappSender.js', import.meta.url), 'utf8')
+    const executor = readFileSync(new URL('../../automation/executor.js', import.meta.url), 'utf8')
+    expect(sql).toContain('auth_user_can_manage_meta_whatsapp_consent')
+    expect(sql).toContain('FORCE ROW LEVEL SECURITY')
+    expect(sql).not.toMatch(/FOR DELETE/)
+    expect(sql).toContain('REVOKE ALL ON TABLE public.lead_whatsapp_consents FROM PUBLIC, anon, authenticated')
+    expect(sql).toContain('ON DELETE SET NULL')
+    expect(sql).toContain('whatsapp_consent_delete_forbidden')
+    expect(sql).toContain('whatsapp_consent_immutable')
+    expect(sql).not.toContain('marketing_opt_in')
+    expect(uazapi).not.toContain('lead_whatsapp_consents')
+    expect(executor).not.toContain('leadWhatsAppConsent')
+    expect(executor).toContain("import('./whatsappSender.js')")
   })
 
   it('cria a conversa na chave da empresa, conexão e telefone', async () => {

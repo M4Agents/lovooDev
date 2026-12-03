@@ -4,7 +4,7 @@ import { metaWhatsAppApi } from '../../services/metaWhatsAppApi'
 import type { MetaWhatsAppInstance } from '../../types/meta-whatsapp'
 import type { MetaTemplateParameterValues, MetaWhatsAppTemplate } from '../../types/meta-whatsapp'
 
-const BLOCKED = 'O envio proativo pela API Oficial está bloqueado. Não há autorização verificável de WhatsApp para este telefone.'
+const BLOCKED = 'O primeiro contato pela API Oficial só sai com autorização explícita deste telefone. Sem essa autorização, o envio não é feito.'
 
 interface StartOfficialContactProps {
   companyId: string
@@ -53,6 +53,7 @@ export function StartOfficialContact({ companyId, leadId }: StartOfficialContact
         parameterValues,
         headerMediaAssetId: headerPickerId,
       })
+      setNotice('Template enviado pela API Oficial. A janela de 24 horas não foi aberta.')
     } catch (err) {
       setNotice(err instanceof Error && err.message ? err.message : BLOCKED)
     } finally {

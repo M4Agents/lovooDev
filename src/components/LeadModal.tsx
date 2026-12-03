@@ -31,6 +31,7 @@ import { Tag as TagType } from '../types/tags';
 import { tagsApi } from '../services/tagsApi';
 import { scheduleLeadWebhookDispatch } from '../services/leadWebhookDispatch';
 import { LeadEntriesSection }    from './LeadEntriesSection';
+import { LeadMetaConsentSection } from './LeadMetaConsentSection';
 import { NuvemshopLeadTab }      from './Nuvemshop/NuvemshopLeadTab';
 import { useAccessControl }      from '../hooks/useAccessControl';
 import { funnelApi }             from '../services/funnelApi';
@@ -1289,6 +1290,13 @@ export const LeadModal: React.FC<LeadModalProps> = ({
               <h3 className="text-lg font-medium text-gray-900 border-b border-gray-200 pb-2">
                 Informações do Lead
               </h3>
+              {activeLead?.id && company?.id && (
+                <LeadMetaConsentSection
+                  companyId={company.id}
+                  leadId={activeLead.id}
+                  phone={activeLead.phone || null}
+                />
+              )}
             
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">

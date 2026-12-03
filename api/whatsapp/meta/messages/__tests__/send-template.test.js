@@ -5440,9 +5440,23 @@ describe('POST /api/whatsapp/meta/messages/send-template — visibilidade por at
 });
 
 describe('primeiro contato sem conversa', () => {
-  it('recusa duas vezes sem consultar o banco nem a Graph', async () => {
+  it('recusa duas vezes sem criar conversa nem chamar a Graph', async () => {
     setupGuardOk();
-    mockSvc.from = vi.fn();
+    const inserts = [];
+    mockSvc.from = vi.fn((table) => {
+      const builder = {
+        select: () => builder,
+        eq: () => builder,
+        insert: (payload) => { inserts.push({ table, payload }); return builder },
+        maybeSingle: async () => (
+          table === 'leads'
+            ? { data: { id: 10, phone: '5511999999999', phone_normalized: null }, error: null }
+            : { data: null, error: null }
+        ),
+        then: (ok, fail) => Promise.resolve({ data: [], error: null }).then(ok, fail),
+      };
+      return builder;
+    });
     const body = {
       company_id: FAKE_COMPANY_ID,
       instance_id: FAKE_INSTANCE.id,
@@ -5459,7 +5473,7 @@ describe('primeiro contato sem conversa', () => {
     expect(first._body.error).toBe('meta_proactive_not_authorized');
     expect(first._body.message).toMatch(/autorização verificável/);
     expect(second._body).toEqual(first._body);
-    expect(mockSvc.from).not.toHaveBeenCalled();
+    expect(inserts).toEqual([]);
     expect(mockSendTemplateMessage).not.toHaveBeenCalled();
   });
 });

@@ -1060,7 +1060,7 @@ export const metaWhatsAppApi = {
     templateLanguage: string
     parameterValues: MetaTemplateParameterValues
     headerMediaAssetId?: string
-  }): Promise<never> {
+  }): Promise<{ ok: true; message_id: string }> {
     const headers = await getAuthHeaders()
     const res = await fetch('/api/whatsapp/meta/messages/send-template', {
       method: 'POST',
@@ -1075,8 +1075,11 @@ export const metaWhatsAppApi = {
         ...(input.headerMediaAssetId ? { header_media_asset_id: input.headerMediaAssetId } : {}),
       }),
     })
-    const data = await res.json().catch(() => ({}) as Record<string, unknown>) as { error?: string; message?: string }
-    throw new Error(data.message || 'O envio proativo pela API Oficial está bloqueado. Não há autorização verificável de WhatsApp para este telefone.')
+    const data = await res.json().catch(() => ({}) as Record<string, unknown>) as { error?: string; message?: string; ok?: boolean; message_id?: string }
+    if (!res.ok || data.ok !== true || !data.message_id) {
+      throw new Error(data.message || 'O envio proativo pela API Oficial está bloqueado. Não há autorização verificável de WhatsApp para este telefone.')
+    }
+    return { ok: true, message_id: data.message_id }
   },
 
   // ── MVP4B.4D.2C — Picker unificado CML + LMU ─────────────────────────────
