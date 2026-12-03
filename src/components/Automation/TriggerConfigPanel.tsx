@@ -9,6 +9,7 @@ import { X, Save, Plus, Trash2 } from 'lucide-react'
 import { Node } from 'reactflow'
 import { useAuth } from '../../contexts/AuthContext'
 import { useWhatsAppInstances } from '../../hooks/useWhatsAppInstances'
+import { useMetaWhatsAppInstances } from '../../hooks/useMetaWhatsAppInstances'
 import { useSalesFunnels } from '../../hooks/useSalesFunnels'
 import { useFunnelStages } from '../../hooks/useFunnelStages'
 import { supabase } from '../../lib/supabase'
@@ -51,6 +52,7 @@ export default function TriggerConfigPanel({ selectedNode, onClose, onSave }: Tr
   const [loadingTags, setLoadingTags] = useState(false)
   const { company } = useAuth()
   const { instances, loading: loadingInstances } = useWhatsAppInstances(company?.id)
+  const { instances: metaInstances, loading: loadingMetaInstances } = useMetaWhatsAppInstances(company?.id)
   const { funnels, loading: loadingFunnels } = useSalesFunnels(company?.id)
   const { stages, loading: loadingStages } = useFunnelStages(config.funnelId || '')
 
@@ -685,6 +687,8 @@ export default function TriggerConfigPanel({ selectedNode, onClose, onSave }: Tr
     // Canal configurado: ausente = WhatsApp (retrocompatibilidade)
     const configuredChannel = config.channel || 'whatsapp'
     const isInstagram = configuredChannel === 'instagram'
+    const isMeta = configuredChannel === 'meta'
+    const connectedMeta = metaInstances.filter(inst => inst.status === 'connected')
 
     return (
     <div className="space-y-4">
@@ -708,7 +712,8 @@ export default function TriggerConfigPanel({ selectedNode, onClose, onSave }: Tr
           }}
           className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
         >
-          <option value="whatsapp">WhatsApp</option>
+          <option value="whatsapp">WhatsApp (Uazapi)</option>
+          <option value="meta">API Oficial Meta</option>
           <option value="instagram">Instagram Direct</option>
         </select>
         {isInstagram && (
@@ -757,8 +762,46 @@ export default function TriggerConfigPanel({ selectedNode, onClose, onSave }: Tr
         </div>
       )}
 
-      {/* Instância WhatsApp — oculta para Instagram */}
-      {!isInstagram && (
+      {isMeta && (
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-2">
+            Conexão API Oficial *
+          </label>
+          {loadingMetaInstances ? (
+            <div className="text-sm text-gray-500">Carregando conexões...</div>
+          ) : connectedMeta.length === 0 ? (
+            <div className="text-sm text-amber-600 bg-amber-50 p-3 rounded-md">
+              Nenhuma conexão da API Oficial ativa nesta empresa.
+            </div>
+          ) : (
+            <select
+              value={config.instanceId || ''}
+              onChange={(e) => {
+                const selected = connectedMeta.find(inst => inst.id === e.target.value)
+                setConfig({
+                  ...config,
+                  instanceId: e.target.value,
+                  instanceName: selected?.display_name || selected?.verified_name || selected?.phone_number || '',
+                })
+              }}
+              className="w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500"
+            >
+              <option value="">Selecione uma conexão</option>
+              {connectedMeta.map(inst => (
+                <option key={inst.id} value={inst.id}>
+                  {inst.display_name || inst.verified_name || inst.phone_number || inst.id}
+                </option>
+              ))}
+            </select>
+          )}
+          {!config.instanceId && (
+            <p className="text-xs text-red-500 mt-1">Selecione a conexão autorizada desta empresa.</p>
+          )}
+        </div>
+      )}
+
+      {/* Instância WhatsApp — oculta para Instagram e API Oficial */}
+      {!isInstagram && !isMeta && (
       <div>
         <label className="block text-sm font-medium text-gray-700 mb-2">
           Instância WhatsApp *
@@ -819,7 +862,9 @@ export default function TriggerConfigPanel({ selectedNode, onClose, onSave }: Tr
           }}
           className="w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500"
         >
-          {comparisonTypes.map(type => (
+          {comparisonTypes
+            .filter(type => !isMeta || type.value !== 'link_origin')
+            .map(type => (
             <option key={type.value} value={type.value}>
               {type.label}
             </option>
@@ -922,8 +967,8 @@ export default function TriggerConfigPanel({ selectedNode, onClose, onSave }: Tr
         )}
       </div>
 
-      {/* Opções Avançadas — apenas WhatsApp */}
-      {!isInstagram && (
+      {/* Opções Avançadas — apenas Uazapi */}
+      {configuredChannel === 'whatsapp' && (
       <div className="space-y-2">
         <label className="block text-sm font-medium text-gray-700">
           Opções Avançadas

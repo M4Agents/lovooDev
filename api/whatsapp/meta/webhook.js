@@ -49,6 +49,7 @@
 
 import { timingSafeEqual } from 'crypto';
 import { getSupabaseAdmin }            from '../../lib/automation/supabaseAdmin.js';
+import { dispatchMessageReceivedTrigger } from '../../lib/automation/dispatchMessageReceivedTrigger.js';
 import {
   readRawBody,
   verifyMetaWebhookSignature,
@@ -539,8 +540,37 @@ async function persistInboundTextLikeMessage(svc, instance, message, body, conta
     return true;
   }
 
-  console.log('[meta/webhook] event_type=inbound_message created=%s', rpcData?.created === true);
+  const created = rpcData?.created === true;
+  console.log('[meta/webhook] event_type=inbound_message created=%s', created);
+  if (created) {
+    await dispatchMetaLeadTrigger(svc, instance, message, body, rpcData?.conversation_id ?? null);
+  }
   return false;
+}
+
+/**
+ * Só o INSERT vencedor do wamid dispara o gatilho. Retry e concorrência
+ * recebem created=false e não criam outra execução. Falha do disparo não
+ * pede retry: a mensagem já está persistida e um 500 não voltaria a vencer.
+ */
+async function dispatchMetaLeadTrigger(svc, instance, message, text, conversationId) {
+  try {
+    await dispatchMessageReceivedTrigger({
+      companyId:      instance.company_id,
+      conversationId,
+      instanceId:     instance.id,
+      messageId:      message.id,
+      channel:        'meta',
+      text:           text ?? null,
+      direction:      'inbound',
+      from_agent:     false,
+      sender_type:    'lead',
+      origin:         'meta',
+      is_from_me:     false,
+    }, svc);
+  } catch (err) {
+    console.error('[meta/webhook] event_type=inbound_message outcome=automation_dispatch_failed');
+  }
 }
 
 /**
@@ -714,6 +744,11 @@ async function processInboundMediaMessage({
   const created = mediaRpcData?.created === true;
   console.log('[meta/webhook] event_type=%s created=%s reused_asset=%s',
     logEvent, created, mediaResult.reused);
+  if (created) {
+    await dispatchMetaLeadTrigger(
+      svc, instance, message, null, mediaRpcData?.conversation_id ?? null,
+    );
+  }
   return false;
 }
 
