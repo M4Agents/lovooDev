@@ -10,7 +10,7 @@ import {
   interpolateBody,
 } from '../meta-whatsapp/templateEngine.js'
 import { buildTemplateButtonsSnapshot } from '../meta-whatsapp/templateButtonsSnapshot.js'
-import { validateMediaAsset } from '../meta-whatsapp/mediaAsset.js'
+import { resolveTemplateHeaderAsset } from '../meta-whatsapp/templateHeaderAsset.js'
 import { updateConversationPreview } from '../meta-whatsapp/updateConversationPreview.js'
 import { reconcilePersistedOutboundStatus } from '../meta-whatsapp/outboundStatusTracking.js'
 import { replaceVariables } from './whatsappSender.js'
@@ -143,19 +143,21 @@ export async function sendMetaTemplateNode({ supabase, context, node, instance, 
   if (hasMedia && !config.headerMediaAssetId) throw fail('media_header_required')
   if (!hasMedia && config.headerMediaAssetId) throw fail('media_header_unexpected')
   const buttons = buildTemplateButtonsSnapshot({ analysis, parameterValues })
+  await assertTemplatePolicy(supabase, context, instance, conversation, config.templateWindow)
+
   let asset = null
   if (hasMedia) {
-    asset = await validateMediaAsset({
+    asset = await resolveTemplateHeaderAsset({
       supabase,
       companyId: context.companyId,
-      assetId: config.headerMediaAssetId,
+      headerMediaAssetId: config.headerMediaAssetId,
       expectedMediaType: analysis.headerMediaFormat,
     })
   }
 
-  await assertTemplatePolicy(supabase, context, instance, conversation, config.templateWindow)
   const claimed = await claim(supabase, context, node.id)
   if (claimed.duplicate) return { sent: true, duplicate: true, messageId: claimed.prior.wamid }
+  await assertTemplatePolicy(supabase, context, instance, conversation, config.templateWindow)
 
   let result
   try {
