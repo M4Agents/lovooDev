@@ -551,11 +551,9 @@ async function persistInboundTextLikeMessage(svc, instance, message, body, conta
 }
 
 /**
- * Só o INSERT vencedor do wamid dispara o gatilho. Retry concorrente recebe
- * created=false e não cria outra execução. Se o processo morrer depois do
- * commit do wamid e antes do INSERT da execução, o retry não recupera o
- * gatilho: não há índice único para criar a execução sem duplicar a corrida.
- * Falha do disparo não pede retry pelo mesmo motivo.
+ * Com META_EXECUTION_DEDUP_INDEX=1, created=false também dispara. O índice
+ * único deixa uma execução e devolve 23505 para a outra. Sem a variável,
+ * só o INSERT vencedor do wamid dispara.
  */
 async function dispatchMetaLeadTrigger(svc, instance, message, text, conversationId) {
   try {

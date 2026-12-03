@@ -230,6 +230,63 @@ describe('webhook Meta → gatilho', () => {
     ])
   })
 
+  it('created=false recupera execução ausente e não repete a já gravada', async () => {
+    process.env.META_EXECUTION_DEDUP_INDEX = '1'
+    try {
+      await post(payload('wamid.LOST'))
+      executions.splice(0, executions.length)
+      processFlowAsync.mockClear()
+      await post(payload('wamid.LOST'))
+      expect(executions).toHaveLength(1)
+      expect(processFlowAsync).toHaveBeenCalledTimes(1)
+      executions[0].executed_nodes = ['node-1']
+      executions[0].locked_at = 'locked'
+      processFlowAsync.mockClear()
+      await post(payload('wamid.LOST'))
+      expect(executions).toHaveLength(1)
+      expect(processFlowAsync).not.toHaveBeenCalled()
+    } finally {
+      delete process.env.META_EXECUTION_DEDUP_INDEX
+    }
+  })
+
+  it('created=false concorrente gera uma execução e um percurso', async () => {
+    process.env.META_EXECUTION_DEDUP_INDEX = '1'
+    won.add(`${INSTANCE}:wamid.CONC`)
+    let queue = Promise.resolve()
+    createExecution.mockImplementation((item, triggerData, companyId) => {
+      const run = queue.then(() => {
+        if (executions.some((row) => row.trigger_data.message_id === 'wamid.CONC')) {
+          throw Object.assign(new Error('duplicate'), { code: '23505' })
+        }
+        const row = {
+          id: 'exec-conc',
+          flow_id: item.id,
+          company_id: companyId,
+          trigger_data: triggerData,
+          status: 'running',
+          executed_nodes: [],
+          locked_at: null,
+        }
+        executions.push(row)
+        return row
+      })
+      queue = run.then(() => {}, () => {})
+      return run
+    })
+    processFlowAsync.mockImplementation(async () => {
+      const row = executions.find((item) => item.id === 'exec-conc')
+      if (row) row.locked_at = 'locked'
+    })
+    try {
+      await Promise.all([post(payload('wamid.CONC')), post(payload('wamid.CONC'))])
+      expect(executions.filter((row) => row.trigger_data.message_id === 'wamid.CONC')).toHaveLength(1)
+      expect(processFlowAsync).toHaveBeenCalledTimes(1)
+    } finally {
+      delete process.env.META_EXECUTION_DEDUP_INDEX
+    }
+  })
+
   it('status outbound não dispara gatilho', async () => {
     const body = {
       object: 'whatsapp_business_account',

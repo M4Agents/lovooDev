@@ -7,7 +7,7 @@
 import { AlignLeft, MessageSquare, Mic, Paperclip, Link } from 'lucide-react'
 
 export interface MessageType {
-  id: 'text' | 'user_input' | 'audio' | 'file' | 'dynamic_url'
+  id: 'text' | 'user_input' | 'audio' | 'file' | 'dynamic_url' | 'template'
   label: string
   icon: React.ReactNode
   description?: string
@@ -51,12 +51,14 @@ export const MESSAGE_TYPES: MessageType[] = [
 
 interface MessageTypeSelectorProps {
   onSelectType: (typeId: MessageType['id']) => void
+  extraTypes?: MessageType[]
 }
 
-export default function MessageTypeSelector({ onSelectType }: MessageTypeSelectorProps) {
+export default function MessageTypeSelector({ onSelectType, extraTypes = [] }: MessageTypeSelectorProps) {
+  const types = [...MESSAGE_TYPES, ...extraTypes]
   return (
     <div className="space-y-1">
-      {MESSAGE_TYPES.map((type) => (
+      {types.map((type) => (
         <button
           key={type.id}
           onClick={() => !type.disabled && onSelectType(type.id)}
