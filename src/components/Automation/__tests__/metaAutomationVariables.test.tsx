@@ -70,9 +70,10 @@ describe('variáveis do template Meta', () => {
         onChange={vi.fn()}
       />
     )
-    expect(screen.getByText('Parâmetro BODY {{nome}}')).toBeTruthy()
-    expect(screen.getByRole('option', { name: 'Nome do lead' })).toBeTruthy()
-    expect(screen.getByRole('option', { name: 'Título da oportunidade' })).toBeTruthy()
-    expect(screen.queryByRole('option', { name: 'Nome da empresa' })).toBeNull()
+    expect(screen.getByText('Parâmetro Meta {{nome}}')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Nome do lead', pressed: true })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Título da oportunidade' })).toBeTruthy()
+    expect(screen.getByText('Lead')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Nome da empresa' })).toBeNull()
   })
 })

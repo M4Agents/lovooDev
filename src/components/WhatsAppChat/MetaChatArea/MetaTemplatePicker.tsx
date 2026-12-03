@@ -66,8 +66,13 @@ export interface MetaTemplatePickerProps {
 
 /** Constrói paramValues inicial a partir dos parâmetros do template selecionado. */
 function initParamValues(tmpl: MetaWhatsAppTemplate): MetaTemplateParameterValues {
-  const hasHeader = tmpl.parameters.some(p => p.component === 'HEADER')
-  const base: MetaTemplateParameterValues = hasHeader ? { header: {}, body: {} } : { body: {} }
+  const header: Record<string, string> = {}
+  const body: Record<string, string> = {}
+  for (const parameter of tmpl.parameters) {
+    if (parameter.component === 'HEADER') header[parameter.key] = ''
+    else if (parameter.component === 'BODY') body[parameter.key] = ''
+  }
+  const base: MetaTemplateParameterValues = Object.keys(header).length > 0 ? { header, body } : { body }
   const urlButton = findSendableDynamicUrlButton(tmpl.buttons)
   if (urlButton) {
     return { ...base, url: { [String(urlButton.index)]: '' } }
