@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LeadMetaConsentSection } from '../LeadMetaConsentSection'
 
 const inserted: unknown[] = []
-const updated: unknown[] = []
+let phoneStatus = 'none'
 
 vi.mock('../../contexts/AuthContext', () => ({
   useAuth: () => ({ currentRole: 'seller' }),
@@ -12,7 +12,7 @@ vi.mock('../../contexts/AuthContext', () => ({
 
 vi.mock('../../lib/supabase', () => ({
   supabase: {
-    rpc: async () => ({ data: 'blocked', error: null }),
+    rpc: async () => ({ data: phoneStatus, error: null }),
     from: (table: string) => {
       const filters: Array<[string, unknown]> = []
       const builder = {
@@ -20,7 +20,7 @@ vi.mock('../../lib/supabase', () => ({
         eq: (column: string, value: unknown) => { filters.push([column, value]); return builder },
         order: () => builder,
         insert: (payload: unknown) => { inserted.push(payload); return builder },
-        update: (payload: unknown) => { updated.push(payload); return builder },
+        update: () => builder,
         then: (ok: (value: unknown) => unknown, fail?: (reason: unknown) => unknown) => {
           const leadFilter = filters.find(([column]) => column === 'lead_id')?.[1]
           const row = {
@@ -44,20 +44,30 @@ vi.mock('../../lib/supabase', () => ({
   },
 }))
 
-describe('Consentimento — API Oficial Meta', () => {
+describe('Contato — API Oficial Meta', () => {
   afterEach(() => {
     cleanup()
     inserted.length = 0
-    updated.length = 0
+    phoneStatus = 'none'
   })
 
-  it('mostra o bloqueio do telefone sem exigir consentimento prévio para o opt-out', async () => {
+  it('libera por padrão e não exige consentimento para o contato', async () => {
     render(<LeadMetaConsentSection companyId="company-1" leadId={10} phone="5511999999999" />)
-    expect(await screen.findByText(/Opt-out deste telefone na empresa/)).toBeTruthy()
+    expect(await screen.findByText('Contato liberado, por padrão.')).toBeTruthy()
+    expect(screen.getByText(/não comprova essa autorização/)).toBeTruthy()
     expect(screen.getByText(/A Uazapi não usa/)).toBeTruthy()
     expect(screen.queryByText(/Aceite deste lead/)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Registrar consentimento' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar descadastramento' }))
     expect(inserted).toEqual([])
-    expect(screen.getByRole('button', { name: 'Registrar opt-out' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Desbloquear com nova autorização' })).toBeNull()
+  })
+
+  it('mostra o bloqueio e o desbloqueio por nova autorização', async () => {
+    phoneStatus = 'blocked'
+    render(<LeadMetaConsentSection companyId="company-1" leadId={10} phone="5511999999999" />)
+    expect(await screen.findByText(/Contato bloqueado por solicitação de descadastramento/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Desbloquear com nova autorização' }))
+    expect(inserted).toEqual([])
+    expect(screen.queryByRole('button', { name: 'Registrar descadastramento' })).toBeNull()
   })
 })

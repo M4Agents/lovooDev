@@ -1,4 +1,5 @@
-// Consentimento exclusivo da API Oficial. Não lê marketing_opt_in.
+// Bloqueio por opt-out da API Oficial. Ausência de registro não bloqueia.
+// Não lê marketing_opt_in.
 
 import { normalizeLeadPhone } from './ensureMetaOutboundConversation.js'
 import { META_PROACTIVE_MESSAGE, META_PROACTIVE_NOT_AUTHORIZED } from './metaProactiveGate.js'
@@ -9,19 +10,12 @@ function deny(code = META_PROACTIVE_NOT_AUTHORIZED) {
   return error
 }
 
-function sameLead(rowLead, leadId) {
-  const left = Number(rowLead)
-  const right = Number(leadId)
-  if (Number.isInteger(left) && Number.isInteger(right)) return left === right
-  return String(rowLead) === String(leadId)
-}
-
 function eventTime(row) {
   const stamp = Date.parse(row.revoked_at || row.granted_at || '')
   return Number.isFinite(stamp) ? stamp : 0
 }
 
-export function decideMetaProactiveConsent({ leadId, phone, rows }) {
+export function decideMetaProactiveConsent({ phone, rows }) {
   const relevant = (rows || []).filter((row) => row.phone_digits === phone)
   relevant.sort((left, right) => {
     const delta = eventTime(right) - eventTime(left)
@@ -30,8 +24,7 @@ export function decideMetaProactiveConsent({ leadId, phone, rows }) {
     if (right.status === 'revoked' && left.status !== 'revoked') return 1
     return 0
   })
-  const latest = relevant[0]
-  if (!latest || latest.status !== 'granted' || !sameLead(latest.lead_id, leadId)) {
+  if (relevant[0]?.status === 'revoked') {
     return { ok: false, code: META_PROACTIVE_NOT_AUTHORIZED }
   }
   return { ok: true }
@@ -48,7 +41,7 @@ export async function assertMetaProactiveConsent(supabase, { companyId, leadId, 
     .eq('company_id', companyId)
     .maybeSingle()
   if (leadError || !lead) throw deny('recipient_unavailable')
-  if (normalizeLeadPhone(lead.phone, lead.phone_normalized) !== current) throw deny()
+  if (normalizeLeadPhone(lead.phone, lead.phone_normalized) !== current) throw deny('recipient_unavailable')
 
   const { data, error } = await supabase
     .from('lead_whatsapp_consents')

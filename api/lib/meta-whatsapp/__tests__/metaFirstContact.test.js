@@ -55,17 +55,17 @@ describe('primeiro contato Meta', () => {
     expect(normalizeLeadPhone('abc', null)).toBeNull()
   })
 
-  it('exige consentimento do mesmo lead e do telefone atual', () => {
+  it('libera sem registro e bloqueia opt-out vigente do telefone', () => {
     const phone = '5511999999999'
     const granted = { lead_id: 10, phone_digits: phone, status: 'granted', granted_at: '2026-03-01T00:00:00.000Z' }
     expect(decideMetaProactiveConsent({ leadId: 10, phone, rows: [granted] }).ok).toBe(true)
-    expect(decideMetaProactiveConsent({ leadId: 10, phone, rows: [] }).ok).toBe(false)
+    expect(decideMetaProactiveConsent({ leadId: 10, phone, rows: [] }).ok).toBe(true)
     expect(decideMetaProactiveConsent({
       leadId: 10,
       phone,
       rows: [{ ...granted, status: 'revoked', revoked_at: '2026-03-02T00:00:00.000Z' }],
     }).ok).toBe(false)
-    expect(decideMetaProactiveConsent({ leadId: 11, phone, rows: [granted] }).ok).toBe(false)
+    expect(decideMetaProactiveConsent({ leadId: 11, phone, rows: [granted] }).ok).toBe(true)
     expect(decideMetaProactiveConsent({
       leadId: 10,
       phone,

@@ -42,7 +42,7 @@ vi.mock('../../../services/metaWhatsAppApi', () => ({
       updated_at: '',
     }]),
     requestFirstTemplate: vi.fn(async () => {
-      throw new Error('O envio proativo pela API Oficial está bloqueado. Não há autorização verificável de WhatsApp para este telefone.')
+      throw new Error('O envio proativo pela API Oficial está bloqueado. Este telefone tem um opt-out vigente na empresa.')
     }),
   },
 }))
@@ -308,7 +308,7 @@ describe('ChatModalSimple instâncias do lead', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'API Oficial' }))
     expect(await screen.findByRole('alert')).toBeTruthy()
-    expect(screen.getByRole('alert').textContent).toMatch(/autorização explícita/)
+    expect(screen.getByRole('alert').textContent).toMatch(/liberado por padrão/)
     expect(await screen.findByRole('option', { name: 'Loja Oficial' })).toBeTruthy()
   })
 

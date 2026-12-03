@@ -4,7 +4,7 @@ import { metaWhatsAppApi } from '../../services/metaWhatsAppApi'
 import type { MetaWhatsAppInstance } from '../../types/meta-whatsapp'
 import type { MetaTemplateParameterValues, MetaWhatsAppTemplate } from '../../types/meta-whatsapp'
 
-const BLOCKED = 'O primeiro contato pela API Oficial só sai com autorização explícita deste telefone. Sem essa autorização, o envio não é feito.'
+const BLOCKED = 'O primeiro contato pela API Oficial está liberado por padrão. Um opt-out vigente deste telefone bloqueia o envio. A ausência de opt-out não comprova a autorização exigida pela Meta.'
 
 interface StartOfficialContactProps {
   companyId: string

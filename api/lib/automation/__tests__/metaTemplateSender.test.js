@@ -124,12 +124,10 @@ beforeEach(() => {
 })
 
 describe('template no nó de mensagem', () => {
-  it('não envia o template proativo sem consentimento nem depois da revogação', async () => {
-    const ctx = context()
-    await expect(sendMetaSessionNode(node(), ctx, supabase(undefined, []))).rejects.toMatchObject({
-      code: 'meta_proactive_not_authorized',
-    })
-    expect(ctx.variables.meta_sends).toBeUndefined()
+  it('envia sem registro e bloqueia opt-out vigente', async () => {
+    const sent = await sendMetaSessionNode(node(), context(), supabase(undefined, []))
+    expect(sent.messageId).toBe('wamid.TPL')
+    sendTemplateMessage.mockClear()
     await expect(sendMetaSessionNode(node(), context(), supabase(undefined, [{
       lead_id: 'lead-1',
       phone_digits: '5511999999999',
@@ -139,7 +137,7 @@ describe('template no nó de mensagem', () => {
     }]))).rejects.toMatchObject({ code: 'meta_proactive_not_authorized' })
     await expect(sendMetaSessionNode(node(), context(), supabase({
       id: 'lead-1', name: 'Ana', email: null, phone: '5511888888888', phone_normalized: null, company_name: null, cidade: null, estado: null,
-    }))).rejects.toMatchObject({ code: 'meta_proactive_not_authorized' })
+    }))).rejects.toMatchObject({ code: 'recipient_unavailable' })
     expect(sendTemplateMessage).not.toHaveBeenCalled()
   })
 

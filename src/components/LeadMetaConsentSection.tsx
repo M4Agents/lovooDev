@@ -5,7 +5,7 @@ import { useAuth } from '../contexts/AuthContext'
 const MANAGE_ROLES = new Set(['super_admin', 'system_admin', 'admin', 'manager', 'seller', 'partner'])
 const SOURCES = [
   { id: 'operador', label: 'Registro do operador' },
-  { id: 'cadastro', label: 'Autorização no cadastro' },
+  { id: 'cadastro', label: 'Registro no cadastro' },
   { id: 'documento', label: 'Documento' },
 ] as const
 
@@ -60,30 +60,35 @@ export function LeadMetaConsentSection({ companyId, leadId, phone }: LeadMetaCon
         : Promise.resolve({ data: 'none', error: null }),
     ])
     if (error) {
-      setMessage('Não foi possível consultar o consentimento da API Oficial.')
+      setMessage('Não foi possível consultar o contato da API Oficial.')
       return
     }
-    setRows((data || []) as ConsentRow[])
+    const loaded = (data || []) as ConsentRow[]
+    loaded.sort((left, right) => Date.parse(right.revoked_at || right.granted_at || '') - Date.parse(left.revoked_at || left.granted_at || ''))
+    setRows(loaded)
     setPhoneStatus(typeof status.data === 'string' ? status.data : 'none')
   }, [companyId, currentPhone, leadId])
 
   useEffect(() => { load() }, [load])
 
   const active = rows.find((row) => row.status === 'granted' && row.phone_digits === currentPhone && Number(row.lead_id) === Number(leadId))
-  const appliesHere = phoneStatus === 'granted' && Boolean(active)
+  const blocked = phoneStatus === 'blocked'
 
   const optOut = async () => {
-    if (!canManage || !confirmed || evidence.trim().length < 3 || !currentPhone) return
-    const { error } = await supabase.from('lead_whatsapp_consents').insert({
-      company_id: companyId,
-      lead_id: leadId,
-      phone_digits: currentPhone,
-      status: 'revoked',
-      source,
-      evidence: evidence.trim(),
-    })
+    if (!canManage || !confirmed || evidence.trim().length < 3 || !currentPhone || blocked) return
+    setMessage('')
+    const { error } = active
+      ? await supabase.from('lead_whatsapp_consents').update({ status: 'revoked' }).eq('id', active.id).eq('company_id', companyId)
+      : await supabase.from('lead_whatsapp_consents').insert({
+        company_id: companyId,
+        lead_id: leadId,
+        phone_digits: currentPhone,
+        status: 'revoked',
+        source,
+        evidence: evidence.trim(),
+      })
     if (error) {
-      setMessage('O opt-out não foi registrado.')
+      setMessage('O descadastramento não foi registrado.')
       return
     }
     setEvidence('')
@@ -92,7 +97,7 @@ export function LeadMetaConsentSection({ companyId, leadId, phone }: LeadMetaCon
   }
 
   const grant = async () => {
-    if (!canManage || !confirmed || evidence.trim().length < 3 || !currentPhone) return
+    if (!canManage || !confirmed || evidence.trim().length < 3 || !currentPhone || !blocked) return
     setMessage('')
     const { error } = await supabase.from('lead_whatsapp_consents').insert({
       company_id: companyId,
@@ -103,7 +108,7 @@ export function LeadMetaConsentSection({ companyId, leadId, phone }: LeadMetaCon
       evidence: evidence.trim(),
     })
     if (error) {
-      setMessage('A autorização não foi registrada.')
+      setMessage('A nova autorização não foi registrada.')
       return
     }
     setEvidence('')
@@ -111,36 +116,21 @@ export function LeadMetaConsentSection({ companyId, leadId, phone }: LeadMetaCon
     await load()
   }
 
-  const revoke = async (row: ConsentRow) => {
-    if (!canManage) return
-    const { error } = await supabase
-      .from('lead_whatsapp_consents')
-      .update({ status: 'revoked' })
-      .eq('id', row.id)
-      .eq('company_id', companyId)
-    if (error) {
-      setMessage('A revogação não foi registrada.')
-      return
-    }
-    await load()
-  }
-
   return (
     <section className="rounded-lg border border-gray-200 p-4 space-y-3">
-      <h4 className="text-sm font-medium text-gray-900">Consentimento — API Oficial Meta</h4>
+      <h4 className="text-sm font-medium text-gray-900">Contato — API Oficial Meta</h4>
       <p className="text-sm text-gray-600">
-        Vale só para a API Oficial. A Uazapi não usa esta autorização.
+        Vale só para a API Oficial. A Uazapi não usa este controle.
+        A empresa é responsável pela autorização exigida pela Meta. A ausência de opt-out não comprova essa autorização.
         Telefone atual: {currentPhone || 'indisponível'}.
       </p>
       <p className="text-sm text-gray-800">
-        {phoneStatus === 'blocked'
-          ? 'Opt-out deste telefone na empresa. O envio proativo está bloqueado.'
-          : appliesHere
-            ? `Autorizado para ${active?.phone_digits}.`
-            : 'Sem autorização verificável para o telefone atual.'}
+        {blocked
+          ? 'Contato bloqueado por solicitação de descadastramento.'
+          : 'Contato liberado, por padrão.'}
       </p>
       {message && <p role="alert" className="text-sm text-amber-800">{message}</p>}
-      {canManage && !appliesHere && (
+      {canManage && currentPhone && (
         <div className="space-y-2">
           <select value={source} onChange={(event) => setSource(event.target.value as typeof source)} className="w-full border rounded-lg px-3 py-2 text-sm">
             {SOURCES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
@@ -148,25 +138,25 @@ export function LeadMetaConsentSection({ companyId, leadId, phone }: LeadMetaCon
           <input
             value={evidence}
             onChange={(event) => setEvidence(event.target.value)}
-            placeholder="Evidência da autorização explícita"
+            placeholder={blocked ? 'Evidência da nova autorização' : 'Evidência da solicitação de descadastramento'}
             className="w-full border rounded-lg px-3 py-2 text-sm"
           />
           <label className="flex items-center gap-2 text-sm text-gray-700">
             <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
-            Confirmo uma autorização explícita para a API Oficial
+            {blocked
+              ? 'Confirmo nova autorização explícita para desbloquear este telefone'
+              : 'Confirmo a solicitação de descadastramento deste telefone'}
           </label>
-          <button type="button" onClick={grant} disabled={!confirmed || evidence.trim().length < 3 || !currentPhone} className="px-3 py-2 bg-blue-600 text-white rounded-lg text-sm disabled:opacity-50">
-            Registrar consentimento
-          </button>
-          <button type="button" onClick={optOut} disabled={!confirmed || evidence.trim().length < 3 || !currentPhone || phoneStatus === 'blocked'} className="px-3 py-2 border border-red-300 text-red-700 rounded-lg text-sm disabled:opacity-50">
-            Registrar opt-out
-          </button>
+          {blocked ? (
+            <button type="button" onClick={grant} disabled={!confirmed || evidence.trim().length < 3} className="px-3 py-2 bg-blue-600 text-white rounded-lg text-sm disabled:opacity-50">
+              Desbloquear com nova autorização
+            </button>
+          ) : (
+            <button type="button" onClick={optOut} disabled={!confirmed || evidence.trim().length < 3} className="px-3 py-2 border border-red-300 text-red-700 rounded-lg text-sm disabled:opacity-50">
+              Registrar descadastramento
+            </button>
+          )}
         </div>
-      )}
-      {canManage && active && (
-        <button type="button" onClick={() => revoke(active)} className="px-3 py-2 border border-red-300 text-red-700 rounded-lg text-sm">
-          Revogar consentimento
-        </button>
       )}
       <button type="button" onClick={() => setHistoryOpen((open) => !open)} className="text-sm text-blue-700">
         {historyOpen ? 'Ocultar histórico' : 'Consultar histórico'}
@@ -175,7 +165,7 @@ export function LeadMetaConsentSection({ companyId, leadId, phone }: LeadMetaCon
         <ul className="text-sm text-gray-700 space-y-1">
           {rows.map((row) => (
             <li key={row.id}>
-              {row.status === 'granted' ? 'Autorizado' : 'Revogado'} · {row.phone_digits} · {row.evidence}
+              {row.status === 'granted' ? 'Autorização' : 'Bloqueio'} · {row.phone_digits} · {row.evidence}
             </li>
           ))}
           {rows.length === 0 && <li>Nenhum registro.</li>}
