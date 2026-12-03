@@ -50,6 +50,7 @@
 import { timingSafeEqual } from 'crypto';
 import { getSupabaseAdmin }            from '../../lib/automation/supabaseAdmin.js';
 import { dispatchMessageReceivedTrigger } from '../../lib/automation/dispatchMessageReceivedTrigger.js';
+import { resumeMetaAwaitingInput } from '../../lib/automation/metaAwaitingResume.js';
 import {
   readRawBody,
   verifyMetaWebhookSignature,
@@ -549,11 +550,25 @@ async function persistInboundTextLikeMessage(svc, instance, message, body, conta
 }
 
 /**
- * Só o INSERT vencedor do wamid dispara o gatilho. Retry e concorrência
- * recebem created=false e não criam outra execução. Falha do disparo não
- * pede retry: a mensagem já está persistida e um 500 não voltaria a vencer.
+ * Só o INSERT vencedor do wamid dispara o gatilho. Retry concorrente recebe
+ * created=false e não cria outra execução. Se o processo morrer depois do
+ * commit do wamid e antes do INSERT da execução, o retry não recupera o
+ * gatilho: não há índice único para criar a execução sem duplicar a corrida.
+ * Falha do disparo não pede retry pelo mesmo motivo.
  */
 async function dispatchMetaLeadTrigger(svc, instance, message, text, conversationId) {
+  try {
+    if (text && conversationId) {
+      await resumeMetaAwaitingInput(svc, {
+        companyId: instance.company_id,
+        conversationId,
+        instanceId: instance.id,
+        text,
+      });
+    }
+  } catch {
+    console.error('[meta/webhook] event_type=inbound_message outcome=automation_resume_failed');
+  }
   try {
     await dispatchMessageReceivedTrigger({
       companyId:      instance.company_id,
@@ -568,7 +583,7 @@ async function dispatchMetaLeadTrigger(svc, instance, message, text, conversatio
       origin:         'meta',
       is_from_me:     false,
     }, svc);
-  } catch (err) {
+  } catch {
     console.error('[meta/webhook] event_type=inbound_message outcome=automation_dispatch_failed');
   }
 }

@@ -311,9 +311,15 @@ async function pauseAtUserInput(node, context, supabase) {
       },
     }
 
+    questionNode.data.config.provider = config.provider
+    questionNode.data.config.instanceId = config.instanceId || context.instanceId
+
     const channelForQuestion = context.triggerData?.channel ?? 'whatsapp'
     let sendResult
-    if (channelForQuestion === 'instagram') {
+    if (config.provider === 'meta') {
+      const { sendMetaSessionNode } = await import('./metaSessionSender.js')
+      sendResult = await sendMetaSessionNode(questionNode, context, supabase)
+    } else if (channelForQuestion === 'instagram') {
       const { sendInstagramMessageNode } = await import('./instagramSender.js')
       sendResult = await sendInstagramMessageNode(questionNode, context, supabase)
     } else {
@@ -331,6 +337,32 @@ async function pauseAtUserInput(node, context, supabase) {
   } catch (sendErr) {
     questionError = sendErr?.message || 'erro desconhecido no envio'
     console.error(`[executor] user_input: erro ao enviar pergunta — ${questionError}`)
+    if (config.provider === 'meta') throw sendErr
+  }
+
+  if (config.provider === 'meta') {
+    const nextVariables = {
+      ...(context.variables || {}),
+      _meta_awaiting_input: {
+        node_id: node.id,
+        variable_name: variableName,
+        question_sent: questionSent,
+      },
+    }
+    const { error: pauseErr } = await supabase
+      .from('automation_executions')
+      .update({
+        status: 'paused',
+        paused_at: new Date().toISOString(),
+        timeout_at: null,
+        resume_at: null,
+        current_node_id: node.id,
+        variables: nextVariables,
+      })
+      .eq('id', context.executionId)
+      .eq('company_id', context.companyId)
+    if (pauseErr) throw new Error(`Erro ao pausar execução em user_input: ${pauseErr.message}`)
+    return { paused: true, awaitingInput: true, variableName, questionSent }
   }
 
   // 2. Calcular timeout_at
@@ -417,12 +449,16 @@ async function executeNodeAction(node, context, supabase) {
 
       // Roteamento por canal — Instagram usa sender dedicado sem lead.phone
       const channel = context.triggerData?.channel ?? 'whatsapp'
+      if (node.data?.config?.provider === 'meta') {
+        const { sendMetaSessionNode } = await import('./metaSessionSender.js')
+        return await sendMetaSessionNode(node, context, supabase)
+      }
       if (channel === 'instagram') {
         const { sendInstagramMessageNode } = await import('./instagramSender.js')
         return await sendInstagramMessageNode(node, context, supabase)
       }
 
-      // Default: WhatsApp (retrocompatibilidade)
+      // Provedor ausente permanece WhatsApp/Uazapi.
       const { sendMessageNode } = await import('./whatsappSender.js')
       return await sendMessageNode(node, context, supabase)
     }
@@ -620,7 +656,7 @@ async function _resumeFromNodeInternal({
     let wasAwaitingInput = false
 
     if (!alreadyClaimed) {
-      const awaitingInput = execution.variables?._awaiting_input
+      const awaitingInput = execution.variables?._meta_awaiting_input || execution.variables?._awaiting_input
       wasAwaitingInput = !!awaitingInput
 
       if (awaitingInput) {
@@ -636,6 +672,7 @@ async function _resumeFromNodeInternal({
 
         updatedVariables[variableName] = userResponse
         delete updatedVariables._awaiting_input
+        delete updatedVariables._meta_awaiting_input
 
         const { error: varErr } = await supabase
           .from('automation_executions')

@@ -329,6 +329,13 @@ async function pauseAtDelayTimeOrResponse(node, config, context, supabase, expir
 // ---------------------------------------------------------------------------
 
 export async function pauseAtDelay(node, context, supabase) {
+  // O cron publicado em PROD reivindica delay_resume e delay_response_timeout.
+  // Um fluxo disparado pela API Oficial não pode criar esses registros:
+  // a retomada sairia pelo executor antigo, como Uazapi.
+  if (context?.triggerData?.channel === 'meta') {
+    throw new Error('meta_delay_not_scheduled')
+  }
+
   // Aceitar config em node.data.config ou diretamente em node.data (legado)
   const config = node.data?.config || node.data || {}
 
