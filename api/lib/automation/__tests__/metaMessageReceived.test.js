@@ -170,6 +170,10 @@ describe('gatilho message.received da API Oficial', () => {
       { config: { instanceId: 'uazapi-instance' } },
       { ...inbound, channel: 'whatsapp', instance_id: 'uazapi-instance' },
     )).toBe(true)
+    expect(matchesMessageReceived(
+      { config: { channel: '', instanceId: 'uazapi-instance' } },
+      { ...inbound, channel: 'whatsapp', instance_id: 'uazapi-instance' },
+    )).toBe(true)
   })
 
   it.each(['outbound', 'agent', 'system'])('origem %s não casa', (kind) => {

@@ -46,7 +46,7 @@ const getMessagePreview = (config: any) => {
     case 'text':
       return {
         icon: <MessageCircle className="w-2.5 h-2.5 text-white" />,
-        title: 'Mensagem de texto',
+        title: config.provider === 'meta' ? 'Texto · API Oficial Meta' : 'Mensagem de texto',
         preview: config.message || 'Clique para configurar mensagem',
         hasConfig: !!config.message
       }
@@ -54,7 +54,7 @@ const getMessagePreview = (config: any) => {
     case 'user_input':
       return {
         icon: <MessageSquare className="w-2.5 h-2.5 text-white" />,
-        title: 'Entrada do usuário',
+        title: config.provider === 'meta' ? 'Pergunta · API Oficial Meta' : 'Entrada do usuário',
         preview: config.question || 'Aguardando resposta do usuário',
         hasConfig: !!config.question
       }
@@ -70,18 +70,18 @@ const getMessagePreview = (config: any) => {
     case 'audio':
       return {
         icon: <Mic className="w-2.5 h-2.5 text-white" />,
-        title: 'Mensagem de áudio',
-        preview: (config.audioFile || config.audioUrl) ? '🎤 Áudio configurado' : '✕ Áudio ausente',
-        hasConfig: !!(config.audioFile || config.audioUrl)
+        title: config.provider === 'meta' ? 'Áudio · API Oficial Meta' : 'Mensagem de áudio',
+        preview: (config.audioFile || config.audioUrl || config.libraryFileId) ? '🎤 Áudio configurado' : '✕ Áudio ausente',
+        hasConfig: !!(config.audioFile || config.audioUrl || config.libraryFileId)
       }
     
     case 'file':
       const fileTypeLabel = config.fileType === 'image' ? 'Imagem' : config.fileType === 'video' ? 'Vídeo' : 'Documento'
       return {
         icon: <Paperclip className="w-2.5 h-2.5 text-white" />,
-        title: 'Arquivo anexo',
-        preview: (config.file || config.fileUrl) ? `📎 ${fileTypeLabel} configurado` : '✕ Arquivo ausente',
-        hasConfig: !!(config.file || config.fileUrl),
+        title: config.provider === 'meta' ? 'Arquivo · API Oficial Meta' : 'Arquivo anexo',
+        preview: (config.file || config.fileUrl || config.libraryFileId) ? `📎 ${fileTypeLabel} configurado` : '✕ Arquivo ausente',
+        hasConfig: !!(config.file || config.fileUrl || config.libraryFileId),
         thumbnailUrl: (config.fileType === 'image' || config.fileType === 'video') ? config.fileUrl : null,
         fileType: config.fileType
       }
@@ -102,7 +102,7 @@ const getMessagePreview = (config: any) => {
           : 'dentro ou fora da janela'
       return {
         icon: <MessageSquare className="w-2.5 h-2.5 text-white" />,
-        title: 'Template Meta',
+        title: 'Template · API Oficial Meta',
         preview: config.templateName ? `${config.templateName} · ${when}` : 'Selecione um template',
         hasConfig: !!(config.templateName && config.templateLanguage)
       }

@@ -555,3 +555,50 @@ describe('Três ou mais edges no novo modo', () => {
     expect(result.isValid).toBe(false)
   })
 })
+
+describe('API Oficial no editor', () => {
+  it('aceita fluxo Uazapi antigo sem canal e sem provedor', () => {
+    const nodes = [
+      makeStart(),
+      makeNode('msg', 'message', { messageType: 'text', message: 'olá' }, 'Texto'),
+      END,
+    ]
+    const edges = [makeEdge('e1', 'start-1', 'msg'), makeEdge('e2', 'msg', 'end-1')]
+    const result = validateFlow(nodes, edges)
+    expect(result.errors.filter(error => error.type === 'error')).toHaveLength(0)
+  })
+
+  it('exige conexão no gatilho Meta, template aprovado e recusa URL dinâmica', () => {
+    const start = makeStart()
+    start.data.triggers = [{ id: 'trig-1', config: { channel: 'meta' } }]
+    const nodes = [
+      start,
+      makeNode('tpl', 'message', { provider: 'meta', messageType: 'template' }, 'Template'),
+      makeNode('url', 'message', { provider: 'meta', messageType: 'dynamic_url', url: 'https://exemplo' }, 'URL'),
+      END,
+    ]
+    const edges = [makeEdge('e1', 'start-1', 'tpl'), makeEdge('e2', 'tpl', 'url'), makeEdge('e3', 'url', 'end-1')]
+    const messages = validateFlow(nodes, edges).errors.map(error => error.message)
+    expect(messages.some(message => message.includes('conexão autorizada'))).toBe(true)
+    expect(messages.some(message => message.includes('template aprovado'))).toBe(true)
+    expect(messages.some(message => message.includes('URL dinâmica'))).toBe(true)
+  })
+
+  it('aceita biblioteca e janela configuradas na API Oficial', () => {
+    const start = makeStart()
+    start.data.triggers = [{ id: 'trig-1', config: { channel: 'meta', instanceId: 'inst' } }]
+    const nodes = [
+      start,
+      makeNode('file', 'message', { provider: 'meta', messageType: 'file', libraryFileId: 'asset' }, 'Arquivo'),
+      makeNode('window', 'condition', { type: 'meta_window', operator: 'is_open', instanceId: 'inst' }, 'Janela'),
+      END,
+    ]
+    const edges = [
+      makeEdge('e1', 'start-1', 'file'),
+      makeEdge('e2', 'file', 'window'),
+      makeEdge('e3', 'window', 'end-1', 'true'),
+    ]
+    const result = validateFlow(nodes, edges)
+    expect(result.errors.filter(error => error.nodeId === 'file' || error.nodeId === 'window')).toHaveLength(0)
+  })
+})

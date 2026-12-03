@@ -51,6 +51,16 @@ export function validateFlow(nodes: Node[], edges: Edge[]): ValidationResult {
         message: 'O fluxo deve ter pelo menos um gatilho configurado no nó inicial'
       })
     }
+    for (const trigger of triggers) {
+      const triggerConfig = trigger?.config || {}
+      if (triggerConfig.channel === 'meta' && !triggerConfig.instanceId) {
+        errors.push({
+          nodeId: startNode.id,
+          type: 'error',
+          message: 'O gatilho da API Oficial precisa de uma conexão autorizada'
+        })
+      }
+    }
   }
 
   // 3. Verificar nós órfãos (sem conexões)
@@ -121,7 +131,7 @@ export function validateFlow(nodes: Node[], edges: Edge[]): ValidationResult {
               }
               break
             case 'audio':
-              if (!config.audioFile && !config.audioUrl) {
+              if (!config.audioFile && !config.audioUrl && !config.libraryFileId) {
                 errors.push({
                   nodeId: node.id,
                   type: 'error',
@@ -130,7 +140,7 @@ export function validateFlow(nodes: Node[], edges: Edge[]): ValidationResult {
               }
               break
             case 'file':
-              if (!config.file && !config.fileUrl) {
+              if (!config.file && !config.fileUrl && !config.libraryFileId) {
                 errors.push({
                   nodeId: node.id,
                   type: 'error',
@@ -139,11 +149,26 @@ export function validateFlow(nodes: Node[], edges: Edge[]): ValidationResult {
               }
               break
             case 'dynamic_url':
-              if (!config.url || config.url.trim() === '') {
+              if (config.provider === 'meta') {
+                errors.push({
+                  nodeId: node.id,
+                  type: 'error',
+                  message: `Bloco "${node.data.label}" usa URL dinâmica, que não existe na API Oficial`
+                })
+              } else if (!config.url || config.url.trim() === '') {
                 errors.push({
                   nodeId: node.id,
                   type: 'error',
                   message: `Bloco de URL dinâmica "${node.data.label}" não tem URL configurada`
+                })
+              }
+              break
+            case 'template':
+              if (config.provider !== 'meta' || !config.templateName || !config.templateLanguage) {
+                errors.push({
+                  nodeId: node.id,
+                  type: 'error',
+                  message: `Bloco "${node.data.label}" precisa de um template aprovado da API Oficial`
                 })
               }
               break
@@ -189,6 +214,13 @@ export function validateFlow(nodes: Node[], edges: Edge[]): ValidationResult {
               message: `Bloco de condição "${node.data.label}" não tem campo configurado`
             })
           }
+        }
+        if (condType === 'meta_window' && !['is_open', 'is_closed', 'is_unknown'].includes(config.operator)) {
+          errors.push({
+            nodeId: node.id,
+            type: 'error',
+            message: `Bloco de condição "${node.data.label}" não define se a janela está aberta, fechada ou desconhecida`
+          })
         }
         if (condType === 'meta_window' && !config.instanceId) {
           errors.push({

@@ -158,7 +158,7 @@ function matchesMessageReceived(trigger, eventData) {
   // config.channel ausente → retrocompatibilidade → 'whatsapp' (nunca 'any')
   // 'instagram' deve ser configurado EXPLICITAMENTE.
   // 'any' só vale quando definido de forma explícita no config.
-  const configuredChannel = config.channel ?? 'whatsapp'
+  const configuredChannel = config.channel || 'whatsapp'
 
   if (
     configuredChannel !== 'any' &&

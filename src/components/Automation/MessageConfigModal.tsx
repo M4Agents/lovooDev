@@ -196,6 +196,7 @@ export default function MessageConfigModal({ isOpen, onClose, config, onSave, ac
               setProvider(next)
               setSelectedInstance('')
               if (next !== 'meta' && selectedType === 'template') setSelectedType(null)
+              if (next === 'meta' && selectedType === 'dynamic_url') setSelectedType(null)
             }}
             className="w-full mb-3 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           >
@@ -247,11 +248,12 @@ export default function MessageConfigModal({ isOpen, onClose, config, onSave, ac
           {!selectedType ? (
             <MessageTypeSelector
               onSelectType={handleSelectType}
+              hiddenIds={provider === 'meta' ? ['dynamic_url'] : []}
               extraTypes={provider === 'meta' ? [{
                 id: 'template',
-                label: 'Template Meta',
+                label: 'Template da API Oficial',
                 icon: <FileText className="w-4 h-4" />,
-                description: 'Template aprovado, com prévia, idioma, mídia e botões',
+                description: 'Template aprovado, com prévia, idioma, parâmetros, mídia e botões',
               }] : []}
             />
           ) : (

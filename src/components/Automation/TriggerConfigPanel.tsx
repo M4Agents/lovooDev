@@ -132,7 +132,17 @@ export default function TriggerConfigPanel({ selectedNode, onClose, onSave }: Tr
   if (!selectedNode) return null
 
   const handleSave = () => {
-    onSave(selectedNode.id, config)
+    const next = { ...config }
+    if (next.channel === 'meta') {
+      delete next.listenGroups
+      delete next.receiveMetadata
+      if (next.comparisonType === 'link_origin') next.comparisonType = 'contains'
+    } else if (next.channel !== 'instagram') {
+      delete next.channel
+      delete next.connectionId
+      delete next.connectionName
+    }
+    onSave(selectedNode.id, next)
     onClose()
   }
 
@@ -700,15 +710,21 @@ export default function TriggerConfigPanel({ selectedNode, onClose, onSave }: Tr
         <select
           value={configuredChannel}
           onChange={(e) => {
-            setConfig({
+            const channel = e.target.value
+            const next = {
               ...config,
-              channel:        e.target.value,
-              // Limpar campos do canal anterior ao trocar
+              channel,
               instanceId:     '',
               instanceName:   '',
               connectionId:   '',
               connectionName: '',
-            })
+            }
+            if (channel !== 'whatsapp') {
+              delete next.listenGroups
+              delete next.receiveMetadata
+              if (next.comparisonType === 'link_origin') next.comparisonType = 'contains'
+            }
+            setConfig(next)
           }}
           className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
         >
@@ -804,7 +820,7 @@ export default function TriggerConfigPanel({ selectedNode, onClose, onSave }: Tr
       {!isInstagram && !isMeta && (
       <div>
         <label className="block text-sm font-medium text-gray-700 mb-2">
-          Instância WhatsApp *
+          Conexão Uazapi *
         </label>
         {loadingInstances ? (
           <div className="text-sm text-gray-500">Carregando instâncias...</div>
