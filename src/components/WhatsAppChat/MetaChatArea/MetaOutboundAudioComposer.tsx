@@ -27,6 +27,12 @@ import {
   metaWhatsAppApi,
   MetaOutboundAudioSendError,
 } from '../../../services/metaWhatsAppApi'
+import {
+  beginMetaOptimistic,
+  enqueueMetaSend,
+  retainLocalPreview,
+  settleMetaOptimistic,
+} from '../../../services/chat/metaOptimisticSend'
 
 export type MetaOutboundAudioPhase =
   | 'idle'
@@ -105,6 +111,7 @@ export function MetaOutboundAudioComposer({
   }, [isRecording, sessionAllowed, stopRecording])
 
   const sendingRef = useRef(false)
+  const optimisticIdRef = useRef<string | null>(null)
   const mountedRef = useRef(true)
   const scopeRef = useRef({ companyId, instanceId, conversationId })
   scopeRef.current = { companyId, instanceId, conversationId }
@@ -257,28 +264,43 @@ export function MetaOutboundAudioComposer({
     setPhase('sending')
     setStatusKind(null)
     setStatusCode(null)
+    const item = optimisticIdRef.current
+      ? { localId: optimisticIdRef.current }
+      : beginMetaOptimistic({
+        companyId: targetCompanyId,
+        conversationId: targetConversationId,
+        instanceId: targetInstanceId,
+        kind: 'audio',
+        content: '',
+        previewUrl: retainLocalPreview(audio),
+        filename: audio.name || 'audio.m4a',
+      })
+    optimisticIdRef.current = item.localId
+    let accepted = false
 
     try {
-      await metaWhatsAppApi.sendAudio({
-        companyId: targetCompanyId,
-        instanceId: targetInstanceId,
-        conversationId: targetConversationId,
-        operationId,
-        audio,
+      await enqueueMetaSend(targetCompanyId, targetConversationId, targetInstanceId, async () => {
+        await metaWhatsAppApi.sendAudio({
+          companyId: targetCompanyId,
+          instanceId: targetInstanceId,
+          conversationId: targetConversationId,
+          operationId,
+          audio,
+        })
       })
-      if (!mountedRef.current) return
-      if (
-        scopeRef.current.conversationId !== targetConversationId
-        || scopeRef.current.instanceId !== targetInstanceId
-        || scopeRef.current.companyId !== targetCompanyId
-      ) return
-      resetDraft()
-      onSent()
+      settleMetaOptimistic(item.localId, { ok: true, wamid: null })
+      accepted = true
     } catch (err) {
-      if (!mountedRef.current) return
       const status = err instanceof MetaOutboundAudioSendError ? err.status : 0
       const code = err instanceof MetaOutboundAudioSendError ? err.code : 'network_error'
       const classified = classifyMetaOutboundAudioSend(status, code)
+      const failed = classified.kind === 'error' || classified.kind === 'not_enabled'
+      settleMetaOptimistic(item.localId, {
+        ok: false,
+        phase: failed ? 'failed' : 'uncertain',
+        notice: messageForMetaAudioSend(classified.kind, classified.code),
+      })
+      if (!mountedRef.current) return
       setStatusKind(classified.kind)
       setStatusCode(classified.code)
       if (classified.kind === 'blocked') setPhase('blocked')
@@ -288,6 +310,15 @@ export function MetaOutboundAudioComposer({
     } finally {
       sendingRef.current = false
     }
+    if (!accepted || !mountedRef.current) return
+    if (
+      scopeRef.current.conversationId !== targetConversationId
+      || scopeRef.current.instanceId !== targetInstanceId
+      || scopeRef.current.companyId !== targetCompanyId
+    ) return
+    optimisticIdRef.current = null
+    resetDraft()
+    onSent()
   }, [companyId, conversationId, eligible, instanceId, onSent, resetDraft, sessionAllowed])
 
   const handleMic = useCallback(async () => {

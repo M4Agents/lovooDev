@@ -38,6 +38,7 @@ export interface UnifiedHistoryMessage {
   direction: 'inbound' | 'outbound'
   text: string
   mediaUrl: string | null
+  sourceType?: string
   chat?: import('../../types/whatsapp-chat').ChatMessage
 }
 
