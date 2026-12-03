@@ -52,6 +52,22 @@ function formatAbsolute(iso: string): string {
 // Linha de output individual
 // ---------------------------------------------------------------------------
 
+const META_RESTRICTIONS: Record<string, string> = {
+  customer_service_window_closed: 'A janela de 24h está fechada. O texto livre não sai e não vira template.',
+  customer_service_window_unproven: 'A janela de 24h não pôde ser confirmada. Nada foi enviado.',
+  customer_service_window_open: 'A janela está aberta. Este template só sai com a janela fechada.',
+  meta_send_uncertain: 'O resultado do envio ficou incerto e não será repetido.',
+  meta_send_already_attempted: 'Este envio já foi tentado e não será repetido.',
+  template_not_found: 'O template não está aprovado nesta conexão.',
+  instance_not_connected: 'A conexão da API Oficial não está ativa.',
+  meta_connection_required: 'Selecione a conexão da API Oficial.',
+}
+
+function explainRestriction(code?: string | null) {
+  if (!code) return ''
+  return META_RESTRICTIONS[code] || code
+}
+
 function Row({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="flex items-start gap-2 text-xs py-0.5">
@@ -84,7 +100,7 @@ function renderKnownOutput(nodeType: string, output: Record<string, any>): React
         if (output.variableName) rows.push(<Row key="var"     label="Variável"         value={String(output.variableName)} />)
         if (output.timeoutAt)    rows.push(<Row key="timeout" label="Timeout em"       value={formatAbsolute(output.timeoutAt)} />)
         if ('questionSent' in output) rows.push(<Row key="qsent" label="Pergunta enviada" value={output.questionSent ? '✓ Sim' : '✗ Não'} />)
-        if (output.questionError)    rows.push(<Row key="qerr"   label="Erro"             value={String(output.questionError)} />)
+        if (output.questionError)    rows.push(<Row key="qerr"   label="Erro"             value={explainRestriction(String(output.questionError))} />)
       } else {
         if ('sent' in output)       rows.push(<Row key="sent"  label="Enviado" value={output.sent ? '✓ Sim' : '✗ Não'} />)
         if (output.to)              rows.push(<Row key="to"    label="Para"    value={String(output.to)} />)
@@ -205,7 +221,7 @@ export default function NodeExecutionStatus({ nodeType, debugStatus }: NodeExecu
           {debugStatus.error_message && (
             <div className="bg-red-50 border border-red-200 rounded px-2.5 py-2">
               <p className="text-xs font-medium text-red-700 mb-0.5">Erro</p>
-              <p className="text-xs text-red-600 font-mono break-all">{debugStatus.error_message}</p>
+              <p className="text-xs text-red-600 break-all">{explainRestriction(debugStatus.error_message)}</p>
             </div>
           )}
 

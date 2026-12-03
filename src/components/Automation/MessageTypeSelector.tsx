@@ -52,10 +52,11 @@ export const MESSAGE_TYPES: MessageType[] = [
 interface MessageTypeSelectorProps {
   onSelectType: (typeId: MessageType['id']) => void
   extraTypes?: MessageType[]
+  hiddenIds?: MessageType['id'][]
 }
 
-export default function MessageTypeSelector({ onSelectType, extraTypes = [] }: MessageTypeSelectorProps) {
-  const types = [...MESSAGE_TYPES, ...extraTypes]
+export default function MessageTypeSelector({ onSelectType, extraTypes = [], hiddenIds = [] }: MessageTypeSelectorProps) {
+  const types = [...MESSAGE_TYPES, ...extraTypes].filter(type => !hiddenIds.includes(type.id))
   return (
     <div className="space-y-1">
       {types.map((type) => (

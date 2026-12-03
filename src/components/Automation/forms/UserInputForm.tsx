@@ -64,7 +64,7 @@ export default function UserInputForm({ config, onChange }: UserInputFormProps) 
           className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
         />
         <p className="text-xs text-gray-500 mt-1">
-          A resposta será salva nesta variável para uso posterior
+          A resposta fica nesta variável. Na API Oficial, o tempo esgotado encerra a execução e não segue outro caminho. Na Uazapi, o comportamento do nó permanece o atual.
         </p>
       </div>
 

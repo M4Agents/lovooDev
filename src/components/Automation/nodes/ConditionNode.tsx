@@ -49,15 +49,15 @@ const getConditionPreview = (config: any): string => {
       case 'lead_created_date':
         return `Data criação: ${op}${config.value ? ` ${config.value}` : ''}`
       case 'last_interaction': {
-        const via = config.channel === 'meta' ? 'Meta' : 'Uazapi'
+        const via = config.channel === 'meta' ? 'API Oficial Meta' : 'Uazapi'
         if (config.operator === 'never_interacted') return `Nunca interagiu (${via})`
         return `Últ. interação ${via}: ${op} ${config.value || ''}`
       }
       case 'meta_window':
-        if (config.operator === 'is_open') return 'Janela Meta aberta'
-        if (config.operator === 'is_closed') return 'Janela Meta fechada'
-        if (config.operator === 'is_unknown') return 'Janela Meta desconhecida'
-        return 'Janela Meta'
+        if (config.operator === 'is_open') return 'Janela da API Oficial aberta'
+        if (config.operator === 'is_closed') return 'Janela da API Oficial fechada'
+        if (config.operator === 'is_unknown') return 'Janela da API Oficial desconhecida'
+        return 'Janela da API Oficial'
       case 'lead_score':
         return `Score ${op} ${config.value ?? ''}`
       case 'opportunity_stage':
