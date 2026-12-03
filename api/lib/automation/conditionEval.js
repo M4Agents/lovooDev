@@ -11,6 +11,7 @@
 // =====================================================
 
 import { resolveLeadId } from './contextUtils.js'
+import { loadMetaLastInteractionAt, readMetaWindow } from './metaWindow.js'
 
 // ---------------------------------------------------------------------------
 // Logging estruturado
@@ -185,7 +186,68 @@ async function evaluateLeadCreatedDate(config, context, supabase) {
   return condLog(TYPE, { operator, expected: `${value} ${unit || 'days'}`, actual: `${Math.round(diffDays)}d atrás`, result })
 }
 
+async function evaluateMetaLastInteraction(config, context, supabase) {
+  const TYPE = 'last_interaction'
+  if (!config.instanceId) return condMissing(TYPE, 'conexão Meta ausente')
+  const leadId = await resolveLeadId(context, supabase)
+  if (!leadId) return condMissing(TYPE, 'leadId ausente no contexto')
+
+  const loaded = await loadMetaLastInteractionAt(supabase, {
+    companyId: context.companyId,
+    instanceId: config.instanceId,
+    leadId,
+    conversationId: context.conversationId || null,
+  })
+  if (!loaded.ok) return condMissing(TYPE, 'interação Meta indisponível')
+
+  const { operator, value, unit } = config
+  if (!loaded.at) {
+    const result = operator === 'never_interacted'
+    return condLog(TYPE, { operator, actual: 'sem mensagens', result, reason: 'nenhuma interação registrada' })
+  }
+
+  const diffMs = Date.now() - new Date(loaded.at).getTime()
+  let diffInUnit = diffMs / (1000 * 60 * 60 * 24)
+  if (unit === 'hours') diffInUnit = diffMs / (1000 * 60 * 60)
+  if (unit === 'weeks') diffInUnit = diffMs / (1000 * 60 * 60 * 24 * 7)
+
+  let result = false
+  switch (operator) {
+    case 'is_older_than':    result = diffInUnit > value; break
+    case 'is_newer_than':    result = diffInUnit < value; break
+    case 'never_interacted': result = false;              break
+    default:                 return condMissing(TYPE, `operador desconhecido: ${operator}`)
+  }
+
+  return condLog(TYPE, { operator, expected: `${value} ${unit || 'days'}`, actual: loaded.at, result })
+}
+
+async function evaluateMetaWindow(config, context, supabase) {
+  const TYPE = 'meta_window'
+  const expected = { is_open: 'open', is_closed: 'closed', is_unknown: 'unknown' }[config.operator]
+  if (!expected) return condMissing(TYPE, `operador desconhecido: ${config.operator}`)
+  if (!config.instanceId) return condMissing(TYPE, 'conexão Meta ausente')
+
+  const leadId = await resolveLeadId(context, supabase)
+  if (!leadId) return condMissing(TYPE, 'leadId ausente no contexto')
+
+  const reading = await readMetaWindow(supabase, {
+    companyId: context.companyId,
+    instanceId: config.instanceId,
+    leadId,
+    conversationId: context.conversationId || null,
+  })
+  if (!reading.ok) return condMissing(TYPE, reading.reason || 'janela indisponível')
+  return condLog(TYPE, {
+    operator: config.operator,
+    expected,
+    actual: reading.state,
+    result: reading.state === expected,
+  })
+}
+
 async function evaluateLastInteraction(config, context, supabase) {
+  if (config.channel === 'meta') return evaluateMetaLastInteraction(config, context, supabase)
   const TYPE = 'last_interaction'
   const leadId = await resolveLeadId(context, supabase)
   if (!leadId) return condMissing(TYPE, 'leadId ausente no contexto')
@@ -482,6 +544,7 @@ export async function evaluateCondition(node, context, supabase) {
       case 'lead_source':              evalResult = await evaluateLeadSource(config, context, supabase);              break
       case 'lead_created_date':        evalResult = await evaluateLeadCreatedDate(config, context, supabase);        break
       case 'last_interaction':         evalResult = await evaluateLastInteraction(config, context, supabase);         break
+      case 'meta_window':              evalResult = await evaluateMetaWindow(config, context, supabase);              break
       case 'lead_score':               evalResult = await evaluateLeadScore(config, context, supabase);               break
       case 'opportunity_stage':        evalResult = await evaluateOpportunityStage(config, context, supabase);        break
       case 'opportunity_value':        evalResult = await evaluateOpportunityValue(config, context, supabase);        break

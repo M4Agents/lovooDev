@@ -31,6 +31,7 @@ vi.mock('../../meta-whatsapp/outboundStatusTracking.js', () => ({
 }))
 
 import { sendMetaSessionNode } from '../metaSessionSender.js'
+import * as customerServiceWindow from '../../meta-whatsapp/customerServiceWindow.js'
 
 const COMPANY = '11111111-1111-4111-8111-111111111111'
 const INSTANCE = '33333333-3333-4333-8333-333333333333'
@@ -112,6 +113,8 @@ beforeEach(() => {
   sendTextMessage.mockReset()
   sendTemplateMessage.mockResolvedValue({ messageId: 'wamid.TPL' })
   listMessageTemplates.mockResolvedValue({ templates: [TEMPLATE], nextCursor: null })
+  customerServiceWindow.loadLastInboundTimestamp.mockResolvedValue({ ok: true, lastInboundAt: '2020-01-01T00:00:00.000Z' })
+  customerServiceWindow.resolveCustomerServiceWindow.mockReturnValue({ state: 'closed' })
 })
 
 describe('template no nó de mensagem', () => {
@@ -140,6 +143,42 @@ describe('template no nó de mensagem', () => {
     await expect(sendMetaSessionNode(node(), ctx, supabase())).rejects.toThrow('meta_send_uncertain')
     await expect(sendMetaSessionNode(node(), ctx, supabase())).rejects.toThrow('meta_send_already_attempted')
     expect(sendTemplateMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('envia template condicionado só com a janela pedida', async () => {
+    customerServiceWindow.resolveCustomerServiceWindow.mockReturnValue({ state: 'open' })
+    await expect(sendMetaSessionNode(node({ templateWindow: 'open' }), context(), supabase())).resolves.toMatchObject({ messageId: 'wamid.TPL' })
+
+    customerServiceWindow.resolveCustomerServiceWindow.mockReturnValue({ state: 'closed' })
+    await expect(sendMetaSessionNode(node({ templateWindow: 'open' }), context(), supabase())).rejects.toThrow('customer_service_window_closed')
+
+    customerServiceWindow.resolveCustomerServiceWindow.mockReturnValue({ state: 'closed' })
+    await expect(sendMetaSessionNode(node({ templateWindow: 'closed' }), context(), supabase())).resolves.toMatchObject({ messageId: 'wamid.TPL' })
+
+    customerServiceWindow.resolveCustomerServiceWindow.mockReturnValue({ state: 'open' })
+    await expect(sendMetaSessionNode(node({ templateWindow: 'closed' }), context(), supabase())).rejects.toThrow('customer_service_window_open')
+
+    customerServiceWindow.resolveCustomerServiceWindow.mockReturnValue({ state: 'unknown' })
+    await expect(sendMetaSessionNode(node({ templateWindow: 'open' }), context(), supabase())).rejects.toThrow('customer_service_window_unproven')
+    await expect(sendMetaSessionNode(node({ templateWindow: 'closed' }), context(), supabase())).rejects.toThrow('customer_service_window_unproven')
+
+    expect(sendTemplateMessage).toHaveBeenCalledTimes(2)
+    expect(sendTextMessage).not.toHaveBeenCalled()
+    expect(customerServiceWindow.loadLastInboundTimestamp).toHaveBeenCalledWith(expect.anything(), {
+      companyId: COMPANY,
+      instanceId: INSTANCE,
+      conversationId: CONVERSATION,
+    })
+  })
+
+  it('não transforma texto livre em template quando a janela expira', async () => {
+    await expect(sendMetaSessionNode(node({
+      messageType: 'text',
+      message: 'olá',
+      templateWindow: 'closed',
+    }), context(), supabase())).rejects.toThrow('customer_service_window_closed')
+    expect(sendTemplateMessage).not.toHaveBeenCalled()
+    expect(sendTextMessage).not.toHaveBeenCalled()
   })
 
   it('revalida a aprovação no disparo', async () => {

@@ -233,7 +233,7 @@ export default function MessageConfigModal({ isOpen, onClose, config, onSave, ac
           </div>
           <p className="text-xs text-gray-500 mt-2">
             {provider === 'meta'
-              ? 'Sem conexão neste nó, o envio usa a conexão do gatilho. Texto livre fora da janela de 24h não sai e não vira template. Template aprovado pode sair dentro e fora da janela.'
+              ? 'Sem conexão neste nó, o envio usa a conexão do gatilho. Texto livre fora da janela de 24h não sai e não vira template. Um template sem restrição sai dentro ou fora; a restrição é conferida de novo antes do envio.'
               : loadingInstances
               ? 'Carregando instâncias...'
               : instances.filter(i => i.status === 'connected').length === 0
