@@ -56,6 +56,8 @@ function chain(result) {
     update: () => builder,
     eq: () => builder,
     is: () => builder,
+    order: () => builder,
+    limit: () => builder,
     maybeSingle: () => Promise.resolve(result),
     then: (ok, fail) => Promise.resolve(result).then(ok, fail),
   }

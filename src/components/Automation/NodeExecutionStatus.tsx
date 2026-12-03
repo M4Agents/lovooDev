@@ -61,6 +61,8 @@ const META_RESTRICTIONS: Record<string, string> = {
   template_not_found: 'O template não está aprovado nesta conexão.',
   instance_not_connected: 'A conexão da API Oficial não está ativa.',
   meta_connection_required: 'Selecione a conexão da API Oficial.',
+  recipient_unavailable: 'O destinatário não foi identificado nesta empresa.',
+  conversation_not_found: 'Não há conversa deste lead na conexão selecionada.',
 }
 
 function explainRestriction(code?: string | null) {

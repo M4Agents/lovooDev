@@ -551,12 +551,19 @@ async function processNode(node, allNodes, allEdges, context, supabase) {
 
     const nextNodes = getNextNodes(node, allNodes, allEdges, result)
     for (const next of nextNodes) {
-      await processNode(next, allNodes, allEdges, context, supabase)
+      try {
+        await processNode(next, allNodes, allEdges, context, supabase)
+      } catch (err) {
+        if (err && typeof err === 'object') err.automationLogged = true
+        throw err
+      }
     }
   } catch (err) {
-    console.error(`[executor] erro no nó ${node.id}:`, err?.message)
-    await createLog(context, node, 'error', null, err?.message, supabase)
-    await updateExecutedNodes(context.executionId, node.id, 'error', null, err?.message, supabase)
+    if (!err?.automationLogged) {
+      console.error(`[executor] erro no nó ${node.id}:`, err?.message)
+      await createLog(context, node, 'error', null, err?.message, supabase)
+      await updateExecutedNodes(context.executionId, node.id, 'error', null, err?.message, supabase)
+    }
     throw err
   }
 }
