@@ -18,6 +18,7 @@ import {
   type LeadChatInstance,
   type LeadInstanceOption,
 } from '../../utils/leadChatInstances'
+import { StartOfficialContact } from './StartOfficialContact'
 
 interface ConnectedInstance {
   id: string
@@ -53,6 +54,7 @@ export default function ChatModalSimple({
   const [leadPhone, setLeadPhone] = useState<string>('')
   const [leadName, setLeadName] = useState<string>('')
   const [startingConversation, setStartingConversation] = useState(false)
+  const [provider, setProvider] = useState<'uazapi' | 'meta'>('uazapi')
   const [unifiedGroup, setUnifiedGroup] = useState<UnifiedGroup | null>(null)
   const [unifiedTarget, setUnifiedTarget] = useState<SendDestination | null>(null)
   const metaAdapter = useMetaChannelAdapter(
@@ -72,6 +74,7 @@ export default function ChatModalSimple({
     setLeadPhone('')
     setLeadName('')
     setStartingConversation(false)
+    setProvider('uazapi')
     setUnifiedGroup(null)
     setUnifiedTarget(null)
   }
@@ -343,6 +346,14 @@ export default function ChatModalSimple({
               É necessário ter pelo menos uma instância WhatsApp conectada para iniciar uma conversa com este lead.
             </p>
             <button
+              type="button"
+              onClick={() => setProvider('meta')}
+              className="px-4 py-2 border border-blue-600 text-blue-700 rounded-lg text-sm"
+            >
+              API Oficial
+            </button>
+            {provider === 'meta' && <StartOfficialContact companyId={companyId} leadId={leadId} />}
+            <button
               onClick={onClose}
               className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
             >
@@ -365,6 +376,11 @@ export default function ChatModalSimple({
           <p className="text-sm text-gray-600 mb-6">
             Este lead ainda não possui conversa no WhatsApp. Selecione a instância para iniciar o contato.
           </p>
+          <div className="mb-4 flex justify-center gap-2">
+            <button type="button" onClick={() => setProvider('uazapi')} className="px-3 py-1.5 rounded-lg border text-sm">Uazapi</button>
+            <button type="button" onClick={() => setProvider('meta')} className="px-3 py-1.5 rounded-lg border text-sm">API Oficial</button>
+          </div>
+          {provider === 'meta' && <StartOfficialContact companyId={companyId} leadId={leadId} />}
 
           <div className="mb-6 text-left">
             <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -423,6 +439,15 @@ export default function ChatModalSimple({
         <div className="relative z-20 flex items-center justify-between gap-4 rounded-t-lg px-6 py-4 border-b border-gray-200 bg-gradient-to-r from-blue-50 to-indigo-50 flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <h2 className="text-xl font-semibold text-gray-900 shrink-0">Chat do Lead</h2>
+            {(conversationId || (unifiedTarget && unifiedTarget.provider !== 'meta')) && unifiedTarget?.provider !== 'meta' && (
+              <button
+                type="button"
+                onClick={() => setProvider(provider === 'meta' ? 'uazapi' : 'meta')}
+                className="px-3 py-1.5 rounded-lg border border-blue-600 text-sm text-blue-700"
+              >
+                Iniciar pela API Oficial
+              </button>
+            )}
             {unifiedGroup && unifiedTarget && unifiedGroup.conversations.length > 1 && (
               <select
                 aria-label="Conexão da conversa"
@@ -491,6 +516,10 @@ export default function ChatModalSimple({
             </div>
           ) : noConversation ? (
             renderNoConversationState()
+          ) : provider === 'meta' ? (
+            <div className="flex-1 overflow-auto p-6">
+              <StartOfficialContact companyId={companyId} leadId={leadId} />
+            </div>
           ) : unifiedGroup && unifiedTarget ? (
             <>
               <div className="flex h-full min-h-0 min-w-0 flex-col bg-white" style={{ width: '60%' }}>

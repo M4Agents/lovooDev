@@ -5438,3 +5438,28 @@ describe('POST /api/whatsapp/meta/messages/send-template — visibilidade por at
     expect(mockUploadMedia).not.toHaveBeenCalled();
   });
 });
+
+describe('primeiro contato sem conversa', () => {
+  it('recusa duas vezes sem consultar o banco nem a Graph', async () => {
+    setupGuardOk();
+    mockSvc.from = vi.fn();
+    const body = {
+      company_id: FAKE_COMPANY_ID,
+      instance_id: FAKE_INSTANCE.id,
+      lead_id: 10,
+      template_name: 'confirma',
+      template_language: 'pt_BR',
+      parameter_values: { body: { '1': 'Ana' } },
+    };
+    const first = makeRes();
+    const second = makeRes();
+    await handler(makeReq({ body }), first);
+    await handler(makeReq({ body }), second);
+    expect(first._status).toBe(409);
+    expect(first._body.error).toBe('meta_proactive_not_authorized');
+    expect(first._body.message).toMatch(/autorização verificável/);
+    expect(second._body).toEqual(first._body);
+    expect(mockSvc.from).not.toHaveBeenCalled();
+    expect(mockSendTemplateMessage).not.toHaveBeenCalled();
+  });
+});

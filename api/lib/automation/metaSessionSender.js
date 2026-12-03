@@ -13,6 +13,7 @@ import * as customerServiceWindow from '../meta-whatsapp/customerServiceWindow.j
 import { updateConversationPreview } from '../meta-whatsapp/updateConversationPreview.js'
 import { reconcilePersistedOutboundStatus } from '../meta-whatsapp/outboundStatusTracking.js'
 import { assertResolvedText, loadMetaInterpolation, resolveMetaText } from './metaInterpolation.js'
+import { assertProactiveMetaAuthorized } from '../meta-whatsapp/metaProactiveGate.js'
 
 const AUDIO_MAX = 4 * 1024 * 1024
 const LIMITS = { image: 5 * 1024 * 1024, video: 16 * 1024 * 1024, document: 30 * 1024 * 1024, audio: AUDIO_MAX }
@@ -206,8 +207,9 @@ export async function sendMetaSessionNode(node, context, supabase) {
       if (template && (policy === 'open' || policy === 'closed')) {
         throw fail('customer_service_window_unproven')
       }
-      // O chat homologado persiste o template em meta_messages.conversation_id.
-      // Não há envio avulso para criar essa conversa; isso fica fora desta correção.
+      if (template) {
+        assertProactiveMetaAuthorized()
+      }
       throw fail('conversation_not_found')
     }
   }

@@ -28,6 +28,25 @@ vi.mock('../../WhatsAppChat/InstanceSelector/InstanceAvatar', () => ({
   InstanceAvatar: () => <div />,
 }))
 
+vi.mock('../../../services/metaWhatsAppApi', () => ({
+  metaWhatsAppApi: {
+    getInstances: vi.fn(async () => [{
+      id: 'meta-1',
+      phone_number_id: '1',
+      waba_id: '2',
+      display_name: 'Loja Oficial',
+      phone_number: '5511888888888',
+      verified_name: null,
+      status: 'connected',
+      created_at: '',
+      updated_at: '',
+    }]),
+    requestFirstTemplate: vi.fn(async () => {
+      throw new Error('O envio proativo pela API Oficial está bloqueado. Não há autorização verificável de WhatsApp para este telefone.')
+    }),
+  },
+}))
+
 vi.mock('../../../contexts/AuthContext', () => ({
   useAuth: () => ({
     company: { id: 'company-1', chat_visibility_by_assigned_to: auth.flag },
@@ -286,6 +305,11 @@ describe('ChatModalSimple instâncias do lead', () => {
 
     expect(await screen.findByText('Iniciar conversa')).toBeTruthy()
     expect(screen.queryByTestId('unified-pane')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'API Oficial' }))
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toMatch(/autorização verificável/)
+    expect(await screen.findByRole('option', { name: 'Loja Oficial' })).toBeTruthy()
   })
 
   it('ignora conversa Meta de outra empresa', async () => {
