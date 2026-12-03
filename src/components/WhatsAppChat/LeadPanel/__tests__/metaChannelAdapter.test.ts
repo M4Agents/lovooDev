@@ -126,8 +126,9 @@ describe('metaChannelAdapter', () => {
       canChangeConversationInstance: false,
       supportsScheduledWhatsApp: false,
       supportsConversationMediaLibrary: false,
+      supportsCompanyMediaLibrary: true,
       supportsAiSummarize: false,
-      supportsLibraryDropToComposer: false,
+      supportsLibraryDropToComposer: true,
     })
   })
 

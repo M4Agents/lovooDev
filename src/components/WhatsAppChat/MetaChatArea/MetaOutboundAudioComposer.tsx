@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
 import { type ChatDropBridge } from '../chatDropBridge'
+import { fileFromLibraryPayload } from '../libraryDropFile'
 import { Mic } from 'lucide-react'
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder'
 import { AudioPreviewBar } from '../ChatArea/AudioPreviewBar'
@@ -142,6 +143,13 @@ export function MetaOutboundAudioComposer({
     if (!dropBridgeRef) return
     const bridge: ChatDropBridge = {
       acceptTransfer: (dataTransfer) => {
+        const libraryPayload = dataTransfer.getData('mediaFile')
+        if (libraryPayload) {
+          void fileFromLibraryPayload(libraryPayload)
+            .then((file) => foreignFileRef.current?.(file))
+            .catch(() => {})
+          return
+        }
         const file = dataTransfer.files?.item(0) ?? null
         if (!file) return
         if (file.type.toLowerCase().startsWith('audio/')) {
