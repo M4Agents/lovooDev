@@ -322,9 +322,11 @@ describe('gatilho independente da conexão do nó', () => {
   it('lead sem conversa não dispara texto nem template', async () => {
     const db = scopedDb()
     const base = { instanceId: null, conversationId: null, leadId: LEAD, variables: {} }
+    const templateCtx = context(base)
     await expect(sendMetaSessionNode(node(), context(base), db)).rejects.toThrow('conversation_not_found')
-    await expect(sendMetaSessionNode(node({ messageType: 'template', templateWindow: 'any' }), context(base), db))
-      .rejects.toThrow('conversation_not_found')
+    await expect(sendMetaSessionNode(node({ messageType: 'template', templateWindow: 'any' }), templateCtx, db))
+      .rejects.toMatchObject({ code: 'meta_proactive_not_authorized' })
+    expect(templateCtx.variables.meta_sends).toBeUndefined()
     await expect(sendMetaSessionNode(node({ messageType: 'template', templateWindow: 'closed' }), context(base), db))
       .rejects.toThrow('customer_service_window_unproven')
     await expect(sendMetaSessionNode(node({ messageType: 'template', templateWindow: 'open' }), context(base), db))

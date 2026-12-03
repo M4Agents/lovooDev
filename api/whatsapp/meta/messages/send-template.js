@@ -236,6 +236,23 @@ export default async function handler(req, res) {
     return res.status(auth.status).json({ error: auth.error });
   }
 
+  const rawLeadId = req.body?.lead_id;
+  if ((conversationId == null || conversationId === '') && rawLeadId != null) {
+    const leadId = Number(rawLeadId);
+    if (!instanceId || !UUID_RE.test(instanceId) || !Number.isInteger(leadId) || leadId <= 0) {
+      return res.status(400).json({ error: 'invalid_request' });
+    }
+    const { assertProactiveMetaAuthorized, META_PROACTIVE_NOT_AUTHORIZED } = await import('../../../lib/meta-whatsapp/metaProactiveGate.js');
+    try {
+      assertProactiveMetaAuthorized();
+    } catch (err) {
+      return res.status(409).json({
+        error: err?.code || META_PROACTIVE_NOT_AUTHORIZED,
+        message: err?.message,
+      });
+    }
+  }
+
   // ── 5. Validar contrato restante (somente após auth bem-sucedida) ──────────
 
   // instance_id: UUID obrigatório

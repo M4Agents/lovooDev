@@ -1034,10 +1034,14 @@ export const metaWhatsAppApi = {
       }),
     })
 
-    const data = await res.json().catch(() => ({}) as Record<string, unknown>) as MetaSendTemplateResponse & { error?: string }
+    const data = await res.json().catch(() => ({}) as Record<string, unknown>) as MetaSendTemplateResponse & { error?: string; message?: string }
 
     if (!res.ok) {
-      throw new Error(data.error ?? 'Erro ao enviar template Meta WhatsApp')
+      throw new Error(
+        typeof data.message === 'string' && data.message
+          ? data.message
+          : (data.error ?? 'Erro ao enviar template Meta WhatsApp'),
+      )
     }
 
     // Fail-closed: resposta 2xx malformada não deve ser tratada como sucesso.
@@ -1046,6 +1050,33 @@ export const metaWhatsAppApi = {
     }
 
     return { ok: true, message_id: data.message_id }
+  },
+
+  async requestFirstTemplate(input: {
+    companyId: string
+    instanceId: string
+    leadId: number
+    templateName: string
+    templateLanguage: string
+    parameterValues: MetaTemplateParameterValues
+    headerMediaAssetId?: string
+  }): Promise<never> {
+    const headers = await getAuthHeaders()
+    const res = await fetch('/api/whatsapp/meta/messages/send-template', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        company_id: input.companyId,
+        instance_id: input.instanceId,
+        lead_id: input.leadId,
+        template_name: input.templateName,
+        template_language: input.templateLanguage,
+        parameter_values: input.parameterValues,
+        ...(input.headerMediaAssetId ? { header_media_asset_id: input.headerMediaAssetId } : {}),
+      }),
+    })
+    const data = await res.json().catch(() => ({}) as Record<string, unknown>) as { error?: string; message?: string }
+    throw new Error(data.message || 'O envio proativo pela API Oficial está bloqueado. Não há autorização verificável de WhatsApp para este telefone.')
   },
 
   // ── MVP4B.4D.2C — Picker unificado CML + LMU ─────────────────────────────
