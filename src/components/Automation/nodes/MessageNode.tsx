@@ -94,6 +94,20 @@ const getMessagePreview = (config: any) => {
         hasConfig: !!config.url
       }
     
+    case 'template': {
+      const when = config.templateWindow === 'open'
+        ? 'só com janela aberta'
+        : config.templateWindow === 'closed'
+          ? 'só com janela fechada'
+          : 'dentro ou fora da janela'
+      return {
+        icon: <MessageSquare className="w-2.5 h-2.5 text-white" />,
+        title: 'Template Meta',
+        preview: config.templateName ? `${config.templateName} · ${when}` : 'Selecione um template',
+        hasConfig: !!(config.templateName && config.templateLanguage)
+      }
+    }
+
     default:
       return {
         icon: <MessageSquare className="w-2.5 h-2.5 text-white" />,

@@ -14,6 +14,7 @@ import { validateMediaAsset } from '../meta-whatsapp/mediaAsset.js'
 import { updateConversationPreview } from '../meta-whatsapp/updateConversationPreview.js'
 import { reconcilePersistedOutboundStatus } from '../meta-whatsapp/outboundStatusTracking.js'
 import { replaceVariables } from './whatsappSender.js'
+import * as customerServiceWindow from '../meta-whatsapp/customerServiceWindow.js'
 
 const MAX_PAGES = 3
 
@@ -73,6 +74,23 @@ async function findApprovedTemplate(token, wabaId, name, language) {
   }
   if (!complete || matches.length !== 1) throw fail('template_not_found')
   return matches[0]
+}
+
+async function assertTemplatePolicy(supabase, context, instance, conversation, policy) {
+  if (policy !== 'open' && policy !== 'closed') return
+  const loaded = await customerServiceWindow.loadLastInboundTimestamp(supabase, {
+    companyId: context.companyId,
+    instanceId: instance.id,
+    conversationId: conversation.id,
+  })
+  if (!loaded?.ok) throw fail('customer_service_window_unproven')
+  const window = customerServiceWindow.resolveCustomerServiceWindow({
+    lastInboundAt: loaded.lastInboundAt,
+  })
+  if (window.state === policy) return
+  if (window.state === 'closed') throw fail('customer_service_window_closed')
+  if (window.state === 'open') throw fail('customer_service_window_open')
+  throw fail('customer_service_window_unproven')
 }
 
 async function claim(supabase, context, nodeId) {
@@ -135,6 +153,7 @@ export async function sendMetaTemplateNode({ supabase, context, node, instance, 
     })
   }
 
+  await assertTemplatePolicy(supabase, context, instance, conversation, config.templateWindow)
   const claimed = await claim(supabase, context, node.id)
   if (claimed.duplicate) return { sent: true, duplicate: true, messageId: claimed.prior.wamid }
 

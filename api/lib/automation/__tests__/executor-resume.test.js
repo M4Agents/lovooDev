@@ -14,7 +14,7 @@
 // =============================================================================
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { resumeFromNode, resumeClaimedExecution } from '../executor.js'
+import { resumeFromNode, resumeClaimedExecution, processFlowAsync } from '../executor.js'
 
 // ---------------------------------------------------------------------------
 // Mocks de módulos externos
@@ -422,6 +422,35 @@ describe('resumeClaimedExecution — caminho pós-claim', () => {
     expect(result?.completed).toBe(true)
     const visitedA = supabase._state.logInserts.some(l => l.node_id === 'end-a')
     expect(visitedA).toBe(true)
+  })
+
+  it('TC14b — condição verdadeira segue só o caminho true', async () => {
+    const trigger = { id: 'trigger', type: 'trigger', data: { config: {} }, position: { x: 0, y: 0 } }
+    const conditionNode = {
+      id: 'condition',
+      type: 'condition',
+      data: { config: { type: 'meta_window', operator: 'is_open' } },
+      position: { x: 0, y: 80 },
+    }
+    const flow = {
+      id: 'flow-uuid',
+      nodes: [trigger, conditionNode, END_NODE_A, END_NODE_B],
+      edges: [
+        { id: 'e0', source: 'trigger', target: 'condition' },
+        { id: 'e1', source: 'condition', target: 'end-a', sourceHandle: 'true' },
+        { id: 'e2', source: 'condition', target: 'end-b', sourceHandle: 'false' },
+      ],
+    }
+    const { evaluateCondition } = await import('../conditionEval.js')
+    evaluateCondition.mockReset()
+    evaluateCondition.mockResolvedValue({ result: true, type: 'meta_window' })
+    const supabase = makeSupabase()
+
+    await processFlowAsync(flow, { ...BASE_EXECUTION_LEGACY, status: 'running' }, supabase)
+    expect(evaluateCondition).toHaveBeenCalled()
+
+    expect(supabase._state.logInserts.some(l => l.node_id === 'end-a')).toBe(true)
+    expect(supabase._state.logInserts.some(l => l.node_id === 'end-b')).toBe(false)
   })
 
   it('TC16 — falha após claim é propagada (não swallowed)', async () => {

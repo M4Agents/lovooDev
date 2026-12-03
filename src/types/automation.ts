@@ -594,7 +594,7 @@ export interface UpdateOpportunityActionConfig {
 
 export type ConditionType =
   | 'lead_field' | 'lead_tags' | 'lead_source' | 'lead_created_date'
-  | 'last_interaction' | 'custom_field' | 'lead_count' | 'lead_score'
+  | 'last_interaction' | 'meta_window' | 'custom_field' | 'lead_count' | 'lead_score'
   | 'opportunity_stage' | 'opportunity_value' | 'opportunity_stage_duration'
   | 'opportunity_owner' | 'opportunity_close_date' | 'opportunity_probability'
   | 'pending_activities' | 'last_activity' | 'next_activity' | 'activity_completion_rate'
@@ -613,6 +613,7 @@ export interface SingleCondition {
   filters?: Record<string, any>
   tags?: string[]
   channel?: string
+  instanceId?: string
   activity_type?: string
   entity?: string
 }
@@ -631,6 +632,8 @@ export interface ConditionConfig {
   field_id?: string
   unit?: 'hours' | 'days' | 'weeks' | 'months'
   filters?: Record<string, any>
+  channel?: 'whatsapp' | 'meta'
+  instanceId?: string
   logic?: 'AND' | 'OR'
   conditions?: SingleCondition[]
   groups?: ConditionGroup[]

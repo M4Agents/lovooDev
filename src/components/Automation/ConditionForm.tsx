@@ -3,6 +3,7 @@ import { Plus, X, AlertCircle } from 'lucide-react'
 import { SingleCondition, ConditionType } from '../../types/automation'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
+import { useMetaWhatsAppInstances } from '../../hooks/useMetaWhatsAppInstances'
 
 interface ConditionFormProps {
   config: any
@@ -18,7 +19,7 @@ const CONDITION_CATEGORIES = [
       { id: 'lead_tags', label: 'Tags do Lead', description: 'Verificar tags atribuídas' },
       { id: 'lead_source', label: 'Origem do Lead', description: 'WhatsApp, site, etc.' },
       { id: 'lead_created_date', label: 'Data de Criação', description: 'Quando o lead foi criado' },
-      { id: 'last_interaction', label: 'Última Interação', description: 'Tempo desde última mensagem' },
+      { id: 'last_interaction', label: 'Última Interação', description: 'Tempo desde a última mensagem, na Uazapi ou na Meta' },
       { id: 'lead_score', label: 'Score do Lead', description: 'Pontuação de qualificação' },
     ]
   },
@@ -30,6 +31,13 @@ const CONDITION_CATEGORIES = [
       { id: 'opportunity_value', label: 'Valor', description: 'Valor da oportunidade' },
       { id: 'opportunity_owner', label: 'Responsável', description: 'Quem é o responsável' },
       { id: 'opportunity_stage_duration', label: 'Tempo no Estágio', description: 'Há quanto tempo está na etapa' },
+    ]
+  },
+  {
+    id: 'whatsapp',
+    label: 'WhatsApp',
+    types: [
+      { id: 'meta_window', label: 'Janela de 24h', description: 'Aberta, fechada ou desconhecida na conexão Meta' },
     ]
   },
   {
@@ -75,6 +83,11 @@ const OPERATORS_BY_TYPE: Record<string, Array<{ value: string, label: string }>>
     { value: 'is_older_than', label: 'foi há mais de' },
     { value: 'is_newer_than', label: 'foi há menos de' },
     { value: 'never_interacted', label: 'nunca interagiu' },
+  ],
+  meta_window: [
+    { value: 'is_open', label: 'está aberta' },
+    { value: 'is_closed', label: 'está fechada' },
+    { value: 'is_unknown', label: 'é desconhecida' },
   ],
   lead_score: [
     { value: 'equals', label: 'é igual a' },
@@ -154,7 +167,10 @@ export function ConditionForm({ config, setConfig }: ConditionFormProps) {
   const [sources, setSources] = useState<string[]>([])
   const [selectedFunnel, setSelectedFunnel] = useState<string>('')
   const [selectedTags, setSelectedTags] = useState<string[]>([])
+  const [channel, setChannel] = useState<'whatsapp' | 'meta'>(config?.channel === 'meta' ? 'meta' : 'whatsapp')
+  const [instanceId, setInstanceId] = useState(config?.instanceId || '')
   const [validationError, setValidationError] = useState<string | null>(null)
+  const { instances: metaInstances } = useMetaWhatsAppInstances(company?.id)
 
   useEffect(() => {
     if (config?.type) {
@@ -164,6 +180,10 @@ export function ConditionForm({ config, setConfig }: ConditionFormProps) {
       setField(config.field || '')
       setUnit(config.unit || 'days')
       setSelectedTags(config.tags || [])
+      setChannel(config.channel === 'meta' ? 'meta' : 'whatsapp')
+      setInstanceId(config.instanceId || '')
+      const category = CONDITION_CATEGORIES.find(cat => cat.types.some(type => type.id === config.type))
+      if (category) setSelectedCategory(category.id)
     }
   }, [config])
 
@@ -264,12 +284,14 @@ export function ConditionForm({ config, setConfig }: ConditionFormProps) {
   const NO_VALUE_OPERATORS = new Set([
     'is_empty', 'is_not_empty', 'never_interacted', 'has_no_owner',
     'is_first_day', 'is_last_day', 'is_today', 'is_yesterday',
-    'is_this_week', 'is_this_month',
+    'is_this_week', 'is_this_month', 'is_open', 'is_closed', 'is_unknown',
   ])
 
   const validateCondition = (): string | null => {
     if (!selectedType) return 'Selecione o tipo de condição.'
     if (!operator) return 'Selecione o operador.'
+    if (selectedType === 'meta_window' && !instanceId) return 'Selecione a conexão Meta.'
+    if (selectedType === 'last_interaction' && channel === 'meta' && !instanceId) return 'Selecione a conexão Meta.'
 
     if (NO_VALUE_OPERATORS.has(operator)) return null
 
@@ -348,6 +370,13 @@ export function ConditionForm({ config, setConfig }: ConditionFormProps) {
     if (selectedType === 'lead_tags') {
       newConfig.tags = selectedTags
     }
+    if (selectedType === 'last_interaction' && channel === 'meta') {
+      newConfig.channel = 'meta'
+      newConfig.instanceId = instanceId
+    }
+    if (selectedType === 'meta_window') {
+      newConfig.instanceId = instanceId
+    }
 
     setConfig(newConfig)
   }
@@ -395,8 +424,50 @@ export function ConditionForm({ config, setConfig }: ConditionFormProps) {
   const renderValueInput = () => {
     if (!selectedType || !operator) return null
 
-    if (['is_empty', 'is_not_empty', 'never_interacted', 'has_no_owner', 'is_first_day', 'is_last_day', 'is_today', 'is_yesterday', 'is_this_week', 'is_this_month'].includes(operator)) {
-      return null
+    const metaScope = selectedType === 'meta_window' || selectedType === 'last_interaction' ? (
+      <div className="space-y-3">
+        {selectedType === 'last_interaction' && (
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Canal</label>
+            <select
+              value={channel}
+              onChange={(e) => {
+                const next = e.target.value === 'meta' ? 'meta' : 'whatsapp'
+                setChannel(next)
+                if (next !== 'meta') setInstanceId('')
+              }}
+              className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+            >
+              <option value="whatsapp">WhatsApp (Uazapi)</option>
+              <option value="meta">API Oficial Meta</option>
+            </select>
+          </div>
+        )}
+        {(selectedType === 'meta_window' || channel === 'meta') && (
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Conexão Meta</label>
+            <select
+              value={instanceId}
+              onChange={(e) => setInstanceId(e.target.value)}
+              className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+            >
+              <option value="">Selecionar</option>
+              {metaInstances.filter(instance => instance.status === 'connected').map(instance => (
+                <option key={instance.id} value={instance.id}>
+                  {instance.display_name || instance.verified_name || instance.phone_number || instance.id}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-gray-500 mt-1">
+              A condição é recalculada quando o fluxo chega aqui, inclusive depois de um atraso. Desconhecida não conta como aberta nem fechada.
+            </p>
+          </div>
+        )}
+      </div>
+    ) : null
+
+    if (['is_empty', 'is_not_empty', 'never_interacted', 'has_no_owner', 'is_first_day', 'is_last_day', 'is_today', 'is_yesterday', 'is_this_week', 'is_this_month', 'is_open', 'is_closed', 'is_unknown'].includes(operator)) {
+      return metaScope
     }
 
     if (selectedType === 'lead_field') {
@@ -581,6 +652,8 @@ export function ConditionForm({ config, setConfig }: ConditionFormProps) {
 
     if (['is_older_than', 'is_newer_than', 'is_longer_than', 'is_shorter_than'].includes(operator)) {
       return (
+        <>
+        {metaScope}
         <div className="grid grid-cols-2 gap-2">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Quantidade</label>
@@ -606,6 +679,7 @@ export function ConditionForm({ config, setConfig }: ConditionFormProps) {
             </select>
           </div>
         </div>
+        </>
       )
     }
 
@@ -651,7 +725,7 @@ export function ConditionForm({ config, setConfig }: ConditionFormProps) {
 
       <div>
         <label className="block text-sm font-medium text-gray-700 mb-2">Categoria</label>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2">
           {CONDITION_CATEGORIES.map(cat => (
             <button
               key={cat.id}

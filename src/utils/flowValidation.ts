@@ -166,6 +166,7 @@ export function validateFlow(nodes: Node[], edges: Edge[]): ValidationResult {
           'day_of_week',
           'time_of_day',
           'day_of_month',
+          'meta_window',
         ])
 
         const condType = config.type as string | undefined
@@ -189,7 +190,20 @@ export function validateFlow(nodes: Node[], edges: Edge[]): ValidationResult {
             })
           }
         }
-        // Tipos fieldless: sem exigência de field — validação de operador fica no ConditionForm
+        if (condType === 'meta_window' && !config.instanceId) {
+          errors.push({
+            nodeId: node.id,
+            type: 'error',
+            message: `Bloco de condição "${node.data.label}" não tem a conexão Meta`
+          })
+        }
+        if (condType === 'last_interaction' && config.channel === 'meta' && !config.instanceId) {
+          errors.push({
+            nodeId: node.id,
+            type: 'error',
+            message: `Bloco de condição "${node.data.label}" não tem a conexão Meta`
+          })
+        }
         break
       }
 

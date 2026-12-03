@@ -27,8 +27,18 @@ export default function MetaTemplateNodeForm({ companyId, instanceId, config, on
           <p className="text-xs text-gray-500 mt-1">{config.templateLanguage}</p>
         )}
       </div>
+      <label className="block text-sm font-medium text-gray-700">Quando enviar</label>
+      <select
+        value={config.templateWindow === 'open' || config.templateWindow === 'closed' ? config.templateWindow : 'any'}
+        onChange={(event) => onChange({ templateWindow: event.target.value })}
+        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+      >
+        <option value="any">Dentro ou fora da janela</option>
+        <option value="open">Somente com a janela aberta</option>
+        <option value="closed">Somente com a janela fechada</option>
+      </select>
       <p className="text-xs text-gray-500">
-        Os parâmetros aceitam dados do lead, como {'{{lead.nome}}'}. A aprovação é conferida de novo no disparo, imediato ou depois de um atraso.
+        Os parâmetros aceitam dados do lead, como {'{{lead.nome}}'}. A aprovação e a janela são conferidas de novo no disparo, imediato ou depois de um atraso. Janela desconhecida não libera um envio condicionado. Texto livre não vira template.
       </p>
       <button
         type="button"
