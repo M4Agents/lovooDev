@@ -48,6 +48,7 @@ export interface MetaTemplatePickerProps {
     parameterValues: MetaTemplateParameterValues,
     headerPickerId?: string,
   ) => Promise<void>
+  submitLabel?: string
 }
 
 // ── Helpers puros ─────────────────────────────────────────────────────────────
@@ -248,7 +249,7 @@ function paramsComplete(tmpl: MetaWhatsAppTemplate, vals: MetaTemplateParameterV
 // ── Componente ────────────────────────────────────────────────────────────────
 
 export function MetaTemplatePicker({
-  companyId, instanceId, open, sending, onClose, onSend,
+  companyId, instanceId, open, sending, onClose, onSend, submitLabel = 'Enviar',
 }: MetaTemplatePickerProps) {
   type LoadState = 'idle' | 'loading' | 'done' | 'error'
 
@@ -371,7 +372,7 @@ export function MetaTemplatePicker({
 
   return (
     <div
-      className="fixed inset-0 bg-black/30 z-40 flex items-end sm:items-center justify-center p-4"
+      className="fixed inset-0 bg-black/30 z-[80] flex items-end sm:items-center justify-center p-4"
       onClick={e => { if (e.target === e.currentTarget) onClose() }}
       data-testid="template-picker-overlay"
     >
@@ -546,7 +547,7 @@ export function MetaTemplatePicker({
           </button>
           <button type="button" onClick={handleSend} disabled={!canSend} aria-label="Enviar template"
             className="rounded-lg bg-blue-500 px-4 py-2 text-sm font-medium text-white hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
-            {sending ? 'Enviando…' : 'Enviar'}
+            {sending ? 'Enviando…' : submitLabel}
           </button>
         </div>
       </div>

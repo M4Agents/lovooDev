@@ -143,7 +143,7 @@ export async function sendMetaSessionNode(node, context, supabase) {
 
   const { data: instance } = await supabase
     .from('meta_whatsapp_instances')
-    .select('id, company_id, phone_number_id, status')
+    .select('id, company_id, phone_number_id, waba_id, status')
     .eq('id', instanceId)
     .eq('company_id', context.companyId)
     .is('deleted_at', null)
@@ -171,6 +171,11 @@ export async function sendMetaSessionNode(node, context, supabase) {
   let token
   try { token = decryptMetaToken(credential.access_token_enc) }
   catch { throw fail('credential_unavailable') }
+
+  if ((config.messageType || 'text') === 'template') {
+    const { sendMetaTemplateNode } = await import('./metaTemplateSender.js')
+    return sendMetaTemplateNode({ supabase, context, node, instance, conversation, to, token })
+  }
 
   await assertWindow(supabase, context.companyId, instance.id, conversation.id)
   await claimAttempt(supabase, context, node.id)

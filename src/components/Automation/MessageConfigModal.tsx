@@ -5,7 +5,7 @@
 // =====================================================
 
 import { useState, useEffect } from 'react'
-import { ArrowLeft, X, Settings, AlertCircle } from 'lucide-react'
+import { ArrowLeft, X, Settings, AlertCircle, FileText } from 'lucide-react'
 import MessageTypeSelector, { MessageType } from './MessageTypeSelector'
 import MessageTextForm from './forms/MessageTextForm'
 import UserInputForm from './forms/UserInputForm'
@@ -13,6 +13,7 @@ import DelayForm from './forms/DelayForm'
 import AudioMessageForm from './forms/AudioMessageForm'
 import FileAttachmentForm from './forms/FileAttachmentForm'
 import DynamicUrlForm from './forms/DynamicUrlForm'
+import MetaTemplateNodeForm from './forms/MetaTemplateNodeForm'
 import { useAuth } from '../../contexts/AuthContext'
 import { useWhatsAppInstances } from '../../hooks/useWhatsAppInstances'
 import { useMetaWhatsAppInstances } from '../../hooks/useMetaWhatsAppInstances'
@@ -87,6 +88,10 @@ export default function MessageConfigModal({ isOpen, onClose, config, onSave, ac
         if (!currentConfig.url?.trim())
           return 'A URL não pode estar vazia.'
         break
+      case 'template':
+        if (provider !== 'meta' || !currentConfig.templateName || !currentConfig.templateLanguage)
+          return 'Selecione um template aprovado da conexão Meta.'
+        break
     }
     return null
   }
@@ -136,6 +141,15 @@ export default function MessageConfigModal({ isOpen, onClose, config, onSave, ac
         return <FileAttachmentForm config={currentConfig} onChange={handleConfigChange} companyId={company?.id || ''} />
       case 'dynamic_url':
         return <DynamicUrlForm config={currentConfig} onChange={handleConfigChange} />
+      case 'template':
+        return (
+          <MetaTemplateNodeForm
+            companyId={company?.id || ''}
+            instanceId={selectedInstance}
+            config={currentConfig}
+            onChange={handleConfigChange}
+          />
+        )
       default:
         return null
     }
@@ -178,8 +192,10 @@ export default function MessageConfigModal({ isOpen, onClose, config, onSave, ac
           <select
             value={provider}
             onChange={(e) => {
-              setProvider(e.target.value === 'meta' ? 'meta' : 'whatsapp')
+              const next = e.target.value === 'meta' ? 'meta' : 'whatsapp'
+              setProvider(next)
               setSelectedInstance('')
+              if (next !== 'meta' && selectedType === 'template') setSelectedType(null)
             }}
             className="w-full mb-3 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           >
@@ -217,7 +233,7 @@ export default function MessageConfigModal({ isOpen, onClose, config, onSave, ac
           </div>
           <p className="text-xs text-gray-500 mt-2">
             {provider === 'meta'
-              ? 'Sem conexão neste nó, o envio usa a conexão do gatilho. Fora da janela de 24h o envio não acontece.'
+              ? 'Sem conexão neste nó, o envio usa a conexão do gatilho. Texto livre fora da janela de 24h não sai e não vira template. Template aprovado pode sair dentro e fora da janela.'
               : loadingInstances
               ? 'Carregando instâncias...'
               : instances.filter(i => i.status === 'connected').length === 0
@@ -229,7 +245,15 @@ export default function MessageConfigModal({ isOpen, onClose, config, onSave, ac
         {/* Content */}
         <div className="flex-1 overflow-y-auto px-6 py-4">
           {!selectedType ? (
-            <MessageTypeSelector onSelectType={handleSelectType} />
+            <MessageTypeSelector
+              onSelectType={handleSelectType}
+              extraTypes={provider === 'meta' ? [{
+                id: 'template',
+                label: 'Template Meta',
+                icon: <FileText className="w-4 h-4" />,
+                description: 'Template aprovado, com prévia, idioma, mídia e botões',
+              }] : []}
+            />
           ) : (
             renderForm()
           )}
