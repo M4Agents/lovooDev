@@ -244,6 +244,69 @@ export async function dispatchMessageReceivedTrigger(
           }
         }
 
+        // API Oficial: uma execução por empresa, conexão, wamid e fluxo.
+        // Não usa a janela de 60s por lead — mensagens consecutivas distintas seguem.
+        // A exclusão concorrente do webhook é o UNIQUE (instance_id, wamid),
+        // que só deixa created=true para um request. Aqui a consulta cobre o retry
+        // sequencial. A execução é concluída sem percorrer nós: o cron de PROD
+        // retoma delay e pausa, e não pode enviar este fluxo pela Uazapi.
+        if (channel === 'meta') {
+          if (!messageId || !instanceId) {
+            dispatchResult.skippedFlows++
+            continue
+          }
+          const { data: existingMeta } = await supabase
+            .from('automation_executions')
+            .select('id')
+            .eq('company_id', companyId)
+            .eq('flow_id', flow.id)
+            .eq('trigger_data->>channel', 'meta')
+            .eq('trigger_data->>message_id', messageId)
+            .eq('trigger_data->>instance_id', instanceId)
+            .maybeSingle()
+
+          if (existingMeta) {
+            dispatchResult.existingExecutions++
+            continue
+          }
+
+          const execution = await createExecution(flow, {
+            lead_id:         leadId,
+            conversation_id: conversationId,
+            instance_id:     instanceId,
+            message_id:      messageId,
+            text,
+            channel:         'meta',
+            direction:       'inbound',
+            sender_type:     'lead',
+            variables:       customVariables,
+          }, companyId, supabase)
+
+          if (!execution) {
+            dispatchResult.failedFlows++
+            continue
+          }
+
+          const { error: closeErr } = await supabase
+            .from('automation_executions')
+            .update({
+              status:       'completed',
+              completed_at: new Date().toISOString(),
+            })
+            .eq('id', execution.id)
+            .eq('company_id', companyId)
+            .eq('status', 'running')
+
+          if (closeErr) {
+            console.error(`${tag} flow=${flow.id} — execução Meta não concluída:`, closeErr.message)
+            dispatchResult.failedFlows++
+            continue
+          }
+
+          dispatchResult.createdExecutions++
+          continue
+        }
+
         // Deduplicação legada por lead_id + flow (WhatsApp, quando leadId disponível)
         if (channel !== 'instagram' && leadId) {
           const since = new Date(Date.now() - DEDUP_WINDOW_MS).toISOString()

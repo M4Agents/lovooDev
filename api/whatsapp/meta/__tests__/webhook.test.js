@@ -53,6 +53,18 @@ vi.mock('../../../lib/meta-whatsapp/inboundMediaProcessor.js', () => ({
   downloadAndStoreInboundMedia: (...args) => mockDownloadAndStoreInboundMedia(...args),
 }));
 
+const mockDispatchMessageReceivedTrigger = vi.fn(async () => ({
+  matchedFlows: 0,
+  createdExecutions: 0,
+  existingExecutions: 0,
+  skippedFlows: 0,
+  failedFlows: 0,
+  errors: [],
+}));
+vi.mock('../../../lib/automation/dispatchMessageReceivedTrigger.js', () => ({
+  dispatchMessageReceivedTrigger: (...args) => mockDispatchMessageReceivedTrigger(...args),
+}));
+
 import handler from '../webhook.js';
 
 // =============================================================================

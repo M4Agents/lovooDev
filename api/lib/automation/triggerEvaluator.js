@@ -173,6 +173,12 @@ function matchesMessageReceived(trigger, eventData) {
     if (config.instanceId && config.instanceId !== eventData.instance_id) return false
   }
 
+  // API Oficial: conexão obrigatória. Sem instanceId não casa nenhuma mensagem,
+  // para um fluxo Meta não capturar todas as conexões da empresa.
+  if (configuredChannel === 'meta') {
+    if (!config.instanceId || config.instanceId !== eventData.instance_id) return false
+  }
+
   // Instagram: validar connection_id configurado
   // Impede que um flow da conta A processe mensagens da conta B da mesma empresa.
   if (configuredChannel === 'instagram' || configuredChannel === 'any') {
