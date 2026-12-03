@@ -154,12 +154,16 @@ vi.mock('../MetaTemplatePicker', () => ({
 
 import { useMetaChatMessages }    from '../../../../hooks/chat/useMetaChatMessages'
 import { metaWhatsAppApi }        from '../../../../services/metaWhatsAppApi'
-import { resetMetaOptimisticForTests } from '../../../../services/chat/metaOptimisticSend'
+import { listMetaOptimistic, resetMetaOptimisticForTests } from '../../../../services/chat/metaOptimisticSend'
 
 const mockUseMetaChatMessages = useMetaChatMessages as ReturnType<typeof vi.fn>
 const mockSendMessage         = metaWhatsAppApi.sendMessage  as ReturnType<typeof vi.fn>
 const mockSendTemplate        = metaWhatsAppApi.sendTemplate as ReturnType<typeof vi.fn>
 const mockImportMedia         = metaWhatsAppApi.importMedia  as ReturnType<typeof vi.fn>
+
+function bubbleNotice(conversationId = CONV_ID) {
+  return listMetaOptimistic(COMPANY_ID, [conversationId]).at(-1)?.notice ?? ''
+}
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -650,10 +654,8 @@ describe('MetaChatArea — MVP3D', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /enviar/i }))
     })
-    await waitFor(() => {
-      expect(screen.getByRole('alert')).toBeTruthy()
-      expect(screen.getByRole('alert').textContent).toContain('Instância não encontrada')
-    })
+    await waitFor(() => expect(bubbleNotice()).toContain('Instância não encontrada'))
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   // MA-29 — send_persistence_failed: aviso especial
@@ -666,10 +668,8 @@ describe('MetaChatArea — MVP3D', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /enviar/i }))
     })
-    await waitFor(() => {
-      const alert = screen.getByRole('alert')
-      expect(alert.textContent).toContain('possivelmente enviada')
-    })
+    await waitFor(() => expect(bubbleNotice()).toContain('possivelmente enviada'))
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   // MA-30 — send_persistence_failed: preserva texto
@@ -683,7 +683,7 @@ describe('MetaChatArea — MVP3D', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /enviar/i }))
     })
-    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy())
+    await waitFor(() => expect(bubbleNotice()).toContain('possivelmente enviada'))
     expect(textarea.value).toBe('')
     expect(mockSendMessage).toHaveBeenCalledTimes(1)
   })
@@ -699,7 +699,7 @@ describe('MetaChatArea — MVP3D', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /enviar/i }))
     })
-    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy())
+    await waitFor(() => expect(bubbleNotice()).toContain('possivelmente enviada'))
     expect(refresh).not.toHaveBeenCalled()
   })
 
@@ -713,10 +713,7 @@ describe('MetaChatArea — MVP3D', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /enviar/i }))
     })
-    await waitFor(() => {
-      const alert = screen.getByRole('alert')
-      expect(alert.textContent).toContain('template')
-    })
+    await waitFor(() => expect(bubbleNotice()).toContain('template'))
   })
 
   // MA-33 — instance_not_connected: mensagem correta
@@ -730,7 +727,7 @@ describe('MetaChatArea — MVP3D', () => {
       fireEvent.click(screen.getByRole('button', { name: /enviar/i }))
     })
     await waitFor(() => {
-      expect(screen.getByRole('alert').textContent).toContain('instância não está conectada')
+      expect(bubbleNotice()).toContain('instância não está conectada')
     })
   })
 
@@ -982,7 +979,7 @@ describe('MetaChatArea — MVP3D', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /enviar/i }))
     })
-    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy())
+    await waitFor(() => expect(bubbleNotice()).not.toBe(''))
     // Mensagem original ainda visível na lista
     expect(screen.getByText('Mensagem visível')).toBeTruthy()
   })
@@ -1041,9 +1038,10 @@ describe('MetaChatArea — MVP3D', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /enviar/i }))
     })
-    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy())
+    await waitFor(() => expect(bubbleNotice()).not.toBe(''))
+    expect(screen.queryByRole('alert')).toBeNull()
 
-    // Segundo envio (sucesso) — reescrever texto pois o primeiro não limpou
+    // Segundo envio (sucesso) — o compositor já está livre
     fireEvent.change(textarea, { target: { value: 'Texto novamente' } })
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /enviar/i }))
@@ -1156,8 +1154,11 @@ describe('MetaChatArea — MVP4A Templates', () => {
 
     render(<MetaChatArea companyId={COMPANY_ID} conversationId={CONV_ID} conversation={CONV_FULL} />)
     fireEvent.click(screen.getByRole('button', { name: /template/i }))
-    fireEvent.click(screen.getByText('Enviar template mock'))
-    fireEvent.click(screen.getByText('Enviar template mock'))
+    const send = screen.getByText('Enviar template mock')
+    await act(async () => {
+      send.click()
+      send.click()
+    })
     await act(async () => { resolveSend({ ok: true, message_id: FAKE_WAMID }) })
     expect(mockSendTemplate).toHaveBeenCalledTimes(1)
   })
@@ -1168,9 +1169,8 @@ describe('MetaChatArea — MVP4A Templates', () => {
     render(<MetaChatArea companyId={COMPANY_ID} conversationId={CONV_ID} conversation={CONV_FULL} />)
     fireEvent.click(screen.getByRole('button', { name: /template/i }))
     await act(async () => { fireEvent.click(screen.getByText('Enviar template mock')) })
-    await waitFor(() =>
-      expect(screen.getByRole('alert').textContent).toContain('Template não encontrado')
-    )
+    await waitFor(() => expect(bubbleNotice()).toContain('Template não encontrado'))
+    expect(screen.queryByTestId('template-picker-mock')).toBeNull()
   })
 
   it('MA-62: erro template_language_not_found → mensagem de erro correta', async () => {
@@ -1179,7 +1179,7 @@ describe('MetaChatArea — MVP4A Templates', () => {
     fireEvent.click(screen.getByRole('button', { name: /template/i }))
     await act(async () => { fireEvent.click(screen.getByText('Enviar template mock')) })
     await waitFor(() =>
-      expect(screen.getByRole('alert').textContent).toContain('Idioma do template')
+      expect(bubbleNotice()).toContain('Idioma do template')
     )
   })
 
@@ -1189,7 +1189,7 @@ describe('MetaChatArea — MVP4A Templates', () => {
     fireEvent.click(screen.getByRole('button', { name: /template/i }))
     await act(async () => { fireEvent.click(screen.getByText('Enviar template mock')) })
     await waitFor(() =>
-      expect(screen.getByRole('alert').textContent).toContain('formatos não suportados')
+      expect(bubbleNotice()).toContain('formatos não suportados')
     )
   })
 
@@ -1199,7 +1199,7 @@ describe('MetaChatArea — MVP4A Templates', () => {
     fireEvent.click(screen.getByRole('button', { name: /template/i }))
     await act(async () => { fireEvent.click(screen.getByText('Enviar template mock')) })
     await waitFor(() =>
-      expect(screen.getByRole('alert').textContent).toContain('parâmetros fornecidos')
+      expect(bubbleNotice()).toContain('parâmetros fornecidos')
     )
   })
 
@@ -1294,8 +1294,8 @@ describe('MetaChatArea — MVP4B media template', () => {
     render(<MetaChatArea companyId={COMPANY_ID} conversationId={CONV_ID} conversation={CONV_FULL} />)
     fireEvent.click(screen.getByRole('button', { name: /template/i }))
     await act(async () => { fireEvent.click(screen.getByTestId('send-media-template-btn')) })
-    await waitFor(() => screen.getByRole('alert'))
-    expect(screen.getByRole('alert').textContent).toMatch(/cabeçalho/i)
+    await waitFor(() => expect(bubbleNotice()).toMatch(/cabeçalho/i))
+    expect(screen.queryByTestId('template-picker-mock')).toBeNull()
   })
 
   it('MCA-05: erro media_asset_not_found exibe mensagem amigável', async () => {
@@ -1303,8 +1303,7 @@ describe('MetaChatArea — MVP4B media template', () => {
     render(<MetaChatArea companyId={COMPANY_ID} conversationId={CONV_ID} conversation={CONV_FULL} />)
     fireEvent.click(screen.getByRole('button', { name: /template/i }))
     await act(async () => { fireEvent.click(screen.getByTestId('send-media-template-btn')) })
-    await waitFor(() => screen.getByRole('alert'))
-    expect(screen.getByRole('alert').textContent).toMatch(/biblioteca|removida/i)
+    await waitFor(() => expect(bubbleNotice()).toMatch(/biblioteca|removida/i))
   })
 
   it('MCA-06: erro media_asset_too_large exibe mensagem amigável', async () => {
@@ -1312,8 +1311,7 @@ describe('MetaChatArea — MVP4B media template', () => {
     render(<MetaChatArea companyId={COMPANY_ID} conversationId={CONV_ID} conversation={CONV_FULL} />)
     fireEvent.click(screen.getByRole('button', { name: /template/i }))
     await act(async () => { fireEvent.click(screen.getByTestId('send-media-template-btn')) })
-    await waitFor(() => screen.getByRole('alert'))
-    expect(screen.getByRole('alert').textContent).toMatch(/grande demais/i)
+    await waitFor(() => expect(bubbleNotice()).toMatch(/grande demais/i))
   })
 
   it('MCA-07: erro media_asset_type_mismatch exibe mensagem amigável', async () => {
@@ -1321,8 +1319,7 @@ describe('MetaChatArea — MVP4B media template', () => {
     render(<MetaChatArea companyId={COMPANY_ID} conversationId={CONV_ID} conversation={CONV_FULL} />)
     fireEvent.click(screen.getByRole('button', { name: /template/i }))
     await act(async () => { fireEvent.click(screen.getByTestId('send-media-template-btn')) })
-    await waitFor(() => screen.getByRole('alert'))
-    expect(screen.getByRole('alert').textContent).toMatch(/tipo de mídia/i)
+    await waitFor(() => expect(bubbleNotice()).toMatch(/tipo de mídia/i))
   })
 
   it('MCA-08: erro media_asset_type_unsupported exibe mensagem amigável', async () => {
@@ -1330,8 +1327,7 @@ describe('MetaChatArea — MVP4B media template', () => {
     render(<MetaChatArea companyId={COMPANY_ID} conversationId={CONV_ID} conversation={CONV_FULL} />)
     fireEvent.click(screen.getByRole('button', { name: /template/i }))
     await act(async () => { fireEvent.click(screen.getByTestId('send-media-template-btn')) })
-    await waitFor(() => screen.getByRole('alert'))
-    expect(screen.getByRole('alert').textContent).toMatch(/formato|suportado/i)
+    await waitFor(() => expect(bubbleNotice()).toMatch(/formato|suportado/i))
   })
 
   it('MCA-09: erro media_provider_unavailable exibe mensagem amigável', async () => {
@@ -1339,8 +1335,7 @@ describe('MetaChatArea — MVP4B media template', () => {
     render(<MetaChatArea companyId={COMPANY_ID} conversationId={CONV_ID} conversation={CONV_FULL} />)
     fireEvent.click(screen.getByRole('button', { name: /template/i }))
     await act(async () => { fireEvent.click(screen.getByTestId('send-media-template-btn')) })
-    await waitFor(() => screen.getByRole('alert'))
-    expect(screen.getByRole('alert').textContent).toMatch(/indispon[íi]vel|tente novamente/i)
+    await waitFor(() => expect(bubbleNotice()).toMatch(/indispon[íi]vel|tente novamente/i))
   })
 
   it('MCA-10: sendTemplate passa companyId e instanceId corretos também para template media', async () => {
@@ -2554,7 +2549,7 @@ describe('MetaChatArea — janela de 24 horas', () => {
     renderChat()
     fireEvent.change(screen.getByLabelText('Mensagem'), { target: { value: 'oi' } })
     fireEvent.click(screen.getByLabelText('Enviar'))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/janela de 24 horas encerrou/)
+    await waitFor(() => expect(bubbleNotice()).toMatch(/janela de 24 horas encerrou/))
     expect(screen.getByText('corpo msg-hist')).toBeTruthy()
   })
 
@@ -2595,6 +2590,6 @@ describe('MetaChatArea — janela de 24 horas', () => {
     renderChat()
     fireEvent.change(screen.getByLabelText('Mensagem'), { target: { value: 'oi' } })
     fireEvent.click(screen.getByLabelText('Enviar'))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/template aprovado/)
+    await waitFor(() => expect(bubbleNotice()).toMatch(/template aprovado/))
   })
 })
