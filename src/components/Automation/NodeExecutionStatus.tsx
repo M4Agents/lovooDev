@@ -66,6 +66,9 @@ const META_RESTRICTIONS: Record<string, string> = {
   media_asset_invalid: 'A mídia do cabeçalho é inválida.',
   media_asset_not_found: 'A mídia do cabeçalho não foi encontrada nesta empresa.',
   media_asset_type_mismatch: 'A mídia não corresponde ao cabeçalho do template.',
+  template_variable_unresolved: 'Uma variável do template não foi resolvida. Nada foi enviado.',
+  template_variable_empty: 'Uma variável obrigatória do template está vazia. Nada foi enviado.',
+  template_variable_context_failed: 'Os dados do lead não puderam ser lidos nesta empresa. Nada foi enviado.',
 }
 
 function explainRestriction(code?: string | null) {

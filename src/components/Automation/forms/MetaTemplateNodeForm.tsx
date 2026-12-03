@@ -2,6 +2,15 @@ import { useState } from 'react'
 import { FileText } from 'lucide-react'
 import { MetaTemplatePicker } from '../../WhatsAppChat/MetaChatArea/MetaTemplatePicker'
 
+function savedParameters(values: { header?: Record<string, string>; body?: Record<string, string>; url?: Record<string, string> } | null | undefined) {
+  if (!values) return []
+  return [
+    ...Object.entries(values.header || {}).map(([key, value]) => ({ label: `Cabeçalho {{${key}}}`, value })),
+    ...Object.entries(values.body || {}).map(([key, value]) => ({ label: `Corpo {{${key}}}`, value })),
+    ...Object.entries(values.url || {}).map(([key, value]) => ({ label: `URL {{${key}}}`, value })),
+  ]
+}
+
 interface MetaTemplateNodeFormProps {
   companyId: string
   instanceId: string
@@ -26,6 +35,11 @@ export default function MetaTemplateNodeForm({ companyId, instanceId, config, on
         {config.templateLanguage && (
           <p className="text-xs text-gray-500 mt-1">{config.templateLanguage}</p>
         )}
+        {savedParameters(config.parameterValues).map((item) => (
+          <p key={item.label} className="text-xs text-gray-600 mt-1" data-testid="saved-template-parameter">
+            {item.label}: {item.value}
+          </p>
+        ))}
       </div>
       <label className="block text-sm font-medium text-gray-700">Quando enviar</label>
       <select
@@ -38,7 +52,7 @@ export default function MetaTemplateNodeForm({ companyId, instanceId, config, on
         <option value="closed">Somente com a janela fechada</option>
       </select>
       <p className="text-xs text-gray-500">
-        Os parâmetros aceitam dados do lead, como {'{{lead.nome}}'}. A aprovação e a janela são conferidas de novo no disparo, imediato ou depois de um atraso. Janela desconhecida não libera um envio condicionado. Texto livre não vira template.
+        Escolha um valor fixo ou uma variável. O valor é resolvido no disparo, também depois de um atraso. A aprovação e a janela são conferidas de novo. Janela desconhecida não libera um envio condicionado. Texto livre não vira template.
       </p>
       <button
         type="button"
@@ -55,6 +69,11 @@ export default function MetaTemplateNodeForm({ companyId, instanceId, config, on
           sending={false}
           submitLabel="Usar neste nó"
           onClose={() => setOpen(false)}
+          bindVariables
+          initialParameterValues={config.parameterValues}
+          initialTemplateName={config.templateName}
+          initialTemplateLanguage={config.templateLanguage}
+          initialHeaderPickerId={config.headerMediaAssetId}
           onSend={async (template, parameterValues, headerPickerId) => {
             onChange({
               messageType: 'template',
