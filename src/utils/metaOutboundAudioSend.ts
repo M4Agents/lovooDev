@@ -8,6 +8,7 @@ import {
   META_OUTBOUND_AUDIO_MAX_BYTES,
   validateMetaOutboundAudioBytes,
 } from '../../api/lib/meta-whatsapp/audioBytes.js'
+import { META_WINDOW_CLOSED_NOTICE } from '../services/chat/metaWindowNotice'
 
 export const META_OUTBOUND_AUDIO_FILENAME = 'audio.m4a'
 export const META_OUTBOUND_AUDIO_MIME = 'audio/mp4'
@@ -150,7 +151,7 @@ export function messageForMetaAudioSend(kind: MetaAudioSendUiKind, code: string)
       return 'Este envio ainda está em andamento. Verifique a conversa. Não envie de novo.'
     case 'error':
       if (code === 'customer_service_window_closed' || code === '131047') {
-        return 'A janela de 24 horas encerrou. Envie um template aprovado para retomar a conversa.'
+        return META_WINDOW_CLOSED_NOTICE
       }
       if (code === 'customer_service_window_unproven') {
         return 'Não há uma mensagem recente do cliente para liberar texto ou áudio. Use um template aprovado.'

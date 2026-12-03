@@ -35,6 +35,16 @@ vi.mock('../../../contexts/AuthContext', () => ({
   }),
 }))
 
+vi.mock('../../WhatsAppChat/UnifiedHistory/UnifiedHistory', () => ({
+  UnifiedChatPane: ({ sendTarget }: { sendTarget: { provider: string; conversationId: string } }) => (
+    <div data-testid="unified-pane">{sendTarget.provider}:{sendTarget.conversationId}</div>
+  ),
+}))
+
+vi.mock('../../../hooks/chat/useUnifiedInbox', () => ({
+  fetchUnifiedLeadGroup: vi.fn(async () => null),
+}))
+
 vi.mock('../../../services/chat/chatApi', () => ({
   chatApi: {
     listLeadChatsByInstance: vi.fn(),
@@ -51,6 +61,8 @@ vi.mock('../../../services/automation/CRMService', () => ({ crmService: {} }))
 
 import ChatModalSimple from '../ChatModalSimple'
 import { chatApi } from '../../../services/chat/chatApi'
+import { fetchUnifiedLeadGroup } from '../../../hooks/chat/useUnifiedInbox'
+import { supabase } from '../../../lib/supabase'
 
 const conversations: LeadConversationRef[] = [
   { id: 'conv-own', instance_id: 'own', assigned_to: 'seller-1', updated_at: '2026-10-23T10:00:00.000Z' },
@@ -78,10 +90,30 @@ function renderModal() {
   )
 }
 
+function leadQuery(phone = '5511999999999') {
+  const builder = {
+    select: () => builder,
+    eq: () => builder,
+    is: () => builder,
+    order: () => builder,
+    maybeSingle: async () => ({ data: { name: 'Ana', phone }, error: null }),
+    single: async () => ({ data: { name: 'Ana', phone }, error: null }),
+    then: (ok: (value: unknown) => unknown, fail?: (reason: unknown) => unknown) => (
+      Promise.resolve({ data: [], error: null }).then(ok, fail)
+    ),
+  }
+  return builder
+}
+
 beforeEach(() => {
   auth.role = 'seller'
   auth.flag = true
   vi.mocked(chatApi.listLeadChatsByInstance).mockResolvedValue({ conversations, instances })
+  vi.mocked(fetchUnifiedLeadGroup).mockReset()
+  vi.mocked(fetchUnifiedLeadGroup).mockResolvedValue(null)
+  vi.mocked(supabase.from).mockImplementation(((table: string) => (
+    table === 'leads' ? leadQuery() : leadQuery()
+  )) as never)
 })
 
 afterEach(() => {
@@ -124,5 +156,179 @@ describe('ChatModalSimple instâncias do lead', () => {
     fireEvent.click(screen.getByRole('button', { name: /Compartilhada/ }))
     expect(screen.getByText('Privada')).toBeTruthy()
     expect(screen.getByText('Minha')).toBeTruthy()
+  })
+
+  it('abre a conversa Meta sem oferecer início de conversa', async () => {
+    vi.mocked(chatApi.listLeadChatsByInstance).mockResolvedValue({ conversations: [], instances: [] })
+    vi.mocked(fetchUnifiedLeadGroup).mockResolvedValue({
+      key: 'lead:company-1:10',
+      companyId: 'company-1',
+      leadId: 10,
+      title: 'Ana',
+      phone: '5511999999999',
+      preview: '',
+      activityAt: null,
+      unreadCount: 0,
+      providers: ['meta'],
+      conversations: [{
+        provider: 'meta',
+        id: 'meta-1',
+        companyId: 'company-1',
+        instanceId: 'inst-meta',
+        leadId: 10,
+        contactName: 'Ana',
+        contactPhone: '5511999999999',
+        unreadCount: 0,
+      }],
+    })
+
+    renderModal()
+
+    expect((await screen.findByTestId('unified-pane')).textContent).toBe('meta:meta-1')
+    expect(screen.queryByText('Iniciar conversa')).toBeNull()
+    expect(screen.queryByTestId('chat-area')).toBeNull()
+    expect(fetchUnifiedLeadGroup).toHaveBeenCalledWith('company-1', 10, '5511999999999')
+  })
+
+  it('mostra Meta e Uazapi e troca a conexão de envio', async () => {
+    vi.mocked(fetchUnifiedLeadGroup).mockResolvedValue({
+      key: 'lead:company-1:10',
+      companyId: 'company-1',
+      leadId: 10,
+      title: 'Ana',
+      phone: '5511999999999',
+      preview: '',
+      activityAt: null,
+      unreadCount: 0,
+      providers: ['meta', 'uazapi'],
+      conversations: [
+        {
+          provider: 'meta',
+          id: 'meta-1',
+          companyId: 'company-1',
+          instanceId: 'inst-meta',
+          leadId: 10,
+          contactName: 'Ana',
+          contactPhone: '5511999999999',
+          unreadCount: 0,
+        },
+        {
+          provider: 'uazapi',
+          id: 'conv-own',
+          companyId: 'company-1',
+          instanceId: 'own',
+          leadId: 10,
+          contactName: 'Ana',
+          contactPhone: '5511888888888',
+          unreadCount: 0,
+        },
+      ],
+    })
+
+    renderModal()
+
+    expect((await screen.findByTestId('unified-pane')).textContent).toBe('meta:meta-1')
+    fireEvent.change(screen.getByLabelText('Conexão da conversa'), { target: { value: 'conv-own' } })
+    expect(screen.getByTestId('unified-pane').textContent).toBe('uazapi:conv-own')
+  })
+
+  it('mantém o chat Uazapi quando não há conversa Meta', async () => {
+    vi.mocked(fetchUnifiedLeadGroup).mockResolvedValue({
+      key: 'lead:company-1:10',
+      companyId: 'company-1',
+      leadId: 10,
+      title: 'Ana',
+      phone: '5511999999999',
+      preview: '',
+      activityAt: null,
+      unreadCount: 0,
+      providers: ['uazapi'],
+      conversations: [{
+        provider: 'uazapi',
+        id: 'conv-own',
+        companyId: 'company-1',
+        instanceId: 'own',
+        leadId: 10,
+        contactName: 'Ana',
+        contactPhone: '5511999999999',
+        unreadCount: 0,
+      }],
+    })
+
+    renderModal()
+
+    expect((await screen.findByTestId('chat-area')).textContent).toBe('conv-shared')
+    expect(screen.queryByTestId('unified-pane')).toBeNull()
+  })
+
+  it('oferece início só quando não existe conversa em nenhum provedor', async () => {
+    vi.mocked(chatApi.listLeadChatsByInstance).mockResolvedValue({ conversations: [], instances: [] })
+    vi.mocked(supabase.from).mockImplementation(((table: string) => {
+      if (table === 'leads') return leadQuery()
+      const builder = {
+        select: () => builder,
+        eq: () => builder,
+        is: () => builder,
+        order: () => builder,
+        maybeSingle: async () => ({ data: { name: 'Ana', phone: '5511999999999' }, error: null }),
+        single: async () => ({ data: { name: 'Ana', phone: '5511999999999' }, error: null }),
+        then: (ok: (value: unknown) => unknown, fail?: (reason: unknown) => unknown) => (
+          Promise.resolve({
+            data: [{ id: 'uaz-1', instance_name: 'Loja', phone_number: null, status: 'connected', assigned_user_id: 'seller-1', available_to_all: true }],
+            error: null,
+          }).then(ok, fail)
+        ),
+      }
+      return builder
+    }) as never)
+
+    renderModal()
+
+    expect(await screen.findByText('Iniciar conversa')).toBeTruthy()
+    expect(screen.queryByTestId('unified-pane')).toBeNull()
+  })
+
+  it('ignora conversa Meta de outra empresa', async () => {
+    vi.mocked(fetchUnifiedLeadGroup).mockResolvedValue({
+      key: 'lead:company-2:10',
+      companyId: 'company-2',
+      leadId: 10,
+      title: 'Ana',
+      phone: '5511999999999',
+      preview: '',
+      activityAt: null,
+      unreadCount: 0,
+      providers: ['meta'],
+      conversations: [{
+        provider: 'meta',
+        id: 'meta-outra',
+        companyId: 'company-2',
+        instanceId: 'inst-meta',
+        leadId: 10,
+        contactName: 'Ana',
+        contactPhone: '5511999999999',
+        unreadCount: 0,
+      }],
+    })
+
+    renderModal()
+
+    expect((await screen.findByTestId('chat-area')).textContent).toBe('conv-shared')
+    expect(screen.queryByTestId('unified-pane')).toBeNull()
+  })
+
+  it('não consulta a lista unificada de outra empresa', async () => {
+    render(
+      <ChatModalSimple
+        isOpen
+        onClose={vi.fn()}
+        leadId={10}
+        companyId="company-2"
+        userId="seller-1"
+      />
+    )
+
+    expect(await screen.findByText('Nenhuma instância WhatsApp conectada')).toBeTruthy()
+    expect(fetchUnifiedLeadGroup).not.toHaveBeenCalled()
   })
 })

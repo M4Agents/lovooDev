@@ -37,6 +37,7 @@ import data from '@emoji-mart/data'
 import Picker from '@emoji-mart/react'
 import { useMetaChatMessages }  from '../../../hooks/chat/useMetaChatMessages'
 import { metaWhatsAppApi }      from '../../../services/metaWhatsAppApi'
+import { META_WINDOW_CLOSED_NOTICE } from '../../../services/chat/metaWindowNotice'
 import {
   beginMetaOptimistic,
   classifyMetaSendFailure,
@@ -190,7 +191,7 @@ function getSendErrorMessage(error: unknown): string {
       return 'Não foi possível enviar a mensagem. Se a conversa estiver fora do prazo de 24h, é necessário usar um template aprovado.'
     case 'customer_service_window_closed':
     case '131047':
-      return 'A janela de 24 horas encerrou. Envie um template aprovado para retomar a conversa.'
+      return META_WINDOW_CLOSED_NOTICE
     case 'customer_service_window_unproven':
       return 'Não há uma mensagem recente do cliente para liberar texto ou áudio. Use um template aprovado.'
     default:
@@ -870,7 +871,7 @@ export function MetaChatArea({
         )}
         {windowReady && serviceWindow.state === 'closed' && (
           <p data-testid="meta-window-closed" role="status" className="mb-1 text-xs leading-relaxed text-amber-800">
-            A janela de 24 horas encerrou. Texto e áudio estão bloqueados. Envie um template aprovado para retomar a conversa.
+            {META_WINDOW_CLOSED_NOTICE}
           </p>
         )}
         {windowReady && serviceWindow.state === 'unknown' && (
