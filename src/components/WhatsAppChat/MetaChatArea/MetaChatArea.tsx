@@ -30,7 +30,7 @@
 //   - mountedRef: evita setState após unmount
 // =============================================================================
 
-import { useState, useRef, useEffect, useCallback, type DragEvent, type MutableRefObject } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, type DragEvent, type MutableRefObject } from 'react'
 import { AlertCircle, Check, CheckCheck, Clock } from 'lucide-react'
 import data from '@emoji-mart/data'
 // @ts-ignore - tipos de emoji-mart podem não estar instalados
@@ -616,6 +616,10 @@ export function MetaChatArea({
   // ── Composer refs ───────────────────────────────────────────────────────────
   // sendingRef: guarda síncrona contra duplo envio (antes do rerender de isSending)
   const sendingRef = useRef(false)
+  const templateLockRef = useRef(false)
+  const previewHostRef = useRef<HTMLDivElement | null>(null)
+  const [previewHost, setPreviewHost] = useState<HTMLDivElement | null>(null)
+  useLayoutEffect(() => { setPreviewHost(previewHostRef.current) }, [])
   // mountedRef: evita setState após unmount
   const mountedRef = useRef(true)
   // sendGenRef: contador de geração — incrementado ao trocar conversationId.
@@ -690,8 +694,6 @@ export function MetaChatArea({
       } catch (err) {
         const outcome = outcomeForSend(err)
         settleMetaOptimistic(item.localId, { ok: false, phase: outcome.phase, notice: outcome.notice })
-        if (item.wamid || !mountedRef.current || sendGenRef.current !== genAtSend) return
-        setSendError(outcome.notice)
       }
     })
   }, [companyId, conversation, conversationId, onOutboundSent, refresh, sessionOpen])
@@ -712,65 +714,71 @@ export function MetaChatArea({
     parameterValues: MetaTemplateParameterValues,
     headerPickerId?: string,
   ) => {
-    if (sendingRef.current || !conversation?.instance_id) return
+    if (templateLockRef.current || sendingRef.current || !conversation?.instance_id) return
 
     const pickerIdSnapshot = headerPickerId
     const genAtSend = sendGenRef.current
     const targetConversationId = conversationId
     const targetInstanceId = conversation.instance_id
+    const templateName = template.name
+    const templateLanguage = template.language
+    const parameters = parameterValues
 
-    // sendingRef ANTES de setIsSending para que re-render já encontre o guard.
     if (pickerIdSnapshot && !parsePickerId(pickerIdSnapshot)) {
-      sendingRef.current = false
       setSendError(getSendErrorMessage(new Error('invalid_request')))
       return
     }
 
+    templateLockRef.current = true
     sendingRef.current = true
-    setIsSending(true)
-    setSendError(null)
     const item = beginMetaOptimistic({
       companyId,
       conversationId: targetConversationId,
       instanceId: targetInstanceId,
       kind: 'template',
-      content: template.name,
+      content: templateName,
     })
-
+    let accepted = false
     try {
-      await enqueueMetaSend(companyId, targetConversationId, targetInstanceId, async () => {
-        let headerMediaAssetId: string | undefined
-        if (pickerIdSnapshot) {
-          const parsed = parsePickerId(pickerIdSnapshot)
-          if (!parsed) throw new Error('invalid_request')
-          headerMediaAssetId = parsed.source === 'cml'
-            ? parsed.uuid
-            : (await metaWhatsAppApi.importMedia(companyId, parsed.uuid)).id
+      enqueueMetaSend(companyId, targetConversationId, targetInstanceId, async () => {
+        try {
+          let headerMediaAssetId: string | undefined
+          if (pickerIdSnapshot) {
+            const parsed = parsePickerId(pickerIdSnapshot)
+            if (!parsed) throw new Error('invalid_request')
+            headerMediaAssetId = parsed.source === 'cml'
+              ? parsed.uuid
+              : (await metaWhatsAppApi.importMedia(companyId, parsed.uuid)).id
+          }
+          const result = await metaWhatsAppApi.sendTemplate(
+            companyId,
+            targetInstanceId,
+            targetConversationId,
+            templateName,
+            templateLanguage,
+            parameters,
+            headerMediaAssetId,
+          )
+          settleMetaOptimistic(item.localId, { ok: true, wamid: result.message_id })
+          if (!mountedRef.current || sendGenRef.current !== genAtSend) return
+          refresh()
+          onOutboundSent?.()
+        } catch (err) {
+          const outcome = outcomeForSend(err)
+          settleMetaOptimistic(item.localId, { ok: false, phase: outcome.phase, notice: outcome.notice })
         }
-        const result = await metaWhatsAppApi.sendTemplate(
-          companyId,
-          targetInstanceId,
-          targetConversationId,
-          template.name,
-          template.language,
-          parameterValues,
-          headerMediaAssetId,
-        )
-        settleMetaOptimistic(item.localId, { ok: true, wamid: result.message_id })
-        if (!mountedRef.current || sendGenRef.current !== genAtSend) return
-        setIsPickerOpen(false)
-        refresh()
-        onOutboundSent?.()
       })
+      accepted = true
     } catch (err) {
       const outcome = outcomeForSend(err)
       settleMetaOptimistic(item.localId, { ok: false, phase: outcome.phase, notice: outcome.notice })
-      if (item.wamid || !mountedRef.current || sendGenRef.current !== genAtSend) return
-      setSendError(outcome.notice)
+      templateLockRef.current = false
     } finally {
       sendingRef.current = false
-      if (mountedRef.current) setIsSending(false)
     }
+    if (!accepted || !mountedRef.current) return
+    setIsPickerOpen(false)
+    setIsSending(false)
   }, [companyId, conversation, conversationId, onOutboundSent, refresh])
 
   // ── handleKeyDown (Enter envia; Shift+Enter quebra linha) ───────────────────
@@ -875,6 +883,7 @@ export function MetaChatArea({
             {sendError}
           </p>
         )}
+        <div ref={previewHostRef} data-testid="meta-composer-banners" className="flex flex-col gap-2" />
         <div className="relative flex items-end gap-1">
         <button
           type="button"
@@ -918,6 +927,7 @@ export function MetaChatArea({
           dropBridgeRef={audioBridgeRef}
           onForeignFile={(file) => mediaAcceptRef.current(file)}
           onForeignClear={() => mediaClearRef.current()}
+          bannerHost={previewHost}
         />
         <MetaOutboundMediaComposer
           companyId={companyId}
@@ -930,10 +940,14 @@ export function MetaChatArea({
           }}
           acceptRef={mediaAcceptRef}
           clearRef={mediaClearRef}
+          bannerHost={previewHost}
         />
           <button
             type="button"
-            onClick={() => setIsPickerOpen(true)}
+            onClick={() => {
+              templateLockRef.current = false
+              setIsPickerOpen(true)
+            }}
             disabled={!canOpenPicker}
             aria-label="Template"
             className="rounded-lg px-2 py-2 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-50"

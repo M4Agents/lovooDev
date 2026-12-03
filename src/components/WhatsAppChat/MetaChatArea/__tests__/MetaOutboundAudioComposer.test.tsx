@@ -4,6 +4,7 @@ import { render, screen, fireEvent, cleanup, act, waitFor } from '@testing-libra
 import { useRef } from 'react'
 import { MetaOutboundAudioComposer } from '../MetaOutboundAudioComposer'
 import type { ChatDropBridge } from '../../chatDropBridge'
+import { listMetaOptimistic, resetMetaOptimisticForTests } from '../../../../services/chat/metaOptimisticSend'
 
 const recorder = {
   isRecording: false,
@@ -135,7 +136,12 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  resetMetaOptimisticForTests()
 })
+
+function pendingAudio() {
+  return listMetaOptimistic(COMPANY_ID, [CONV_A]).at(-1)
+}
 
 describe('MetaOutboundAudioComposer', () => {
   it('microfone inicia gravação MP4', async () => {
@@ -226,10 +232,8 @@ describe('MetaOutboundAudioComposer', () => {
     await act(async () => { resolveSend({ ok: true }) })
   })
 
-  it('retry 503 mantém UUID e bytes', async () => {
-    sendAudio
-      .mockRejectedValueOnce(new MetaOutboundAudioSendError(503, 'persist_deadline_insufficient'))
-      .mockResolvedValueOnce({ ok: true })
+  it('503 fecha a prévia, envia uma vez e marca a bolha sem reenvio', async () => {
+    sendAudio.mockRejectedValueOnce(new MetaOutboundAudioSendError(503, 'persist_deadline_insufficient'))
     const onSent = vi.fn()
     const { rerender } = renderComposer(CONV_A, onSent)
     await readyPreview()
@@ -245,22 +249,18 @@ describe('MetaOutboundAudioComposer', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Enviar áudio' }))
     })
-    await waitFor(() => expect(screen.getByTestId('meta-outbound-audio-recover')).toBeTruthy())
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('meta-outbound-audio-recover'))
-    })
-    expect(sendAudio).toHaveBeenCalledTimes(2)
+    expect(sendAudio).toHaveBeenCalledTimes(1)
     expect(sendAudio.mock.calls[0][0].operationId).toBe('a0b1c2d3-e4f5-4a67-8b90-123456789abc')
-    expect(sendAudio.mock.calls[1][0].operationId).toBe(sendAudio.mock.calls[0][0].operationId)
-    expect(sendAudio.mock.calls[1][0].audio).toBe(sendAudio.mock.calls[0][0].audio)
+    expect(screen.queryByTestId('meta-outbound-audio-preview')).toBeNull()
+    expect(screen.queryByTestId('meta-outbound-audio-recover')).toBeNull()
+    expect((screen.getByTestId('meta-outbound-audio-mic') as HTMLButtonElement).disabled).toBe(false)
+    await waitFor(() => expect(pendingAudio()?.phase).toBe('uncertain'))
+    expect(onSent).not.toHaveBeenCalled()
     expect(mintId).toHaveBeenCalledTimes(1)
-    expect(remuxAudio).toHaveBeenCalledTimes(1)
   })
 
-  it('retry de persistência mantém UUID e bytes', async () => {
-    sendAudio
-      .mockRejectedValueOnce(new MetaOutboundAudioSendError(500, 'send_persistence_failed'))
-      .mockResolvedValueOnce({ ok: true })
+  it('persistência falha só na bolha, sem reabrir a prévia', async () => {
+    sendAudio.mockRejectedValueOnce(new MetaOutboundAudioSendError(500, 'send_persistence_failed'))
     const { rerender } = renderComposer()
     await readyPreview()
     rerender(
@@ -275,18 +275,13 @@ describe('MetaOutboundAudioComposer', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Enviar áudio' }))
     })
-    await waitFor(() => expect(screen.getByTestId('meta-outbound-audio-recover')).toBeTruthy())
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('meta-outbound-audio-recover'))
-    })
-    expect(sendAudio.mock.calls[0][0].operationId).toBe(sendAudio.mock.calls[1][0].operationId)
-    expect(sendAudio.mock.calls[0][0].audio).toBe(sendAudio.mock.calls[1][0].audio)
+    expect(screen.queryByTestId('meta-outbound-audio-preview')).toBeNull()
+    await waitFor(() => expect(pendingAudio()?.notice).toMatch(/já ter sido enviado/))
+    expect(sendAudio).toHaveBeenCalledTimes(1)
   })
 
-  it('timeout/rede preserva identidade e recupera com o mesmo File', async () => {
-    sendAudio
-      .mockRejectedValueOnce(new MetaOutboundAudioSendError(0, 'network_error'))
-      .mockResolvedValueOnce({ ok: true })
+  it('timeout/rede não recupera nem reenvia', async () => {
+    sendAudio.mockRejectedValueOnce(new MetaOutboundAudioSendError(0, 'network_error'))
     const { rerender } = renderComposer()
     await readyPreview()
     rerender(
@@ -301,19 +296,16 @@ describe('MetaOutboundAudioComposer', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Enviar áudio' }))
     })
-    await waitFor(() => expect(screen.getByTestId('meta-outbound-audio-recover')).toBeTruthy())
-    expect(screen.getByTestId('meta-outbound-audio-error').getAttribute('data-kind')).toBe('recoverable')
-    expect(screen.queryByRole('button', { name: 'Enviar áudio' })).toBeNull()
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('meta-outbound-audio-recover'))
-    })
-    expect(sendAudio).toHaveBeenCalledTimes(2)
-    expect(sendAudio.mock.calls[1][0].operationId).toBe(sendAudio.mock.calls[0][0].operationId)
-    expect(sendAudio.mock.calls[1][0].audio).toBe(sendAudio.mock.calls[0][0].audio)
+    expect(sendAudio).toHaveBeenCalledTimes(1)
+    expect(sendAudio.mock.calls[0][0].audio).toBeInstanceOf(File)
+    expect(sendAudio.mock.calls[0][0].operationId).toBe('a0b1c2d3-e4f5-4a67-8b90-123456789abc')
+    expect(screen.queryByTestId('meta-outbound-audio-recover')).toBeNull()
+    expect(screen.queryByTestId('meta-outbound-audio-preview')).toBeNull()
+    await waitFor(() => expect(pendingAudio()?.phase).toBe('uncertain'))
     expect(mintId).toHaveBeenCalledTimes(1)
   })
 
-  it('501 preserva rascunho e não oferece recuperação', async () => {
+  it('501 fecha a prévia e não reenvia', async () => {
     sendAudio.mockRejectedValueOnce(new MetaOutboundAudioSendError(501, 'audio_send_not_enabled'))
     const onSent = vi.fn()
     const { rerender } = renderComposer(CONV_A, onSent)
@@ -330,27 +322,13 @@ describe('MetaOutboundAudioComposer', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Enviar áudio' }))
     })
-    await waitFor(() => {
-      expect(screen.getByTestId('meta-outbound-audio-error').textContent).toBe(
-        'Envio de áudio Meta ainda indisponível',
-      )
-    })
-    expect(screen.getByTestId('meta-outbound-audio-error').getAttribute('data-kind')).toBe('not_enabled')
+    await waitFor(() => expect(pendingAudio()?.notice).toBe('Envio de áudio Meta ainda indisponível'))
+    expect(pendingAudio()?.phase).toBe('failed')
     expect(screen.queryByTestId('meta-outbound-audio-recover')).toBeNull()
+    expect(screen.queryByTestId('meta-outbound-audio-preview')).toBeNull()
     expect(onSent).not.toHaveBeenCalled()
-    expect(screen.getByTestId('meta-outbound-audio-preview')).toBeTruthy()
+    expect(sendAudio).toHaveBeenCalledTimes(1)
     expect(mintId).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('button', { name: 'Enviar áudio' })).toBeTruthy()
-    sendAudio.mockRejectedValueOnce(new MetaOutboundAudioSendError(501, 'audio_send_not_enabled'))
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Enviar áudio' }))
-    })
-    await waitFor(() => expect(sendAudio).toHaveBeenCalledTimes(2))
-    expect(sendAudio.mock.calls[1][0].operationId).toBe(sendAudio.mock.calls[0][0].operationId)
-    expect(sendAudio.mock.calls[1][0].audio).toBe(sendAudio.mock.calls[0][0].audio)
-    expect(mintId).toHaveBeenCalledTimes(1)
-    expect(onSent).not.toHaveBeenCalled()
-    expect(screen.queryByTestId('meta-outbound-audio-recover')).toBeNull()
   })
 
   it('409 unknown não reenvia', async () => {
@@ -369,12 +347,9 @@ describe('MetaOutboundAudioComposer', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Enviar áudio' }))
     })
-    await waitFor(() => {
-      expect(screen.getByTestId('meta-outbound-audio-error').textContent).toMatch(/indefinido/)
-    })
-    expect(screen.getByTestId('meta-outbound-audio-error').getAttribute('data-kind')).toBe('blocked')
+    await waitFor(() => expect(pendingAudio()?.notice).toMatch(/indefinido/))
     expect(screen.queryByTestId('meta-outbound-audio-recover')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Enviar áudio' })).toBeNull()
+    expect(screen.queryByTestId('meta-outbound-audio-preview')).toBeNull()
     expect(sendAudio).toHaveBeenCalledTimes(1)
   })
 
@@ -394,16 +369,13 @@ describe('MetaOutboundAudioComposer', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Enviar áudio' }))
     })
-    await waitFor(() => {
-      expect(screen.getByTestId('meta-outbound-audio-error').textContent).toMatch(/em andamento/)
-    })
-    expect(screen.getByTestId('meta-outbound-audio-error').getAttribute('data-kind')).toBe('blocked')
+    await waitFor(() => expect(pendingAudio()?.notice).toMatch(/em andamento/))
     expect(screen.queryByTestId('meta-outbound-audio-recover')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Enviar áudio' })).toBeNull()
+    expect(screen.queryByTestId('meta-outbound-audio-preview')).toBeNull()
     expect(sendAudio).toHaveBeenCalledTimes(1)
   })
 
-  it('409 graph_in_flight bloqueia recuperação', async () => {
+  it('409 graph_in_flight não reabre a prévia', async () => {
     sendAudio.mockRejectedValueOnce(new MetaOutboundAudioSendError(409, 'graph_in_flight'))
     const { rerender } = renderComposer()
     await readyPreview()
@@ -419,11 +391,10 @@ describe('MetaOutboundAudioComposer', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Enviar áudio' }))
     })
-    await waitFor(() => {
-      expect(screen.getByTestId('meta-outbound-audio-error').textContent).toMatch(/em andamento/)
-    })
+    await waitFor(() => expect(pendingAudio()?.notice).toMatch(/em andamento/))
     expect(screen.queryByTestId('meta-outbound-audio-recover')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Enviar áudio' })).toBeNull()
+    expect(screen.queryByTestId('meta-outbound-audio-preview')).toBeNull()
+    expect(sendAudio).toHaveBeenCalledTimes(1)
   })
 
   it('200 limpa rascunho e avisa o chat', async () => {

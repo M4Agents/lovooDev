@@ -3,7 +3,8 @@
 // Reutiliza useAudioRecorder e AudioPreviewBar. Sem Uazapi, Graph ou S3 no UI.
 // =============================================================================
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import type { MutableRefObject } from 'react'
 import { type ChatDropBridge } from '../chatDropBridge'
 import { fileFromLibraryPayload } from '../libraryDropFile'
@@ -53,6 +54,7 @@ export interface MetaOutboundAudioComposerProps {
   dropBridgeRef?: MutableRefObject<ChatDropBridge | null>
   onForeignFile?: (file: File) => void
   onForeignClear?: () => void
+  bannerHost?: HTMLElement | null
 }
 
 function micErrorMessage(code: string | null): string | null {
@@ -82,6 +84,7 @@ export function MetaOutboundAudioComposer({
   dropBridgeRef,
   onForeignFile,
   onForeignClear,
+  bannerHost = null,
 }: MetaOutboundAudioComposerProps) {
   const {
     isRecording,
@@ -112,10 +115,20 @@ export function MetaOutboundAudioComposer({
 
   const sendingRef = useRef(false)
   const optimisticIdRef = useRef<string | null>(null)
+  const blobRef = useRef<Blob | null>(audioBlobPreview)
+  const [previewGeneration, setPreviewGeneration] = useState(0)
+  const [hiddenGeneration, setHiddenGeneration] = useState(-1)
+  if (audioBlobPreview !== blobRef.current) {
+    blobRef.current = audioBlobPreview
+    if (audioBlobPreview) setPreviewGeneration((value) => value + 1)
+  }
+  const handedOff = hiddenGeneration >= 0 && hiddenGeneration === previewGeneration
+  const draftVisible = Boolean(!handedOff && audioBlobPreview && audioPreviewUrl)
   const mountedRef = useRef(true)
   const scopeRef = useRef({ companyId, instanceId, conversationId })
   scopeRef.current = { companyId, instanceId, conversationId }
   const operationIdRef = useRef<string | null>(null)
+  const draftEpoch = useRef(0)
   const frozenFileRef = useRef<File | null>(null)
 
   useEffect(() => {
@@ -124,6 +137,7 @@ export function MetaOutboundAudioComposer({
   }, [])
 
   const resetDraft = useCallback(() => {
+    draftEpoch.current += 1
     operationIdRef.current = null
     frozenFileRef.current = null
     setEligible(false)
@@ -200,9 +214,10 @@ export function MetaOutboundAudioComposer({
       return
     }
     let cancelled = false
+    const epoch = draftEpoch.current
     void (async () => {
       const buffer = await readDiagnosticBlobBytes(audioBlobPreview)
-      if (cancelled || !mountedRef.current) return
+      if (cancelled || epoch !== draftEpoch.current || !mountedRef.current) return
       if (!buffer) {
         setEligible(false)
         setPhase('error')
@@ -213,9 +228,9 @@ export function MetaOutboundAudioComposer({
       const { remuxMetaOutboundAudioToProgressiveMp4 } = await import(
         '../../../utils/metaOutboundAudioRemux'
       )
-      if (cancelled || !mountedRef.current) return
+      if (cancelled || epoch !== draftEpoch.current || !mountedRef.current) return
       const remuxed = await remuxMetaOutboundAudioToProgressiveMp4(new Uint8Array(buffer))
-      if (cancelled || !mountedRef.current) return
+      if (cancelled || epoch !== draftEpoch.current || !mountedRef.current) return
       if (!remuxed.ok) {
         setEligible(false)
         setPhase('error')
@@ -224,7 +239,7 @@ export function MetaOutboundAudioComposer({
         return
       }
       const validation = validateOutboundAudioBytesForSend(remuxed.bytes)
-      if (cancelled || !mountedRef.current) return
+      if (cancelled || epoch !== draftEpoch.current || !mountedRef.current) return
       if (!validation.ok) {
         setEligible(false)
         setPhase('error')
@@ -261,65 +276,62 @@ export function MetaOutboundAudioComposer({
     const targetInstanceId = instanceId
     const targetConversationId = conversationId
     sendingRef.current = true
-    setPhase('sending')
-    setStatusKind(null)
-    setStatusCode(null)
-    const item = optimisticIdRef.current
-      ? { localId: optimisticIdRef.current }
-      : beginMetaOptimistic({
-        companyId: targetCompanyId,
-        conversationId: targetConversationId,
-        instanceId: targetInstanceId,
-        kind: 'audio',
-        content: '',
-        previewUrl: retainLocalPreview(audio),
-        filename: audio.name || 'audio.m4a',
-      })
-    optimisticIdRef.current = item.localId
+    const previewUrl = retainLocalPreview(audio)
+    const item = beginMetaOptimistic({
+      companyId: targetCompanyId,
+      conversationId: targetConversationId,
+      instanceId: targetInstanceId,
+      kind: 'audio',
+      content: '',
+      previewUrl,
+      filename: audio.name || 'audio.m4a',
+    })
     let accepted = false
-
     try {
-      await enqueueMetaSend(targetCompanyId, targetConversationId, targetInstanceId, async () => {
-        await metaWhatsAppApi.sendAudio({
-          companyId: targetCompanyId,
-          instanceId: targetInstanceId,
-          conversationId: targetConversationId,
-          operationId,
-          audio,
-        })
+      enqueueMetaSend(targetCompanyId, targetConversationId, targetInstanceId, async () => {
+        try {
+          await metaWhatsAppApi.sendAudio({
+            companyId: targetCompanyId,
+            instanceId: targetInstanceId,
+            conversationId: targetConversationId,
+            operationId,
+            audio,
+          })
+          settleMetaOptimistic(item.localId, { ok: true, wamid: null })
+          if (!mountedRef.current) return
+          if (
+            scopeRef.current.conversationId !== targetConversationId
+            || scopeRef.current.instanceId !== targetInstanceId
+            || scopeRef.current.companyId !== targetCompanyId
+          ) return
+          onSent()
+        } catch (err) {
+          const status = err instanceof MetaOutboundAudioSendError ? err.status : 0
+          const code = err instanceof MetaOutboundAudioSendError ? err.code : 'network_error'
+          const classified = classifyMetaOutboundAudioSend(status, code)
+          const failed = classified.kind === 'error' || classified.kind === 'not_enabled'
+          settleMetaOptimistic(item.localId, {
+            ok: false,
+            phase: failed ? 'failed' : 'uncertain',
+            notice: messageForMetaAudioSend(classified.kind, classified.code),
+          })
+        }
       })
-      settleMetaOptimistic(item.localId, { ok: true, wamid: null })
       accepted = true
-    } catch (err) {
-      const status = err instanceof MetaOutboundAudioSendError ? err.status : 0
-      const code = err instanceof MetaOutboundAudioSendError ? err.code : 'network_error'
-      const classified = classifyMetaOutboundAudioSend(status, code)
-      const failed = classified.kind === 'error' || classified.kind === 'not_enabled'
+    } catch {
       settleMetaOptimistic(item.localId, {
         ok: false,
-        phase: failed ? 'failed' : 'uncertain',
-        notice: messageForMetaAudioSend(classified.kind, classified.code),
+        phase: 'failed',
+        notice: 'Não foi possível enviar a mensagem.',
       })
-      if (!mountedRef.current) return
-      setStatusKind(classified.kind)
-      setStatusCode(classified.code)
-      if (classified.kind === 'blocked') setPhase('blocked')
-      else if (classified.kind === 'not_enabled') setPhase('not_enabled')
-      else if (classified.kind === 'recoverable') setPhase('recoverable')
-      else setPhase('error')
     } finally {
       sendingRef.current = false
     }
-    if (!accepted || !mountedRef.current) return
-    if (
-      scopeRef.current.conversationId !== targetConversationId
-      || scopeRef.current.instanceId !== targetInstanceId
-      || scopeRef.current.companyId !== targetCompanyId
-    ) return
+    if (!accepted) return
     optimisticIdRef.current = null
+    setHiddenGeneration(previewGeneration)
     resetDraft()
-    onSent()
-  }, [companyId, conversationId, eligible, instanceId, onSent, resetDraft, sessionAllowed])
+  }, [companyId, conversationId, eligible, instanceId, onSent, previewGeneration, resetDraft, sessionAllowed])
 
   const handleMic = useCallback(async () => {
     if (!canUseMic || sendingRef.current) return
@@ -327,9 +339,9 @@ export function MetaOutboundAudioComposer({
       stopRecording()
       return
     }
-    if (audioBlobPreview || phase === 'recoverable' || phase === 'blocked' || phase === 'not_enabled') return
+    if (!handedOff && (audioBlobPreview || phase === 'recoverable' || phase === 'blocked' || phase === 'not_enabled')) return
     await startRecording({ mimeType: mp4Mime! })
-  }, [audioBlobPreview, canUseMic, isRecording, mp4Mime, phase, startRecording, stopRecording])
+  }, [audioBlobPreview, canUseMic, handedOff, isRecording, mp4Mime, phase, startRecording, stopRecording])
 
   const handleCancelPreview = useCallback(() => {
     if (phase === 'sending' || phase === 'recoverable' || phase === 'blocked') return
@@ -342,8 +354,8 @@ export function MetaOutboundAudioComposer({
   const statusText = statusKind && statusCode
     ? messageForMetaAudioSend(statusKind, statusCode)
     : recorderText || permissionText
-  const showSend = eligible && (
-    phase === 'preview' || phase === 'error' || phase === 'sending' || phase === 'not_enabled'
+  const showSend = draftVisible && eligible && (
+    phase === 'preview' || phase === 'error' || phase === 'not_enabled'
   )
   const showRecover = phase === 'recoverable'
   const lockCancel = phase === 'sending' || phase === 'recoverable' || phase === 'blocked'
@@ -353,36 +365,30 @@ export function MetaOutboundAudioComposer({
         : statusKind === 'blocked' ? 'text-slate-700'
           : 'text-red-600'
 
-  return (
-    <div data-testid="meta-outbound-audio-root" data-phase={phase} className="flex flex-col-reverse items-start">
+  const banner = (
+    <>
       {!mp4Mime && (
-        <p data-testid="meta-outbound-audio-unavailable" className="order-1 basis-full text-[11px] text-slate-500 mb-2">
+        <p data-testid="meta-outbound-audio-unavailable" className="text-[11px] text-slate-500">
           Áudio indisponível neste navegador. É necessário gravar em MP4 AAC-LC.
         </p>
       )}
 
-      {phase === 'sending' && (
-        <p data-testid="meta-outbound-audio-sending" className="order-1 basis-full text-xs text-slate-600 mb-2 leading-relaxed">
-          Enviando áudio...
-        </p>
-      )}
-
-      {statusText && (
+      {!handedOff && statusText && (
         <p
           role="alert"
           data-testid="meta-outbound-audio-error"
           data-kind={statusKind ?? 'local'}
           data-code={statusCode ?? undefined}
-          className={`order-1 basis-full text-xs mb-2 leading-relaxed ${statusClass}`}
+          className={`text-xs leading-relaxed ${statusClass}`}
         >
           {statusText}
         </p>
       )}
 
-      {isRecording && (
+      {!handedOff && isRecording && (
         <div
           data-testid="meta-outbound-audio-recording"
-          className="order-1 basis-full flex items-center gap-2 mb-2 text-sm text-red-700"
+          className="flex items-center gap-2 text-sm text-red-700"
         >
           <span className="inline-block h-2 w-2 rounded-full bg-red-500 animate-pulse" />
           <span>Gravando {recordingSeconds}s (restam {remaining}s)</span>
@@ -399,12 +405,12 @@ export function MetaOutboundAudioComposer({
         </div>
       )}
 
-      {audioBlobPreview && audioPreviewUrl && (
-        <div data-testid="meta-outbound-audio-preview" className="order-1 basis-full">
+      {draftVisible && audioPreviewUrl && (
+        <div data-testid="meta-outbound-audio-preview" className="w-full">
           <AudioPreviewBar
             audioUrl={audioPreviewUrl}
             durationSeconds={previewDurationSeconds}
-            isSending={phase === 'sending'}
+            isSending={false}
             showSendButton={showSend}
             allowCancel={!lockCancel}
             onCancel={handleCancelPreview}
@@ -424,10 +430,18 @@ export function MetaOutboundAudioComposer({
         </div>
       )}
 
+    </>
+  )
+  const placedBanner: ReactNode = bannerHost ? createPortal(banner, bannerHost) : banner
+
+  return (
+    <>
+      {placedBanner}
+      <div data-testid="meta-outbound-audio-root" data-phase={phase} className="shrink-0">
       <button
         type="button"
         onClick={() => void handleMic()}
-        disabled={!canUseMic || !!audioBlobPreview || phase === 'sending' || phase === 'recoverable' || phase === 'blocked' || phase === 'not_enabled'}
+        disabled={!canUseMic || draftVisible || phase === 'recoverable' || phase === 'blocked' || phase === 'not_enabled'}
         data-testid="meta-outbound-audio-mic"
         data-session-allowed={sessionAllowed ? 'true' : 'false'}
         aria-label={isRecording ? 'Encerrar gravação' : 'Gravar áudio'}
@@ -439,6 +453,7 @@ export function MetaOutboundAudioComposer({
       >
         <Mic className="h-5 w-5" aria-hidden="true" />
       </button>
-    </div>
+      </div>
+    </>
   )
 }
