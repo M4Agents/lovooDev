@@ -64,17 +64,21 @@ function chain(result) {
   return builder
 }
 
-function supabase(lead = { id: 'lead-1', name: 'Ana', email: null, phone: null, company_name: null, cidade: null, estado: null }) {
+function supabase(
+  lead = { id: 'lead-1', name: 'Ana', email: null, phone: '5511999999999', phone_normalized: null, company_name: null, cidade: null, estado: null },
+  consents = [{ lead_id: 'lead-1', phone_digits: '5511999999999', status: 'granted', granted_at: '2026-01-01T00:00:00.000Z' }],
+) {
   return {
     from(table) {
       if (table === 'meta_whatsapp_instances') {
         return chain({ data: { id: INSTANCE, company_id: COMPANY, phone_number_id: '106540352242922', waba_id: 'waba-1', status: 'connected' }, error: null })
       }
       if (table === 'meta_conversations') {
-        return chain({ data: { id: CONVERSATION, wa_id: '5511999999999', instance_id: INSTANCE, company_id: COMPANY }, error: null })
+        return chain({ data: { id: CONVERSATION, wa_id: '5511999999999', instance_id: INSTANCE, company_id: COMPANY, lead_id: 'lead-1' }, error: null })
       }
       if (table === 'meta_whatsapp_credentials') return chain({ data: { access_token_enc: 'enc' }, error: null })
       if (table === 'leads') return chain({ data: lead, error: null })
+      if (table === 'lead_whatsapp_consents') return chain({ data: consents, error: null })
       return chain({ error: null })
     },
   }
@@ -120,6 +124,25 @@ beforeEach(() => {
 })
 
 describe('template no nó de mensagem', () => {
+  it('não envia o template proativo sem consentimento nem depois da revogação', async () => {
+    const ctx = context()
+    await expect(sendMetaSessionNode(node(), ctx, supabase(undefined, []))).rejects.toMatchObject({
+      code: 'meta_proactive_not_authorized',
+    })
+    expect(ctx.variables.meta_sends).toBeUndefined()
+    await expect(sendMetaSessionNode(node(), context(), supabase(undefined, [{
+      lead_id: 'lead-1',
+      phone_digits: '5511999999999',
+      status: 'revoked',
+      granted_at: '2026-01-01T00:00:00.000Z',
+      revoked_at: '2026-02-01T00:00:00.000Z',
+    }]))).rejects.toMatchObject({ code: 'meta_proactive_not_authorized' })
+    await expect(sendMetaSessionNode(node(), context(), supabase({
+      id: 'lead-1', name: 'Ana', email: null, phone: '5511888888888', phone_normalized: null, company_name: null, cidade: null, estado: null,
+    }))).rejects.toMatchObject({ code: 'meta_proactive_not_authorized' })
+    expect(sendTemplateMessage).not.toHaveBeenCalled()
+  })
+
   it('envia template aprovado com a janela fechada e o nome do lead', async () => {
     const result = await sendMetaSessionNode(node(), context(), supabase())
     expect(result.messageId).toBe('wamid.TPL')
@@ -330,7 +353,7 @@ function twoBody() {
 }
 
 function richSupabase({
-  lead = { id: 'lead-1', name: 'Ana', email: null, phone: null, company_name: null, cidade: null, estado: null },
+  lead = { id: 'lead-1', name: 'Ana', email: null, phone: '5511999999999', phone_normalized: null, company_name: null, cidade: null, estado: null },
   opportunity = { id: 'opp-1', lead_id: 'lead-1', title: 'Negócio', description: '', value: 10, currency: 'BRL', status: 'open', probability: 10, expected_close_date: null },
   position = { funnel_stages: { name: 'Proposta' } },
   custom = [{ value: 'novo', lead_custom_fields: { field_name: 'cpf', field_type: 'text', company_id: COMPANY } }],

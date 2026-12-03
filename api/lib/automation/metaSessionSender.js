@@ -13,7 +13,8 @@ import * as customerServiceWindow from '../meta-whatsapp/customerServiceWindow.j
 import { updateConversationPreview } from '../meta-whatsapp/updateConversationPreview.js'
 import { reconcilePersistedOutboundStatus } from '../meta-whatsapp/outboundStatusTracking.js'
 import { assertResolvedText, loadMetaInterpolation, resolveMetaText } from './metaInterpolation.js'
-import { assertProactiveMetaAuthorized } from '../meta-whatsapp/metaProactiveGate.js'
+import { assertMetaProactiveConsent } from '../meta-whatsapp/leadWhatsAppConsent.js'
+import { ensureMetaOutboundConversation, normalizeLeadPhone } from '../meta-whatsapp/ensureMetaOutboundConversation.js'
 
 const AUDIO_MAX = 4 * 1024 * 1024
 const LIMITS = { image: 5 * 1024 * 1024, video: 16 * 1024 * 1024, document: 30 * 1024 * 1024, audio: AUDIO_MAX }
@@ -121,7 +122,7 @@ async function conversationOnInstance(supabase, companyId, instanceId, scope) {
 async function leadInCompany(supabase, companyId, leadId) {
   const { data } = await supabase
     .from('leads')
-    .select('id')
+    .select('id, phone, phone_normalized')
     .eq('id', Number(leadId))
     .eq('company_id', companyId)
     .maybeSingle()
@@ -208,9 +209,19 @@ export async function sendMetaSessionNode(node, context, supabase) {
         throw fail('customer_service_window_unproven')
       }
       if (template) {
-        assertProactiveMetaAuthorized()
+        await assertMetaProactiveConsent(supabase, {
+          companyId: context.companyId,
+          leadId: lead.id,
+          phone: normalizeLeadPhone(lead.phone, lead.phone_normalized),
+        })
+        conversation = await ensureMetaOutboundConversation(supabase, {
+          companyId: context.companyId,
+          instanceId: instance.id,
+          leadId: lead.id,
+        })
+      } else {
+        throw fail('conversation_not_found')
       }
-      throw fail('conversation_not_found')
     }
   }
   const to = digits(conversation.wa_id)

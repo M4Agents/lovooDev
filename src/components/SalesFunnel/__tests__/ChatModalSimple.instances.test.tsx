@@ -308,7 +308,7 @@ describe('ChatModalSimple instâncias do lead', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'API Oficial' }))
     expect(await screen.findByRole('alert')).toBeTruthy()
-    expect(screen.getByRole('alert').textContent).toMatch(/autorização verificável/)
+    expect(screen.getByRole('alert').textContent).toMatch(/autorização explícita/)
     expect(await screen.findByRole('option', { name: 'Loja Oficial' })).toBeTruthy()
   })
 
