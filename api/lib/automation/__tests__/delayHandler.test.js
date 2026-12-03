@@ -77,6 +77,19 @@ function makeNode(configOverride = {}) {
 // =============================================================================
 // GRUPO 1 — Modo legado (wait_mode ausente ou "time")
 // =============================================================================
+describe('pauseAtDelay — API Oficial', () => {
+  it('não cria agenda que o cron de PROD retomaria', async () => {
+    const supabase = makeSupabase()
+    await expect(pauseAtDelay(
+      makeNode(),
+      { ...BASE_CONTEXT, triggerData: { channel: 'meta' } },
+      supabase,
+    )).rejects.toThrow('meta_delay_not_scheduled')
+    expect(supabase._mocks.insert).not.toHaveBeenCalled()
+    expect(supabase._mocks.update).not.toHaveBeenCalled()
+  })
+})
+
 describe('pauseAtDelay — modo legado', () => {
   beforeEach(() => { vi.clearAllMocks() })
 

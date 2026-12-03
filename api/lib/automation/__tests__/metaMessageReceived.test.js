@@ -191,9 +191,9 @@ describe('gatilho message.received da API Oficial', () => {
     expect(result.createdExecutions).toBe(1)
     expect(createExecution).toHaveBeenCalledTimes(1)
     expect(createExecution.mock.calls[0][0].id).toBe(META_FLOW)
-    expect(processFlowAsync).not.toHaveBeenCalled()
+    expect(processFlowAsync).toHaveBeenCalledTimes(1)
     expect(executions).toHaveLength(1)
-    expect(executions[0].status).toBe('completed')
+    expect(executions[0].status).toBe('running')
     expect(executions[0].company_id).toBe(COMPANY_A)
     expect(executions[0].trigger_data.instance_id).toBe(META_INSTANCE)
   })
@@ -207,7 +207,7 @@ describe('gatilho message.received da API Oficial', () => {
     expect(repeated.existingExecutions).toBe(1)
     expect(next.createdExecutions).toBe(1)
     expect(executions.map((row) => row.trigger_data.message_id)).toEqual(['wamid.ONE', 'wamid.TWO'])
-    expect(processFlowAsync).not.toHaveBeenCalled()
+    expect(processFlowAsync).toHaveBeenCalledTimes(2)
   })
 
   it('mantém o disparo Uazapi no executor', async () => {

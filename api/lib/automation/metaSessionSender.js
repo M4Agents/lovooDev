@@ -1,0 +1,259 @@
+// Envio de sessão da API Oficial a partir do nó de mensagem.
+// Reusa a janela, o Graph e a persistência já homologados no chat.
+// Não envia pela Uazapi e não repete um envio já tentado.
+
+import { decryptMetaToken } from '../meta-whatsapp/tokenCrypto.js'
+import {
+  sendTextMessage,
+  sendAudioMessage,
+  sendSessionMediaMessage,
+  uploadMedia,
+} from '../meta-whatsapp/graphClient.js'
+import * as customerServiceWindow from '../meta-whatsapp/customerServiceWindow.js'
+import { updateConversationPreview } from '../meta-whatsapp/updateConversationPreview.js'
+import { reconcilePersistedOutboundStatus } from '../meta-whatsapp/outboundStatusTracking.js'
+import { replaceVariables } from './whatsappSender.js'
+
+const AUDIO_MAX = 4 * 1024 * 1024
+const LIMITS = { image: 5 * 1024 * 1024, video: 16 * 1024 * 1024, document: 30 * 1024 * 1024, audio: AUDIO_MAX }
+const MEDIA_TYPES = new Set(['image', 'video', 'document'])
+
+function fail(code) {
+  const error = new Error(code)
+  error.code = code
+  return error
+}
+
+function uncertainCode(code) {
+  return typeof code === 'string' && (
+    code.includes('timeout') || code.includes('network') || code.includes('invalid_response')
+  )
+}
+
+function publicHttps(value) {
+  let parsed
+  try { parsed = new URL(value) } catch { return null }
+  if (parsed.protocol !== 'https:') return null
+  const host = parsed.hostname.toLowerCase()
+  if (host === 'localhost' || host.endsWith('.local') || host === '169.254.169.254') return null
+  return parsed.toString()
+}
+
+async function loadLead(supabase, companyId, leadId) {
+  if (!leadId) return null
+  const { data } = await supabase
+    .from('leads')
+    .select('id, name, email, phone, company_name, cidade, estado')
+    .eq('id', leadId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  return data ?? null
+}
+
+async function claimAttempt(supabase, context, nodeId) {
+  const prior = context.variables?.meta_sends?.[nodeId]
+  if (prior?.state === 'sent') return { duplicate: true, prior }
+  if (prior) throw fail('meta_send_already_attempted')
+
+  const metaSends = { ...(context.variables?.meta_sends || {}), [nodeId]: { state: 'attempted' } }
+  const variables = { ...(context.variables || {}), meta_sends: metaSends }
+  const { error } = await supabase
+    .from('automation_executions')
+    .update({ variables })
+    .eq('id', context.executionId)
+    .eq('company_id', context.companyId)
+  if (error) throw fail('meta_send_claim_failed')
+  context.variables = variables
+  return { duplicate: false }
+}
+
+async function markSent(supabase, context, nodeId, wamid) {
+  const metaSends = {
+    ...(context.variables?.meta_sends || {}),
+    [nodeId]: { state: 'sent', wamid },
+  }
+  const variables = { ...(context.variables || {}), meta_sends: metaSends }
+  await supabase
+    .from('automation_executions')
+    .update({ variables })
+    .eq('id', context.executionId)
+    .eq('company_id', context.companyId)
+  context.variables = variables
+}
+
+async function assertWindow(supabase, companyId, instanceId, conversationId) {
+  const loaded = await customerServiceWindow.loadLastInboundTimestamp(supabase, {
+    companyId,
+    instanceId,
+    conversationId,
+  })
+  if (!loaded?.ok) throw fail('customer_service_window_unproven')
+  const window = customerServiceWindow.resolveCustomerServiceWindow({
+    lastInboundAt: loaded.lastInboundAt,
+  })
+  if (window.state !== 'open') {
+    throw fail(window.state === 'closed'
+      ? 'customer_service_window_closed'
+      : 'customer_service_window_unproven')
+  }
+}
+
+async function loadBytes(url, maxBytes) {
+  const safe = publicHttps(url)
+  if (!safe) throw fail('media_url_invalid')
+  const response = await fetch(safe)
+  if (!response.ok) throw fail('media_fetch_failed')
+  const bytes = Buffer.from(await response.arrayBuffer())
+  if (bytes.length === 0 || bytes.length > maxBytes) throw fail('media_size_invalid')
+  return bytes
+}
+
+async function resolveMedia(supabase, companyId, config, kind) {
+  if (config.libraryFileId) {
+    const { data } = await supabase
+      .from('company_media_library')
+      .select('id, mime_type, file_type, original_filename, preview_url')
+      .eq('id', config.libraryFileId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (!data?.preview_url) throw fail('media_not_found')
+    return {
+      url: data.preview_url,
+      mime: data.mime_type,
+      filename: data.original_filename || 'arquivo',
+      assetId: data.id,
+      kind: MEDIA_TYPES.has(data.file_type) ? data.file_type : kind,
+    }
+  }
+  const url = config.fileUrl || config.audioUrl || config.url
+  return { url, mime: config.mimeType || null, filename: config.filename || 'arquivo', assetId: null, kind }
+}
+
+export async function sendMetaSessionNode(node, context, supabase) {
+  const config = node.data?.config || {}
+  if (config.provider !== 'meta') throw fail('meta_provider_required')
+
+  const prior = context.variables?.meta_sends?.[node.id]
+  if (prior?.state === 'sent') return { sent: true, duplicate: true, messageId: prior.wamid }
+  if (prior) throw fail('meta_send_already_attempted')
+
+  const instanceId = config.instanceId || context.instanceId
+  const conversationId = context.conversationId
+  if (!instanceId || !conversationId) throw fail('meta_connection_required')
+
+  const { data: instance } = await supabase
+    .from('meta_whatsapp_instances')
+    .select('id, company_id, phone_number_id, status')
+    .eq('id', instanceId)
+    .eq('company_id', context.companyId)
+    .is('deleted_at', null)
+    .maybeSingle()
+  if (!instance || instance.status !== 'connected') throw fail('instance_not_connected')
+
+  const { data: conversation } = await supabase
+    .from('meta_conversations')
+    .select('id, wa_id, instance_id, company_id')
+    .eq('id', conversationId)
+    .eq('company_id', context.companyId)
+    .eq('instance_id', instance.id)
+    .maybeSingle()
+  if (!conversation?.wa_id) throw fail('conversation_not_found')
+  const to = String(conversation.wa_id).replace(/^\+/, '')
+  if (!/^[0-9]+$/.test(to)) throw fail('conversation_not_found')
+
+  const { data: credential } = await supabase
+    .from('meta_whatsapp_credentials')
+    .select('access_token_enc')
+    .eq('instance_id', instance.id)
+    .maybeSingle()
+  if (!credential?.access_token_enc) throw fail('credential_unavailable')
+
+  let token
+  try { token = decryptMetaToken(credential.access_token_enc) }
+  catch { throw fail('credential_unavailable') }
+
+  await assertWindow(supabase, context.companyId, instance.id, conversation.id)
+  await claimAttempt(supabase, context, node.id)
+
+  const lead = await loadLead(supabase, context.companyId, context.leadId)
+  const text = replaceVariables(
+    config.message || config.caption || config.question || '',
+    lead,
+    null,
+    context.variables,
+  ).trim()
+  const messageType = config.messageType || 'text'
+
+  let wamid
+  let persistedType = 'text'
+  let assetId = null
+  try {
+    if (messageType === 'text' || messageType === 'user_input') {
+      if (!text) throw fail('empty_message')
+      wamid = (await sendTextMessage(token, instance.phone_number_id, to, text)).messageId
+    } else {
+      const kind = messageType === 'audio' ? 'audio' : (config.fileType || 'document')
+      const media = await resolveMedia(supabase, context.companyId, config, kind)
+      const bytes = await loadBytes(media.url, LIMITS[media.kind] || LIMITS.document)
+      const mime = media.mime || (media.kind === 'audio' ? 'audio/mp4' : 'application/octet-stream')
+      const uploaded = await uploadMedia(token, instance.phone_number_id, bytes, mime, media.filename)
+      if (media.kind === 'audio') {
+        wamid = (await sendAudioMessage(token, instance.phone_number_id, to, uploaded.mediaId)).messageId
+        persistedType = 'audio'
+      } else if (MEDIA_TYPES.has(media.kind)) {
+        wamid = (await sendSessionMediaMessage(
+          token, instance.phone_number_id, to, uploaded.mediaId, media.kind,
+          { caption: text || undefined, filename: media.kind === 'document' ? media.filename : undefined },
+        )).messageId
+        persistedType = media.kind
+      } else {
+        throw fail('unsupported_media')
+      }
+      assetId = media.assetId
+    }
+  } catch (error) {
+    if (error.code === 'empty_message' || error.code === 'media_url_invalid' || error.code === 'media_not_found' || error.code === 'unsupported_media' || error.code === 'media_size_invalid' || error.code === 'media_fetch_failed') throw error
+    if (uncertainCode(error?.code) || error?.code === 'send_failed') throw fail('meta_send_uncertain')
+    throw fail('meta_send_failed')
+  }
+
+  const providerTimestamp = new Date().toISOString()
+  const tracking = await supabase.from('meta_whatsapp_messages').insert({
+    company_id: context.companyId,
+    instance_id: instance.id,
+    meta_message_id: wamid,
+    status: 'accepted',
+  })
+  if (tracking.error) throw fail('send_persistence_failed')
+
+  const chat = await supabase.from('meta_messages').insert({
+    company_id: context.companyId,
+    conversation_id: conversation.id,
+    instance_id: instance.id,
+    meta_message_id: wamid,
+    direction: 'outbound',
+    message_type: persistedType,
+    body: text || null,
+    ...(assetId ? { media_asset_id: assetId } : {}),
+    provider_timestamp: providerTimestamp,
+  })
+  if (chat.error) throw fail('send_persistence_failed')
+
+  try {
+    await updateConversationPreview({
+      supabase,
+      companyId: context.companyId,
+      instanceId: instance.id,
+      conversationId: conversation.id,
+      providerTimestamp,
+      preview: (text || persistedType).slice(0, 100),
+    })
+  } catch { /* a prévia não reenvia */ }
+
+  try {
+    await reconcilePersistedOutboundStatus(supabase, { company_id: context.companyId, id: instance.id }, wamid)
+  } catch { /* o status chega pelo webhook */ }
+
+  await markSent(supabase, context, node.id, wamid)
+  return { sent: true, messageId: wamid, conversationId: conversation.id }
+}

@@ -201,9 +201,9 @@ describe('webhook Meta → gatilho', () => {
     const res = await post(payload('wamid.ONE'))
     expect(res.statusCode).toBe(200)
     expect(executions.map((row) => row.flow_id)).toEqual([META_FLOW])
-    expect(executions[0].status).toBe('completed')
+    expect(executions[0].status).toBe('running')
     expect(executions[0].trigger_data.channel).toBe('meta')
-    expect(processFlowAsync).not.toHaveBeenCalled()
+    expect(processFlowAsync).toHaveBeenCalledTimes(1)
   })
 
   it('webhook repetido e webhooks simultâneos não duplicam', async () => {

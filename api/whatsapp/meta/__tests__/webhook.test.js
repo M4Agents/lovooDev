@@ -65,6 +65,10 @@ vi.mock('../../../lib/automation/dispatchMessageReceivedTrigger.js', () => ({
   dispatchMessageReceivedTrigger: (...args) => mockDispatchMessageReceivedTrigger(...args),
 }));
 
+vi.mock('../../../lib/automation/metaAwaitingResume.js', () => ({
+  resumeMetaAwaitingInput: vi.fn(async () => ({ resumed: false })),
+}));
+
 import handler from '../webhook.js';
 
 // =============================================================================

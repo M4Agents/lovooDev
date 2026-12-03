@@ -15,6 +15,7 @@ import FileAttachmentForm from './forms/FileAttachmentForm'
 import DynamicUrlForm from './forms/DynamicUrlForm'
 import { useAuth } from '../../contexts/AuthContext'
 import { useWhatsAppInstances } from '../../hooks/useWhatsAppInstances'
+import { useMetaWhatsAppInstances } from '../../hooks/useMetaWhatsAppInstances'
 
 interface MessageConfigModalProps {
   isOpen: boolean
@@ -28,6 +29,8 @@ interface MessageConfigModalProps {
 export default function MessageConfigModal({ isOpen, onClose, config, onSave, activeTriggerType, flowId }: MessageConfigModalProps) {
   const { company, user } = useAuth()
   const { instances, loading: loadingInstances } = useWhatsAppInstances(company?.id)
+  const { instances: metaInstances, loading: loadingMetaInstances } = useMetaWhatsAppInstances(company?.id)
+  const [provider, setProvider] = useState(config.provider === 'meta' ? 'meta' : 'whatsapp')
   const [selectedType, setSelectedType] = useState<MessageType['id'] | null>(config.messageType || null)
   const [currentConfig, setCurrentConfig] = useState(config)
   const [selectedInstance, setSelectedInstance] = useState(config.instanceId || '')
@@ -39,6 +42,7 @@ export default function MessageConfigModal({ isOpen, onClose, config, onSave, ac
       setCurrentConfig(config)
       setSelectedType(config.messageType || null)
       setSelectedInstance(config.instanceId || '')
+      setProvider(config.provider === 'meta' ? 'meta' : 'whatsapp')
       setValidationError(null)
     }
   }, [isOpen, config])
@@ -94,12 +98,18 @@ export default function MessageConfigModal({ isOpen, onClose, config, onSave, ac
       return
     }
 
-    const selectedInstanceData = instances.find(inst => inst.id === selectedInstance)
-    const configToSave = {
+    const selectedInstanceData = provider === 'meta'
+      ? metaInstances.find(inst => inst.id === selectedInstance)
+      : instances.find(inst => inst.id === selectedInstance)
+    const configToSave: any = {
       ...currentConfig,
       instanceId: selectedInstance,
-      instanceName: selectedInstanceData?.instance_name || ''
+      instanceName: provider === 'meta'
+        ? (selectedInstanceData as any)?.display_name || (selectedInstanceData as any)?.verified_name || (selectedInstanceData as any)?.phone_number || ''
+        : (selectedInstanceData as any)?.instance_name || ''
     }
+    if (provider === 'meta') configToSave.provider = 'meta'
+    else delete configToSave.provider
     onSave(configToSave)
     onClose()
   }
@@ -163,6 +173,20 @@ export default function MessageConfigModal({ isOpen, onClose, config, onSave, ac
         {/* Conexão */}
         <div className="px-6 py-4 border-b border-gray-200">
           <label className="block text-sm font-medium text-gray-700 mb-2">
+            Provedor
+          </label>
+          <select
+            value={provider}
+            onChange={(e) => {
+              setProvider(e.target.value === 'meta' ? 'meta' : 'whatsapp')
+              setSelectedInstance('')
+            }}
+            className="w-full mb-3 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          >
+            <option value="whatsapp">WhatsApp (Uazapi)</option>
+            <option value="meta">API Oficial Meta</option>
+          </select>
+          <label className="block text-sm font-medium text-gray-700 mb-2">
             Conexão
           </label>
           <div className="flex gap-2">
@@ -170,10 +194,16 @@ export default function MessageConfigModal({ isOpen, onClose, config, onSave, ac
               value={selectedInstance}
               onChange={(e) => setSelectedInstance(e.target.value)}
               className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              disabled={loadingInstances}
+              disabled={provider === 'meta' ? loadingMetaInstances : loadingInstances}
             >
               <option value="">Selecionar</option>
-              {instances
+              {provider === 'meta'
+                ? metaInstances.filter(instance => instance.status === 'connected').map((instance) => (
+                  <option key={instance.id} value={instance.id}>
+                    {instance.display_name || instance.verified_name || instance.phone_number || instance.id}
+                  </option>
+                ))
+                : instances
                 .filter(instance => instance.status === 'connected')
                 .map((instance) => (
                   <option key={instance.id} value={instance.id}>
@@ -186,13 +216,13 @@ export default function MessageConfigModal({ isOpen, onClose, config, onSave, ac
             </button>
           </div>
           <p className="text-xs text-gray-500 mt-2">
-            {loadingInstances ? (
-              'Carregando instâncias...'
-            ) : instances.filter(i => i.status === 'connected').length === 0 ? (
-              'Nenhuma instância conectada disponível'
-            ) : (
-              'Deixe em branco para usar a conexão dos blocos anteriores'
-            )}
+            {provider === 'meta'
+              ? 'Sem conexão neste nó, o envio usa a conexão do gatilho. Fora da janela de 24h o envio não acontece.'
+              : loadingInstances
+              ? 'Carregando instâncias...'
+              : instances.filter(i => i.status === 'connected').length === 0
+              ? 'Nenhuma instância conectada disponível'
+              : 'Deixe em branco para usar a conexão dos blocos anteriores'}
           </p>
         </div>
 
