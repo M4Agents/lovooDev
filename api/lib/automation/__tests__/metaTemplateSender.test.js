@@ -188,4 +188,160 @@ describe('template no nó de mensagem', () => {
     await expect(sendMetaSessionNode(node(), context(), supabase())).rejects.toThrow('template_not_found')
     expect(sendTemplateMessage).not.toHaveBeenCalled()
   })
+
+  it('mantém o texto fixo nome e resolve só {{lead.nome}}', async () => {
+    listMessageTemplates.mockResolvedValue({ templates: [namedBody()], nextCursor: null })
+    const fixed = context()
+    await sendMetaSessionNode(node({
+      templateName: 'teste',
+      parameterValues: { body: { nome: 'nome' } },
+    }), fixed, supabase())
+    expect(JSON.stringify(sendTemplateMessage.mock.calls[0][3].components)).toContain('"text":"nome"')
+    expect(JSON.stringify(sendTemplateMessage.mock.calls[0][3].components)).not.toContain('Ana')
+
+    sendTemplateMessage.mockClear()
+    await sendMetaSessionNode(node({
+      templateName: 'teste',
+      parameterValues: { body: { nome: '{{lead.nome}}' } },
+    }), context(), supabase())
+    expect(JSON.stringify(sendTemplateMessage.mock.calls[0][3].components)).toContain('Ana')
+  })
+
+  it('bloqueia {{nome}} sem transformar em lead e antes do claim', async () => {
+    listMessageTemplates.mockResolvedValue({ templates: [namedBody()], nextCursor: null })
+    const ctx = context()
+    await expect(sendMetaSessionNode(node({
+      templateName: 'teste',
+      parameterValues: { body: { nome: '{{nome}}' } },
+    }), ctx, supabase())).rejects.toThrow('Parâmetro body.nome: a variável {{nome}} não foi resolvida.')
+    expect(sendTemplateMessage).not.toHaveBeenCalled()
+    expect(ctx.variables.meta_sends).toBeUndefined()
+  })
+
+  it('resolve cabeçalho textual, URL e oportunidade da própria empresa', async () => {
+    customerServiceWindow.resolveCustomerServiceWindow.mockReturnValue({ state: 'open' })
+    listMessageTemplates.mockResolvedValueOnce({ templates: [headerBody()], nextCursor: null })
+    await sendMetaSessionNode(node({
+      templateName: 'aviso',
+      parameterValues: { header: { 1: '{{lead.nome}}' }, body: { 1: '{{oportunidade.etapa}}' } },
+    }), { ...context(), opportunityId: 'opp-1' }, richSupabase())
+    expect(JSON.stringify(sendTemplateMessage.mock.calls[0][3].components)).toContain('Ana')
+    expect(JSON.stringify(sendTemplateMessage.mock.calls[0][3].components)).toContain('Proposta')
+
+    sendTemplateMessage.mockClear()
+    listMessageTemplates.mockResolvedValueOnce({ templates: [urlBody()], nextCursor: null })
+    await sendMetaSessionNode(node({
+      templateName: 'link',
+      parameterValues: { body: {}, url: { 0: '{{lead.nome}}' } },
+    }), context(), supabase())
+    expect(JSON.stringify(sendTemplateMessage.mock.calls[0][3].components)).toContain('Ana')
+  })
+
+  it('reler campo personalizado no disparo e preserva a resposta anterior', async () => {
+    const ctx = context()
+    ctx.variables = { custom_cpf: 'velho', user_response: 'sim' }
+    listMessageTemplates.mockResolvedValue({ templates: [twoBody()], nextCursor: null })
+    await sendMetaSessionNode(node({
+      templateName: 'dois',
+      parameterValues: { body: { 1: '{{custom.cpf}}', 2: '{{user_response}}' } },
+    }), ctx, richSupabase())
+    const payload = JSON.stringify(sendTemplateMessage.mock.calls[0][3].components)
+    expect(payload).toContain('novo')
+    expect(payload).not.toContain('velho')
+    expect(payload).toContain('sim')
+    expect(ctx.variables.custom_cpf).toBe('velho')
+    expect(ctx.variables.user_response).toBe('sim')
+  })
+
+  it('não usa oportunidade nem campo de outra empresa', async () => {
+    listMessageTemplates.mockResolvedValue({ templates: [namedBody()], nextCursor: null })
+    const ctx = context()
+    await expect(sendMetaSessionNode(node({
+      templateName: 'teste',
+      parameterValues: { body: { nome: '{{oportunidade.titulo}}' } },
+    }), { ...ctx, opportunityId: 'opp-2' }, richSupabase({
+      opportunity: { id: 'opp-2', lead_id: 'outro', title: 'Segredo' },
+    }))).rejects.toThrow('Parâmetro body.nome: a variável {{oportunidade.titulo}} está vazia.')
+    expect(sendTemplateMessage).not.toHaveBeenCalled()
+
+    await expect(sendMetaSessionNode(node({
+      templateName: 'teste',
+      parameterValues: { body: { nome: '{{custom.cpf}}' } },
+    }), context(), richSupabase({
+      custom: [{ value: 'segredo', lead_custom_fields: { field_name: 'cpf', field_type: 'text', company_id: '22222222-2222-4222-8222-222222222222' } }],
+    }))).rejects.toThrow('não foi resolvida')
+    expect(sendTemplateMessage).not.toHaveBeenCalled()
+  })
+
+  it('resolve texto livre com o mesmo contexto e bloqueia token inexistente', async () => {
+    customerServiceWindow.resolveCustomerServiceWindow.mockReturnValue({ state: 'open' })
+    sendTextMessage.mockResolvedValue({ messageId: 'wamid.TXT' })
+    await sendMetaSessionNode(node({
+      messageType: 'text',
+      message: 'olá {{lead.nome}}',
+    }), { ...context(), opportunityId: 'opp-1' }, richSupabase())
+    expect(sendTextMessage.mock.calls[0][3]).toBe('olá Ana')
+
+    const ctx = context()
+    await expect(sendMetaSessionNode(node({
+      messageType: 'text',
+      message: '{{nome}}',
+    }), ctx, supabase())).rejects.toThrow('Parâmetro texto: a variável {{nome}} não foi resolvida.')
+    expect(ctx.variables.meta_sends).toBeUndefined()
+  })
 })
+
+function namedBody() {
+  return {
+    name: 'teste', language: 'pt_BR', status: 'APPROVED', parameter_format: 'NAMED',
+    components: [{ type: 'BODY', text: 'Olá {{nome}}' }],
+  }
+}
+
+function headerBody() {
+  return {
+    name: 'aviso', language: 'pt_BR', status: 'APPROVED', parameter_format: 'POSITIONAL',
+    components: [
+      { type: 'HEADER', format: 'TEXT', text: 'Oi {{1}}' },
+      { type: 'BODY', text: 'Etapa {{1}}' },
+      { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Ok' }] },
+    ],
+  }
+}
+
+function urlBody() {
+  return {
+    name: 'link', language: 'pt_BR', status: 'APPROVED', parameter_format: 'POSITIONAL',
+    components: [
+      { type: 'BODY', text: 'Acesse o link' },
+      { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Abrir', url: 'https://exemplo.com/{{1}}' }] },
+    ],
+  }
+}
+
+function twoBody() {
+  return {
+    name: 'dois', language: 'pt_BR', status: 'APPROVED', parameter_format: 'POSITIONAL',
+    components: [
+      { type: 'BODY', text: '{{1}} {{2}}' },
+      { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Ok' }] },
+    ],
+  }
+}
+
+function richSupabase({
+  lead = { id: 'lead-1', name: 'Ana', email: null, phone: null, company_name: null, cidade: null, estado: null },
+  opportunity = { id: 'opp-1', lead_id: 'lead-1', title: 'Negócio', description: '', value: 10, currency: 'BRL', status: 'open', probability: 10, expected_close_date: null },
+  position = { funnel_stages: { name: 'Proposta' } },
+  custom = [{ value: 'novo', lead_custom_fields: { field_name: 'cpf', field_type: 'text', company_id: COMPANY } }],
+} = {}) {
+  return {
+    from(table) {
+      if (table === 'leads') return chain({ data: lead, error: null })
+      if (table === 'opportunities') return chain({ data: opportunity, error: null })
+      if (table === 'opportunity_funnel_positions') return chain({ data: position, error: null })
+      if (table === 'lead_custom_values') return chain({ data: custom, error: null })
+      return supabase().from(table)
+    },
+  }
+}

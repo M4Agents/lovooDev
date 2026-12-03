@@ -83,12 +83,12 @@ async function resolveLead(opportunityId, companyId, supabase, leadId) {
  * Busca título, valor, status, probabilidade, previsão de fechamento e etapa atual.
  * Retorna null se não houver opportunityId ou em caso de erro (não bloqueia o envio).
  */
-async function resolveOpportunity(opportunityId, companyId, supabase) {
+export async function resolveOpportunity(opportunityId, companyId, supabase, leadId = null) {
   if (!opportunityId) return null
 
   const { data: opp, error } = await supabase
     .from('opportunities')
-    .select('id, title, description, value, currency, status, probability, expected_close_date')
+    .select('id, lead_id, title, description, value, currency, status, probability, expected_close_date')
     .eq('id', opportunityId)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -99,6 +99,7 @@ async function resolveOpportunity(opportunityId, companyId, supabase) {
   }
 
   if (!opp) return null
+  if (leadId != null && String(opp.lead_id) !== String(leadId)) return null
 
   // Buscar nome da etapa atual via opportunity_funnel_positions
   const { data: pos } = await supabase

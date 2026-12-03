@@ -12,7 +12,7 @@ import {
 import * as customerServiceWindow from '../meta-whatsapp/customerServiceWindow.js'
 import { updateConversationPreview } from '../meta-whatsapp/updateConversationPreview.js'
 import { reconcilePersistedOutboundStatus } from '../meta-whatsapp/outboundStatusTracking.js'
-import { replaceVariables } from './whatsappSender.js'
+import { assertResolvedText, loadMetaInterpolation, resolveMetaText } from './metaInterpolation.js'
 
 const AUDIO_MAX = 4 * 1024 * 1024
 const LIMITS = { image: 5 * 1024 * 1024, video: 16 * 1024 * 1024, document: 30 * 1024 * 1024, audio: AUDIO_MAX }
@@ -37,17 +37,6 @@ function publicHttps(value) {
   const host = parsed.hostname.toLowerCase()
   if (host === 'localhost' || host.endsWith('.local') || host === '169.254.169.254') return null
   return parsed.toString()
-}
-
-async function loadLead(supabase, companyId, leadId) {
-  if (!leadId) return null
-  const { data } = await supabase
-    .from('leads')
-    .select('id, name, email, phone, company_name, cidade, estado')
-    .eq('id', leadId)
-    .eq('company_id', companyId)
-    .maybeSingle()
-  return data ?? null
 }
 
 async function claimAttempt(supabase, context, nodeId) {
@@ -241,24 +230,21 @@ export async function sendMetaSessionNode(node, context, supabase) {
     return sendMetaTemplateNode({ supabase, context, node, instance, conversation, to, token })
   }
 
+  const interpolation = await loadMetaInterpolation(supabase, context, context.leadId || conversation.lead_id)
+  const rawText = config.message || config.caption || config.question || ''
+  assertResolvedText(rawText, interpolation, 'texto')
+  const text = resolveMetaText(rawText, interpolation).trim()
+  const messageType = config.messageType || 'text'
+  if ((messageType === 'text' || messageType === 'user_input') && !text) throw fail('empty_message')
+
   await assertWindow(supabase, context.companyId, instance.id, conversation.id)
   await claimAttempt(supabase, context, node.id)
-
-  const lead = await loadLead(supabase, context.companyId, context.leadId)
-  const text = replaceVariables(
-    config.message || config.caption || config.question || '',
-    lead,
-    null,
-    context.variables,
-  ).trim()
-  const messageType = config.messageType || 'text'
 
   let wamid
   let persistedType = 'text'
   let assetId = null
   try {
     if (messageType === 'text' || messageType === 'user_input') {
-      if (!text) throw fail('empty_message')
       wamid = (await sendTextMessage(token, instance.phone_number_id, to, text)).messageId
     } else {
       const kind = messageType === 'audio' ? 'audio' : (config.fileType || 'document')

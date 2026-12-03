@@ -34,6 +34,12 @@ import type {
   MetaTemplateComponent,
   MetaTemplateParameter,
 } from '../../../types/meta-whatsapp'
+import { MetaAutomationParameterField } from '../../Automation/MetaAutomationParameterField'
+import {
+  applySavedParameters,
+  previewParameterValue,
+} from '../../Automation/metaAutomationVariableCatalog'
+import { useMetaAutomationVariables } from '../../Automation/useMetaAutomationVariables'
 
 // ── Props ─────────────────────────────────────────────────────────────────────
 
@@ -49,6 +55,11 @@ export interface MetaTemplatePickerProps {
     headerPickerId?: string,
   ) => Promise<void>
   submitLabel?: string
+  bindVariables?: boolean
+  initialParameterValues?: MetaTemplateParameterValues | null
+  initialTemplateName?: string | null
+  initialTemplateLanguage?: string | null
+  initialHeaderPickerId?: string | null
 }
 
 // ── Helpers puros ─────────────────────────────────────────────────────────────
@@ -250,6 +261,8 @@ function paramsComplete(tmpl: MetaWhatsAppTemplate, vals: MetaTemplateParameterV
 
 export function MetaTemplatePicker({
   companyId, instanceId, open, sending, onClose, onSend, submitLabel = 'Enviar',
+  bindVariables = false, initialParameterValues = null, initialTemplateName = null,
+  initialTemplateLanguage = null, initialHeaderPickerId = null,
 }: MetaTemplatePickerProps) {
   type LoadState = 'idle' | 'loading' | 'done' | 'error'
 
@@ -263,6 +276,8 @@ export function MetaTemplatePicker({
   // MVP4B.4D.2C: picker_id do asset selecionado ('cml:<uuid>' ou 'lmu:<uuid>').
   // Limpo a cada troca de template — nunca persiste entre seleções diferentes.
   const [selectedPickerId, setSelectedPickerId] = useState<string | null>(null)
+  const restoredRef = useRef(false)
+  const automationVariables = useMetaAutomationVariables(companyId, bindVariables)
 
   // loadGenRef: invalidar loads stale ao reabrir ou ao retomar
   const loadGenRef = useRef(0)
@@ -324,6 +339,19 @@ export function MetaTemplatePicker({
     return () => { cancelled = true }
   }, [open, companyId, instanceId, loadTrigger])
 
+  useEffect(() => {
+    if (!bindVariables || restoredRef.current || loadState !== 'done' || !initialTemplateName) return
+    const match = templates.find((item) => item.name === initialTemplateName && item.language === initialTemplateLanguage)
+    if (!match) return
+    restoredRef.current = true
+    setSelected(match)
+    setParamValues(applySavedParameters(initParamValues(match), initialParameterValues))
+    if (initialHeaderPickerId) setSelectedPickerId(initialHeaderPickerId)
+  }, [
+    bindVariables, loadState, templates, initialTemplateName, initialTemplateLanguage,
+    initialParameterValues, initialHeaderPickerId,
+  ])
+
   const handleSelect = useCallback((tmpl: MetaWhatsAppTemplate) => {
     setSelected(tmpl)
     setParamValues(initParamValues(tmpl))
@@ -362,7 +390,14 @@ export function MetaTemplatePicker({
   const textComplete = !!selected && paramsComplete(selected, paramValues)
   const mediaComplete = !hasMediaHeader || Boolean(selectedPickerId)
   const canSend      = textComplete && mediaComplete && !sending
-  const preview      = selected ? buildPreview(selected.components, selected.parameters, paramValues) : null
+  const previewValues = bindVariables ? {
+    body: Object.fromEntries(Object.entries(paramValues.body).map(([key, value]) => [key, previewParameterValue(value, automationVariables)])),
+    ...(paramValues.header ? { header: Object.fromEntries(Object.entries(paramValues.header).map(([key, value]) => [key, previewParameterValue(value, automationVariables)])) } : {}),
+    ...(paramValues.url ? { url: Object.fromEntries(Object.entries(paramValues.url).map(([key, value]) => [key, previewParameterValue(value, automationVariables)])) } : {}),
+  } : paramValues
+  const preview      = selected ? buildPreview(selected.components, selected.parameters, previewValues) : null
+  const previewUsesVariable = bindVariables && [paramValues.body, paramValues.header, paramValues.url]
+    .some((group) => Object.values(group || {}).some((value) => previewParameterValue(value, automationVariables) !== value))
   const qrChips      = selected ? previewQuickReplies(selected.buttons) : []
   const urlButton    = selected ? findSendableDynamicUrlButton(selected.buttons) : null
   const urlPrefix    = urlButton ? visualUrlPrefix(urlButton.url) : null
@@ -441,12 +476,23 @@ export function MetaTemplatePicker({
                     <div className="space-y-2">
                       <p className="text-xs text-slate-400">Cabeçalho</p>
                       {headerParams.map(p => (
+                        bindVariables ? (
+                          <MetaAutomationParameterField
+                            key={`header-${p.key}`}
+                            section="HEADER"
+                            parameterKey={p.key}
+                            value={paramValues.header?.[p.key] ?? ''}
+                            variables={automationVariables}
+                            onChange={(value) => handleParamChange('HEADER', p.key, value)}
+                          />
+                        ) : (
                         <input key={`header-${p.key}`} type="text"
                           aria-label={`Parâmetro HEADER ${p.key}`}
                           placeholder={p.example ?? p.key}
                           value={paramValues.header?.[p.key] ?? ''}
                           onChange={e => handleParamChange('HEADER', p.key, e.target.value)}
                           className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
+                        )
                       ))}
                     </div>
                   )}
@@ -454,12 +500,23 @@ export function MetaTemplatePicker({
                     <div className="space-y-2">
                       {headerParams.length > 0 && <p className="text-xs text-slate-400">Corpo</p>}
                       {bodyParams.map(p => (
+                        bindVariables ? (
+                          <MetaAutomationParameterField
+                            key={`body-${p.key}`}
+                            section="BODY"
+                            parameterKey={p.key}
+                            value={paramValues.body[p.key] ?? ''}
+                            variables={automationVariables}
+                            onChange={(value) => handleParamChange('BODY', p.key, value)}
+                          />
+                        ) : (
                         <input key={`body-${p.key}`} type="text"
                           aria-label={`Parâmetro BODY ${p.key}`}
                           placeholder={p.example ?? p.key}
                           value={paramValues.body[p.key] ?? ''}
                           onChange={e => handleParamChange('BODY', p.key, e.target.value)}
                           className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
+                        )
                       ))}
                     </div>
                   )}
@@ -481,6 +538,9 @@ export function MetaTemplatePicker({
               {showPreview && preview && (
                 <div className="mx-4 mb-4 rounded-xl bg-slate-50 p-3 border border-slate-200/60">
                   <p className="text-xs font-medium text-slate-500 mb-2">Pré-visualização</p>
+                  {previewUsesVariable && (
+                    <p className="text-xs text-slate-500 mb-2">O valor real entra no momento do envio.</p>
+                  )}
                   {preview.header && <p className="text-xs font-semibold text-slate-700 mb-1" data-testid="preview-header">{preview.header}</p>}
                   {preview.body   && <p className="text-sm text-slate-700 leading-relaxed break-words whitespace-pre-wrap" data-testid="preview-body">{preview.body}</p>}
                   {preview.footer && <p className="text-xs text-slate-400 mt-1 italic" data-testid="preview-footer">{preview.footer}</p>}
@@ -506,6 +566,15 @@ export function MetaTemplatePicker({
                             {urlPrefix}
                           </span>
                         )}
+                        {bindVariables ? (
+                          <MetaAutomationParameterField
+                            section="URL"
+                            parameterKey={String(urlButton.index)}
+                            value={paramValues.url?.[String(urlButton.index)] ?? ''}
+                            variables={automationVariables}
+                            onChange={(value) => handleUrlSuffixChange(String(urlButton.index), value)}
+                          />
+                        ) : (
                         <input
                           type="text"
                           aria-label={`Sufixo do botão URL ${urlButton.index}`}
@@ -514,6 +583,7 @@ export function MetaTemplatePicker({
                           onChange={e => handleUrlSuffixChange(String(urlButton.index), e.target.value)}
                           className="min-w-0 flex-1 rounded-lg border border-slate-200 px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/40"
                         />
+                        )}
                       </div>
                     </div>
                   )}

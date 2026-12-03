@@ -13,7 +13,11 @@ import { buildTemplateButtonsSnapshot } from '../meta-whatsapp/templateButtonsSn
 import { resolveTemplateHeaderAsset } from '../meta-whatsapp/templateHeaderAsset.js'
 import { updateConversationPreview } from '../meta-whatsapp/updateConversationPreview.js'
 import { reconcilePersistedOutboundStatus } from '../meta-whatsapp/outboundStatusTracking.js'
-import { replaceVariables } from './whatsappSender.js'
+import {
+  assertResolvedParameters,
+  loadMetaInterpolation,
+  resolveMetaText,
+} from './metaInterpolation.js'
 import * as customerServiceWindow from '../meta-whatsapp/customerServiceWindow.js'
 
 const MAX_PAGES = 3
@@ -30,24 +34,13 @@ function uncertain(code) {
   )
 }
 
-function resolvePlaceholders(value, lead, variables) {
-  if (typeof value === 'string') return replaceVariables(value, lead, null, variables)
-  if (Array.isArray(value)) return value.map((item) => resolvePlaceholders(item, lead, variables))
+function resolvePlaceholders(value, interpolation) {
+  if (typeof value === 'string') return resolveMetaText(value, interpolation)
+  if (Array.isArray(value)) return value.map((item) => resolvePlaceholders(item, interpolation))
   if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, resolvePlaceholders(item, lead, variables)]))
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, resolvePlaceholders(item, interpolation)]))
   }
   return value
-}
-
-async function loadLead(supabase, companyId, leadId) {
-  if (!leadId) return null
-  const { data } = await supabase
-    .from('leads')
-    .select('id, name, email, phone, company_name, cidade, estado')
-    .eq('id', leadId)
-    .eq('company_id', companyId)
-    .maybeSingle()
-  return data ?? null
 }
 
 async function findApprovedTemplate(token, wabaId, name, language) {
@@ -131,8 +124,10 @@ export async function sendMetaTemplateNode({ supabase, context, node, instance, 
 
   const analysis = analyzeTemplate(raw)
   if (!analysis.supported) throw fail('template_unsupported')
-  const lead = await loadLead(supabase, context.companyId, context.leadId)
-  const parameterValues = resolvePlaceholders(config.parameterValues || { body: {} }, lead, context.variables)
+  const interpolation = await loadMetaInterpolation(supabase, context, context.leadId || conversation.lead_id)
+  const configuredValues = config.parameterValues || { body: {} }
+  assertResolvedParameters(configuredValues, interpolation)
+  const parameterValues = resolvePlaceholders(configuredValues, interpolation)
   const valid = validateParameterValues(analysis.parameters, parameterValues, {
     buttons: analysis.buttons,
     parameterFormat: analysis.parameter_format,
