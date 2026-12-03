@@ -26,6 +26,7 @@ export const UAZAPI_CHANNEL_CAPABILITIES: ChannelCrmCapabilities = {
   canChangeConversationInstance: true,
   supportsScheduledWhatsApp: true,
   supportsConversationMediaLibrary: true,
+  supportsCompanyMediaLibrary: true,
   supportsAiSummarize: true,
   supportsLibraryDropToComposer: true,
 }

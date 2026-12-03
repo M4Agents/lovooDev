@@ -69,7 +69,9 @@ export const BibliotecaV2: React.FC<BibliotecaV2Props> = ({
   
   // Estados
   const [loading, setLoading] = useState(true)
-  const [activeView, setActiveView] = useState<'chat' | 'folders'>('chat')
+  const [activeView, setActiveView] = useState<'chat' | 'folders'>(
+    conversationMediaEnabled ? 'chat' : 'folders',
+  )
   const [chatFiles, setChatFiles] = useState<MediaFile[]>([])
   const [allChatFiles, setAllChatFiles] = useState<MediaFile[]>([]) // Todos os arquivos sem filtro
   const [chatStats, setChatStats] = useState<Stats>({ total: 0, images: 0, videos: 0, audios: 0, documents: 0 })
@@ -100,10 +102,19 @@ export const BibliotecaV2: React.FC<BibliotecaV2Props> = ({
   // =====================================================
   
   useEffect(() => {
-    if (!conversationMediaEnabled) return
-    if (companyId && conversationId) {
-      fetchData()
+    if (!companyId) return
+    if (!conversationMediaEnabled) {
+      let cancelled = false
+      setActiveView('folders')
+      setLoading(true)
+      void fetchFolders().finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+      return () => {
+        cancelled = true
+      }
     }
+    if (conversationId) fetchData()
   }, [companyId, conversationId, conversationMediaEnabled])
   
   const fetchData = async () => {
@@ -525,6 +536,7 @@ export const BibliotecaV2: React.FC<BibliotecaV2Props> = ({
       
       {/* Tabs */}
       <div className="flex border-b">
+        {conversationMediaEnabled && (
         <button
           onClick={() => setActiveView('chat')}
           className={`flex-1 px-4 py-3 font-medium transition-colors ${
@@ -541,6 +553,7 @@ export const BibliotecaV2: React.FC<BibliotecaV2Props> = ({
             </span>
           </div>
         </button>
+        )}
         
         <button
           onClick={() => setActiveView('folders')}

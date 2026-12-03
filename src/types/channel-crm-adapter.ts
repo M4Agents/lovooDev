@@ -29,6 +29,8 @@ export interface ChannelCrmCapabilities {
   readonly supportsScheduledWhatsApp: boolean
   /** Mídias da thread no painel Biblioteca. Uazapi: true. */
   readonly supportsConversationMediaLibrary: boolean
+  /** Pastas e arquivos da empresa no painel Biblioteca. */
+  readonly supportsCompanyMediaLibrary: boolean
   /** POST /api/chat/summarize-lead-note. Uazapi: true. */
   readonly supportsAiSummarize: boolean
   /** Drag-and-drop da biblioteca para o composer. Uazapi: true. */

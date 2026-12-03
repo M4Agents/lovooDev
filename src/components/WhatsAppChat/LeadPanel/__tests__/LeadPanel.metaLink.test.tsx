@@ -353,11 +353,11 @@ describe('LeadPanel — vínculo Meta', () => {
     expect(UAZAPI_CHANNEL_CAPABILITIES.supportsExplicitLink).toBe(false)
   })
 
-  it('capabilities Meta bloqueiam instância, biblioteca, resumo e criação de lead', async () => {
+  it('capabilities Meta bloqueiam instância, resumo e criação de lead e exibem a biblioteca da empresa', async () => {
     renderMeta(metaAdapter({ leadId: 42 }))
     await waitFor(() => expect(screen.getByText('leadPanel.tabs.info')).toBeTruthy())
     expect(screen.queryByText('trocar-instancia')).toBeNull()
-    expect(screen.queryByText('leadPanel.tabs.library')).toBeNull()
+    expect(screen.getByText('leadPanel.tabs.library')).toBeTruthy()
     fireEvent.click(screen.getByText('Notas'))
     expect(screen.queryByText('Resumir com IA')).toBeNull()
     fireEvent.click(screen.getByText('leadPanel.tabs.info'))

@@ -21,6 +21,7 @@ import { useConversationRealtime } from '../../../hooks/chat/useChatRealtime'
 import { SuggestionPanel } from './SuggestionPanel'
 import type { ChatMessage, SendMessageForm, ChatAreaProps, ChatConversation } from '../../../types/whatsapp-chat'
 import { dragHasPayload, type ChatDropBridge } from '../chatDropBridge'
+import { fileFromLibraryPayload } from '../libraryDropFile'
 import data from '@emoji-mart/data'
 // @ts-ignore - tipos de emoji-mart podem não estar instalados
 import Picker from '@emoji-mart/react'
@@ -1002,37 +1003,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       const mediaFileData = dataTransfer.getData('mediaFile')
       
       if (mediaFileData) {
-        // Mídia arrastada da biblioteca
-        const mediaFile = JSON.parse(mediaFileData)
-        
-        let response: Response
-        
-        // Verificar se URL é endpoint local ou externa
-        const isLocalEndpoint = mediaFile.preview_url.startsWith('/api/')
-        
-        // Para imagens externas (AWS S3), usar API proxy (bypass CORS)
-        // Para imagens locais (/api/s3-media/), fetch direto
-        if (mediaFile.file_type === 'image' && !isLocalEndpoint) {
-          const proxyUrl = `/api/proxy-image?url=${encodeURIComponent(mediaFile.preview_url)}`
-          response = await fetch(proxyUrl)
-        } else {
-          response = await fetch(mediaFile.preview_url)
-        }
-        
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`)
-        }
-        
-        const blob = await response.blob()
-        
-        // Converter para File
-        const file = new File([blob], mediaFile.original_filename, { 
-          type: mediaFile.mime_type 
-        })
-        
-        // Abrir modal de preview
-        openPreviewModal(file)
-        
+        openPreviewModal(await fileFromLibraryPayload(mediaFileData))
         return
       }
       

@@ -253,7 +253,8 @@ export const LeadPanel: React.FC<LeadPanelProps> = ({
   useEffect(() => {
     if (
       activeTab === 'biblioteca' &&
-      !resolvedAdapter.capabilities.supportsConversationMediaLibrary
+      !resolvedAdapter.capabilities.supportsConversationMediaLibrary &&
+      !resolvedAdapter.capabilities.supportsCompanyMediaLibrary
     ) {
       setActiveTab('info')
     }
@@ -358,7 +359,8 @@ export const LeadPanel: React.FC<LeadPanelProps> = ({
           >
             {t('leadPanel.tabs.schedule')}
           </button>
-          {resolvedAdapter.capabilities.supportsConversationMediaLibrary && (
+          {(resolvedAdapter.capabilities.supportsCompanyMediaLibrary
+            || resolvedAdapter.capabilities.supportsConversationMediaLibrary) && (
             <button
               onClick={() => setActiveTab('biblioteca')}
               className={`flex-1 px-2 py-2 text-xs font-medium rounded-lg transition-colors ${
@@ -451,12 +453,15 @@ export const LeadPanel: React.FC<LeadPanelProps> = ({
               <p className="text-sm text-gray-600">{t('leadPanel.loadingConversation')}</p>
             </div>
           )
-        ) : activeTab === 'biblioteca' && resolvedAdapter.capabilities.supportsConversationMediaLibrary ? (
+        ) : activeTab === 'biblioteca' && (
+          resolvedAdapter.capabilities.supportsCompanyMediaLibrary
+          || resolvedAdapter.capabilities.supportsConversationMediaLibrary
+        ) ? (
           <BibliotecaV2
             conversationId={conversationId}
             companyId={companyId}
             leadId={contact?.id}
-            conversationMediaEnabled
+            conversationMediaEnabled={resolvedAdapter.capabilities.supportsConversationMediaLibrary}
           />
         ) : activeTab === 'notas' ? (
           associatedLead?.id ? (

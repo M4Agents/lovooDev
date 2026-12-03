@@ -124,6 +124,7 @@ const BLOCKED: ChannelCrmCapabilities = {
   canChangeConversationInstance: false,
   supportsScheduledWhatsApp: false,
   supportsConversationMediaLibrary: false,
+  supportsCompanyMediaLibrary: false,
   supportsAiSummarize: false,
   supportsLibraryDropToComposer: false,
 }

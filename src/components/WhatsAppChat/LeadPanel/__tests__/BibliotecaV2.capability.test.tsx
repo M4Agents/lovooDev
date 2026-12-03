@@ -62,6 +62,45 @@ describe('BibliotecaV2 — chat_messages só com a capability', () => {
     })
   })
 
+  it('carrega as pastas da empresa sem a aba de mídias da conversa', async () => {
+    mockFrom.mockImplementation(() => queryResult())
+    mockGetSession.mockResolvedValue({
+      data: { session: { access_token: 'session-access-token', user: { id: 'user-test-001' } } },
+    })
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: {
+          folders: [{
+            id: 'folder-test-001',
+            company_id: 'company-test-001',
+            name: 'Catalogo',
+            path: '/catalogo',
+            icon: '📁',
+            created_at: '2026-01-01T00:00:00Z',
+          }],
+        },
+      }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const view = render(
+      <BibliotecaV2
+        conversationId="conv-meta-1"
+        companyId="company-test-001"
+        conversationMediaEnabled={false}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(view.getByText('Catalogo')).toBeTruthy()
+    })
+    expect(view.queryByText('biblioteca.tabChat')).toBeNull()
+    expect(mockFrom).not.toHaveBeenCalled()
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/media-library/company/folders?company_id=company-test-001')
+    mockGetSession.mockResolvedValue({ data: { session: null } })
+  })
+
   it('consulta chat_messages quando a capability permanece no padrão', async () => {
     mockFrom.mockImplementation((table: string) => {
       expect(table).toBe('chat_messages')

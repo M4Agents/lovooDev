@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, act, waitFor } from '@testing-library/react'
+import { useRef } from 'react'
 import { MetaOutboundAudioComposer } from '../MetaOutboundAudioComposer'
+import type { ChatDropBridge } from '../../chatDropBridge'
 
 const recorder = {
   isRecording: false,
@@ -641,5 +643,55 @@ describe('navegador sem AAC-LC MP4', () => {
     renderComposer()
     expect(screen.getByTestId('meta-outbound-audio-unavailable')).toBeTruthy()
     expect((screen.getByTestId('meta-outbound-audio-mic') as HTMLButtonElement).disabled).toBe(true)
+  })
+})
+
+describe('mídia da biblioteca', () => {
+  it('converte mediaFile em File sem enviar e baixa imagem externa pelo proxy', async () => {
+    const foreign = vi.fn()
+    const bytes = Uint8Array.from([0xff, 0xd8, 0xff])
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      blob: async () => new Blob([bytes], { type: 'image/jpeg' }),
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    function Harness() {
+      const dropBridgeRef = useRef<ChatDropBridge | null>(null)
+      return (
+        <>
+          <MetaOutboundAudioComposer
+            companyId={COMPANY_ID}
+            instanceId={INSTANCE_ID}
+            conversationId={CONV_A}
+            dropBridgeRef={dropBridgeRef}
+            onForeignFile={foreign}
+          />
+          <button type="button" data-testid="drop-library" onClick={() => {
+            dropBridgeRef.current?.acceptTransfer({
+              getData: (type: string) => type === 'mediaFile' ? JSON.stringify({
+                preview_url: 'https://cdn.example/foto.jpg',
+                file_type: 'image',
+                original_filename: 'foto.jpg',
+                mime_type: 'image/jpeg',
+              }) : '',
+              files: { item: () => null, length: 0 },
+            } as unknown as DataTransfer)
+          }}>drop</button>
+        </>
+      )
+    }
+    render(<Harness />)
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('drop-library'))
+    })
+    await waitFor(() => expect(foreign).toHaveBeenCalledTimes(1))
+    const file = foreign.mock.calls[0][0] as File
+    expect(file).toBeInstanceOf(File)
+    expect(file.name).toBe('foto.jpg')
+    expect(file.type).toBe('image/jpeg')
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/proxy-image?url=')
+    expect(String(fetchMock.mock.calls[0]?.[0])).not.toBe('https://cdn.example/foto.jpg')
+    expect(sendAudio).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
   })
 })

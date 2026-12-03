@@ -24,8 +24,9 @@ export const META_CHANNEL_CAPABILITIES: ChannelCrmCapabilities = {
   canChangeConversationInstance: false,
   supportsScheduledWhatsApp: false,
   supportsConversationMediaLibrary: false,
+  supportsCompanyMediaLibrary: true,
   supportsAiSummarize: false,
-  supportsLibraryDropToComposer: false,
+  supportsLibraryDropToComposer: true,
 }
 
 const ASSOCIATED_LEAD_SELECT = 'id, name, phone, email, responsible_user_id'
