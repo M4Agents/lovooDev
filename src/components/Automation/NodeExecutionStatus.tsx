@@ -63,7 +63,7 @@ const META_RESTRICTIONS: Record<string, string> = {
   meta_connection_required: 'Selecione a conexão da API Oficial.',
   recipient_unavailable: 'O destinatário não foi identificado nesta empresa.',
   conversation_not_found: 'Não há conversa deste lead na conexão selecionada.',
-  meta_proactive_not_authorized: 'O envio proativo pela API Oficial está bloqueado. Não há autorização verificável de WhatsApp para este telefone.',
+  meta_proactive_not_authorized: 'O envio proativo pela API Oficial está bloqueado. Este telefone tem um opt-out vigente na empresa.',
   recipient_conflict: 'Este telefone já pertence a outro lead nesta conexão.',
   media_asset_invalid: 'A mídia do cabeçalho é inválida.',
   media_asset_not_found: 'A mídia do cabeçalho não foi encontrada nesta empresa.',

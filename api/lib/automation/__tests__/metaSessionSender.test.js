@@ -331,7 +331,12 @@ describe('gatilho independente da conexão do nó', () => {
     const templateCtx = context(base)
     await expect(sendMetaSessionNode(node(), context(base), db)).rejects.toThrow('conversation_not_found')
     await expect(sendMetaSessionNode(node({ messageType: 'template', templateWindow: 'any' }), templateCtx, db))
-      .rejects.toMatchObject({ code: 'meta_proactive_not_authorized' })
+      .rejects.toMatchObject({ code: 'recipient_unavailable' })
+    await expect(sendMetaSessionNode(
+      node({ messageType: 'template', templateWindow: 'any' }),
+      context(base),
+      scopedDb({ consents: [{ lead_id: LEAD, phone_digits: '5511999999999', status: 'revoked', revoked_at: '2026-03-04T00:00:00.000Z', granted_at: null }] }),
+    )).rejects.toMatchObject({ code: 'meta_proactive_not_authorized' })
     expect(templateCtx.variables.meta_sends).toBeUndefined()
     await expect(sendMetaSessionNode(node({ messageType: 'template', templateWindow: 'closed' }), context(base), db))
       .rejects.toThrow('customer_service_window_unproven')

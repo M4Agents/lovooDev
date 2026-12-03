@@ -265,7 +265,7 @@ export default async function handler(req, res) {
       const code = err?.code || 'meta_proactive_not_authorized';
       const messages = {
         recipient_conflict: 'Este telefone já pertence a outro lead nesta conexão.',
-        meta_proactive_not_authorized: 'O envio proativo pela API Oficial está bloqueado. Não há autorização verificável de WhatsApp para este telefone.',
+        meta_proactive_not_authorized: 'O envio proativo pela API Oficial está bloqueado. Este telefone tem um opt-out vigente na empresa.',
       };
       return res.status(409).json({
         error: code,

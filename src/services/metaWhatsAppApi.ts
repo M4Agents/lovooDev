@@ -1077,7 +1077,7 @@ export const metaWhatsAppApi = {
     })
     const data = await res.json().catch(() => ({}) as Record<string, unknown>) as { error?: string; message?: string; ok?: boolean; message_id?: string }
     if (!res.ok || data.ok !== true || !data.message_id) {
-      throw new Error(data.message || 'O envio proativo pela API Oficial está bloqueado. Não há autorização verificável de WhatsApp para este telefone.')
+      throw new Error(data.message || 'O envio proativo pela API Oficial está bloqueado. Este telefone tem um opt-out vigente na empresa.')
     }
     return { ok: true, message_id: data.message_id }
   },

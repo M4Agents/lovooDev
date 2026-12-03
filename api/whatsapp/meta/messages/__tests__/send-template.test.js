@@ -5453,7 +5453,12 @@ describe('primeiro contato sem conversa', () => {
             ? { data: { id: 10, phone: '5511999999999', phone_normalized: null }, error: null }
             : { data: null, error: null }
         ),
-        then: (ok, fail) => Promise.resolve({ data: [], error: null }).then(ok, fail),
+        then: (ok, fail) => Promise.resolve({
+          data: table === 'lead_whatsapp_consents'
+            ? [{ lead_id: 11, phone_digits: '5511999999999', status: 'revoked', granted_at: null, revoked_at: '2026-03-04T00:00:00.000Z' }]
+            : [],
+          error: null,
+        }).then(ok, fail),
       };
       return builder;
     });
@@ -5471,7 +5476,7 @@ describe('primeiro contato sem conversa', () => {
     await handler(makeReq({ body }), second);
     expect(first._status).toBe(409);
     expect(first._body.error).toBe('meta_proactive_not_authorized');
-    expect(first._body.message).toMatch(/autorização verificável/);
+    expect(first._body.message).toMatch(/opt-out vigente/);
     expect(second._body).toEqual(first._body);
     expect(inserts).toEqual([]);
     expect(mockSendTemplateMessage).not.toHaveBeenCalled();
