@@ -1,0 +1,43 @@
+import { describe, it, expect, afterEach } from 'vitest'
+import { processFlowAsync, resumeFromNode } from '../executor.js'
+
+const execution = {
+  id: 'exec-1',
+  company_id: '11111111-1111-4111-8111-111111111111',
+  status: 'paused',
+  trigger_data: { channel: 'meta' },
+  variables: {},
+}
+
+afterEach(() => {
+  delete process.env.CRON_ENABLED
+})
+
+describe('guarda do executor de PROD', () => {
+  it('não percorre nem conclui execução Meta', async () => {
+    process.env.CRON_ENABLED = 'true'
+    const supabase = { from() { throw new Error('efeito colateral') } }
+    const flow = { id: 'flow-1', nodes: [], edges: [] }
+    await expect(processFlowAsync(flow, execution, supabase)).resolves.toEqual({ blocked: true })
+    await expect(resumeFromNode(execution, flow, 'node-1', supabase, 'oi')).resolves.toEqual({ blocked: true })
+    expect(execution.status).toBe('paused')
+  })
+
+  it('DEV continua sem o bloqueio de PROD', async () => {
+    delete process.env.CRON_ENABLED
+    let calls = 0
+    const supabase = {
+      from() {
+        calls += 1
+        throw new Error('segue o fluxo')
+      },
+    }
+    const result = await processFlowAsync(
+      { id: 'flow-1', nodes: [] },
+      { ...execution, status: 'running' },
+      supabase,
+    )
+    expect(result).not.toEqual({ blocked: true })
+    expect(calls).toBeGreaterThan(0)
+  })
+})
