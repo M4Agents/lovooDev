@@ -37,7 +37,7 @@
 // =============================================================================
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, act, within } from '@testing-library/react'
 import { MetaTemplatePicker }   from '../MetaTemplatePicker'
 import type {
   MetaWhatsAppTemplate,
@@ -1711,5 +1711,76 @@ describe('MetaTemplatePicker — MVP4C.11 QR + URL dinâmica', () => {
     fireEvent.click(screen.getByText('lovoo_e2e_url_phone_dynamic'))
     expect(screen.getByTestId('url-suffix-0')).toBeTruthy()
     expect(screen.queryByTestId('preview-buttons')).toBeNull()
+  })
+})
+
+describe('MetaTemplatePicker — variáveis no nó de automação', () => {
+  it('abre a lista ao escolher o template, salva e reabre', async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    mockListTemplates.mockResolvedValue(makeListResp([TMPL_NAMED]))
+    const { unmount } = render(
+      <MetaTemplatePicker
+        companyId={COMPANY}
+        instanceId={INSTANCE}
+        open
+        sending={false}
+        onClose={vi.fn()}
+        onSend={onSend}
+        submitLabel="Usar neste nó"
+        bindVariables
+      />
+    )
+    await screen.findByText('order_confirmation')
+    fireEvent.click(screen.getByText('order_confirmation'))
+
+    const body = screen.getByText('Parâmetro Meta {{name}}').closest('fieldset') as HTMLElement
+    expect(within(body).getByRole('button', { name: 'Nome do lead' })).toBeTruthy()
+    expect(within(body).getByText('Lead')).toBeTruthy()
+    expect(within(body).queryByRole('button', { name: 'Nome da empresa' })).toBeNull()
+    fireEvent.click(within(body).getByRole('button', { name: 'Nome do lead' }))
+
+    const header = screen.getByText('Parâmetro Meta {{order_id}}').closest('fieldset') as HTMLElement
+    fireEvent.click(within(header).getByRole('button', { name: 'Valor fixo' }))
+    fireEvent.change(within(header).getByRole('textbox'), { target: { value: 'PEDIDO' } })
+
+    expect(screen.getByTestId('preview-body').textContent).toContain('[Nome do lead]')
+    expect(screen.getByTestId('preview-header').textContent).toContain('PEDIDO')
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /enviar template/i }))
+    })
+    expect(onSend.mock.calls[0][1]).toEqual({
+      header: { order_id: 'PEDIDO' },
+      body: { name: '{{lead.nome}}' },
+    })
+
+    unmount()
+    render(
+      <MetaTemplatePicker
+        companyId={COMPANY}
+        instanceId={INSTANCE}
+        open
+        sending={false}
+        onClose={vi.fn()}
+        onSend={vi.fn()}
+        submitLabel="Usar neste nó"
+        bindVariables
+        initialTemplateName="order_confirmation"
+        initialTemplateLanguage="pt_BR"
+        initialParameterValues={{ header: { order_id: 'PEDIDO' }, body: { name: '{{lead.nome}}' } }}
+      />
+    )
+    const reopened = await screen.findByText('Parâmetro Meta {{name}}')
+    const reopenedBody = reopened.closest('fieldset') as HTMLElement
+    expect(within(reopenedBody).getByRole('button', { name: 'Nome do lead', pressed: true })).toBeTruthy()
+    expect(screen.getByDisplayValue('PEDIDO')).toBeTruthy()
+  })
+
+  it('o chat manual continua com campo de texto', async () => {
+    mockListTemplates.mockResolvedValueOnce(makeListResp([TMPL_NAMED]))
+    renderPicker()
+    await screen.findByText('order_confirmation')
+    fireEvent.click(screen.getByText('order_confirmation'))
+    expect(screen.getByLabelText('Parâmetro BODY name')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Nome do lead' })).toBeNull()
   })
 })
