@@ -513,7 +513,17 @@ async function executeNodeAction(node, context, supabase) {
   }
 }
 
+function productionBlocksMeta(triggerData, node) {
+  if (process.env.CRON_ENABLED !== 'true') return false
+  if (triggerData?.channel === 'meta') return true
+  return node?.data?.config?.provider === 'meta'
+}
+
 async function processNode(node, allNodes, allEdges, context, supabase) {
+  if (productionBlocksMeta(context.triggerData, node)) {
+    console.warn(`[executor] nó Meta ${node.id} bloqueado no executor de PROD`)
+    return
+  }
   console.log(`[executor] nó: ${node.id} (${node.type})`)
 
   await createLog(context, node, 'started', null, null, supabase)
@@ -589,6 +599,10 @@ async function _resumeFromNodeInternal({
   claimedMarker   = null,
   preAcquiredLock = null,
 }) {
+  if (productionBlocksMeta(execution?.trigger_data)) {
+    console.warn(`[executor] retomada Meta ${execution?.id} bloqueada no executor de PROD`)
+    return { blocked: true }
+  }
   // -------------------------------------------------------------------------
   // Caminho legado: validar status = 'paused' antes de qualquer operação.
   // Caminho pós-claim: a RPC já garantiu a transição — status = 'running'.
@@ -986,6 +1000,10 @@ export async function resumeClaimedExecution({
 // ---------------------------------------------------------------------------
 
 export async function processFlowAsync(flow, execution, supabase) {
+  if (productionBlocksMeta(execution?.trigger_data)) {
+    console.warn(`[executor] execução Meta ${execution?.id} não percorrida no executor de PROD`)
+    return { blocked: true }
+  }
   const lock = await acquireLock(execution.id, supabase)
   if (!lock.acquired) {
     console.warn(`[executor] processFlowAsync: execução ${execution.id} ignorada — ${lock.reason}`)
