@@ -128,6 +128,13 @@ export async function dispatchMessageReceivedTrigger(
     return { matchedFlows: 0, createdExecutions: 0, existingExecutions: 0, skippedFlows: 0, failedFlows: 0, errors: [] }
   }
 
+  // PROD recebe o código, mas não abre execução Meta enquanto o cron legado
+  // estiver ativo. O guarda do executor continua sendo a segunda barreira.
+  if (channel === 'meta' && process.env.CRON_ENABLED === 'true') {
+    console.warn(`${tag} execução Meta não aberta no dispatcher de PROD`)
+    return { matchedFlows: 0, createdExecutions: 0, existingExecutions: 0, skippedFlows: 0, failedFlows: 0, errors: [] }
+  }
+
   const supabase = supabaseOverride ?? getSupabaseAdmin()
 
   // Resultado agregado — retornado ao caller (cron) para auditoria

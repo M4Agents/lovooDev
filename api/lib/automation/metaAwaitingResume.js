@@ -6,6 +6,7 @@ export async function resumeMetaAwaitingInput(supabase, {
   instanceId,
   text,
 }) {
+  if (process.env.CRON_ENABLED === 'true') return { resumed: false, blocked: true }
   if (!companyId || !conversationId || !instanceId || !text) return { resumed: false }
 
   const { data, error } = await supabase
@@ -37,7 +38,8 @@ export async function resumeMetaAwaitingInput(supabase, {
   if (!flow) return { resumed: false }
 
   const resumeReason = execution.variables?._meta_awaiting_delay_response ? 'lead_response' : undefined
-  await resumeFromNode(execution, flow, execution.current_node_id, supabase, text, resumeReason)
+  const resumed = await resumeFromNode(execution, flow, execution.current_node_id, supabase, text, resumeReason)
+  if (resumed?.blocked) return { resumed: false, blocked: true }
   await supabase
     .from('automation_schedules')
     .update({ status: 'processed' })

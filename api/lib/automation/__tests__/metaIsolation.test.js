@@ -9,6 +9,7 @@ vi.mock('../executor.js', () => ({
 
 import { scheduleEntityTypes, processMetaWaitTimeout } from '../../../automation/process-schedules'
 import { dispatchMessageReceivedTrigger } from '../dispatchMessageReceivedTrigger.js'
+import { resumeMetaAwaitingInput } from '../metaAwaitingResume.js'
 import { createExecution, processFlowAsync } from '../executor.js'
 
 const FLOW = {
@@ -50,6 +51,32 @@ describe('isolamento dos crons', () => {
   it('DEV sem CRON_ENABLED só vê a agenda Meta', () => {
     delete process.env.CRON_ENABLED
     expect(scheduleEntityTypes()).toEqual(['meta_delay_resume', 'meta_delay_response_timeout'])
+  })
+
+  it('PROD não abre execução Meta ao receber mensagem', async () => {
+    process.env.CRON_ENABLED = 'true'
+    const supabase = { from() { throw new Error('não consulta') } }
+    const result = await dispatchMessageReceivedTrigger({
+      companyId: '11111111-1111-4111-8111-111111111111',
+      instanceId: '33333333-3333-4333-8333-333333333333',
+      messageId: 'wamid.1',
+      channel: 'meta',
+      text: 'oi',
+      direction: 'inbound',
+    }, supabase)
+    expect(result.createdExecutions).toBe(0)
+    expect(processFlowAsync).not.toHaveBeenCalled()
+  })
+
+  it('PROD não retoma espera Meta pelo webhook', async () => {
+    process.env.CRON_ENABLED = 'true'
+    const supabase = { from() { throw new Error('não consulta') } }
+    await expect(resumeMetaAwaitingInput(supabase, {
+      companyId: '11111111-1111-4111-8111-111111111111',
+      conversationId: 'conv-1',
+      instanceId: '33333333-3333-4333-8333-333333333333',
+      text: 'oi',
+    })).resolves.toEqual({ resumed: false, blocked: true })
   })
 })
 
