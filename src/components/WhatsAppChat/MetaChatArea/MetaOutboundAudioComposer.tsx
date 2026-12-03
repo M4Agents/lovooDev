@@ -323,15 +323,15 @@ export function MetaOutboundAudioComposer({
           : 'text-red-600'
 
   return (
-    <div className="mb-2" data-testid="meta-outbound-audio-root" data-phase={phase}>
+    <div data-testid="meta-outbound-audio-root" data-phase={phase} className="flex flex-col-reverse items-start">
       {!mp4Mime && (
-        <p data-testid="meta-outbound-audio-unavailable" className="text-[11px] text-slate-500 mb-2">
+        <p data-testid="meta-outbound-audio-unavailable" className="order-1 basis-full text-[11px] text-slate-500 mb-2">
           Áudio indisponível neste navegador. É necessário gravar em MP4 AAC-LC.
         </p>
       )}
 
       {phase === 'sending' && (
-        <p data-testid="meta-outbound-audio-sending" className="text-xs text-slate-600 mb-2 leading-relaxed">
+        <p data-testid="meta-outbound-audio-sending" className="order-1 basis-full text-xs text-slate-600 mb-2 leading-relaxed">
           Enviando áudio...
         </p>
       )}
@@ -342,7 +342,7 @@ export function MetaOutboundAudioComposer({
           data-testid="meta-outbound-audio-error"
           data-kind={statusKind ?? 'local'}
           data-code={statusCode ?? undefined}
-          className={`text-xs mb-2 leading-relaxed ${statusClass}`}
+          className={`order-1 basis-full text-xs mb-2 leading-relaxed ${statusClass}`}
         >
           {statusText}
         </p>
@@ -351,7 +351,7 @@ export function MetaOutboundAudioComposer({
       {isRecording && (
         <div
           data-testid="meta-outbound-audio-recording"
-          className="flex items-center gap-2 mb-2 text-sm text-red-700"
+          className="order-1 basis-full flex items-center gap-2 mb-2 text-sm text-red-700"
         >
           <span className="inline-block h-2 w-2 rounded-full bg-red-500 animate-pulse" />
           <span>Gravando {recordingSeconds}s (restam {remaining}s)</span>
@@ -369,7 +369,7 @@ export function MetaOutboundAudioComposer({
       )}
 
       {audioBlobPreview && audioPreviewUrl && (
-        <div data-testid="meta-outbound-audio-preview">
+        <div data-testid="meta-outbound-audio-preview" className="order-1 basis-full">
           <AudioPreviewBar
             audioUrl={audioPreviewUrl}
             durationSeconds={previewDurationSeconds}
@@ -400,13 +400,13 @@ export function MetaOutboundAudioComposer({
         data-testid="meta-outbound-audio-mic"
         data-session-allowed={sessionAllowed ? 'true' : 'false'}
         aria-label={isRecording ? 'Encerrar gravação' : 'Gravar áudio'}
-        className={`flex-shrink-0 rounded-xl border px-3 py-2 text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+        className={`rounded-lg p-2 disabled:cursor-not-allowed disabled:opacity-50 ${
           isRecording
-            ? 'border-red-300 text-red-600 bg-red-50'
-            : 'border-slate-200 text-slate-600 hover:text-blue-600 hover:border-blue-300'
+            ? 'bg-red-50 text-red-600'
+            : 'text-gray-400 hover:bg-gray-100 hover:text-gray-600'
         }`}
       >
-        <Mic className="w-4 h-4" aria-hidden="true" />
+        <Mic className="h-5 w-5" aria-hidden="true" />
       </button>
     </div>
   )

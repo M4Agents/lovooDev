@@ -32,6 +32,9 @@
 
 import { useState, useRef, useEffect, useCallback, type DragEvent, type MutableRefObject } from 'react'
 import { AlertCircle, Check, CheckCheck, Clock } from 'lucide-react'
+import data from '@emoji-mart/data'
+// @ts-ignore - tipos de emoji-mart podem não estar instalados
+import Picker from '@emoji-mart/react'
 import { useMetaChatMessages }  from '../../../hooks/chat/useMetaChatMessages'
 import { metaWhatsAppApi }      from '../../../services/metaWhatsAppApi'
 import { MetaTemplatePicker }   from './MetaTemplatePicker'
@@ -590,6 +593,8 @@ export function MetaChatArea({
   const [isSending, setIsSending]     = useState(false)
   const [sendError, setSendError]     = useState<string | null>(null)
   const [isPickerOpen, setIsPickerOpen] = useState(false)
+  const [emojiOpen, setEmojiOpen] = useState(false)
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
 
   // ── Composer refs ───────────────────────────────────────────────────────────
   // sendingRef: guarda síncrona contra duplo envio (antes do rerender de isSending)
@@ -619,6 +624,7 @@ export function MetaChatArea({
     setText('')
     setSendError(null)
     setIsPickerOpen(false)
+    setEmojiOpen(false)
     setNowMs(Date.now())
     sendGenRef.current += 1
   }, [conversationId])
@@ -834,31 +840,59 @@ export function MetaChatArea({
       </div>
 
       {/* Composer — MVP3D + MVP4A */}
-      <div className="flex-shrink-0 border-t border-slate-200/60 bg-white px-4 py-3">
+      <div className="flex-shrink-0 border-t border-gray-200 bg-white p-4">
         {!windowReady && (
-          <p data-testid="meta-window-checking" className="mb-2 text-xs text-slate-500">
+          <p data-testid="meta-window-checking" className="mb-1 text-xs text-slate-500">
             Verificando a janela de atendimento...
           </p>
         )}
         {windowReady && serviceWindow.state === 'open' && (
-          <p data-testid="meta-window-open" className="mb-2 text-xs text-slate-500">
+          <p data-testid="meta-window-open" className="mb-1 text-xs text-slate-500">
             Janela de atendimento aberta
           </p>
         )}
         {windowReady && serviceWindow.state === 'closed' && (
-          <p data-testid="meta-window-closed" role="status" className="mb-2 text-xs leading-relaxed text-amber-800">
+          <p data-testid="meta-window-closed" role="status" className="mb-1 text-xs leading-relaxed text-amber-800">
             A janela de 24 horas encerrou. Texto e áudio estão bloqueados. Envie um template aprovado para retomar a conversa.
           </p>
         )}
         {windowReady && serviceWindow.state === 'unknown' && (
-          <p data-testid="meta-window-unknown" role="status" className="mb-2 text-xs leading-relaxed text-amber-800">
+          <p data-testid="meta-window-unknown" role="status" className="mb-1 text-xs leading-relaxed text-amber-800">
             Não há uma janela de atendimento comprovada. Texto e áudio ficam bloqueados até chegar uma mensagem recente do cliente. Você pode enviar um template aprovado.
           </p>
         )}
         {sendError && (
-          <p role="alert" className="text-xs text-red-600 mb-2 leading-relaxed">
+          <p role="alert" className="mb-1 text-xs leading-relaxed text-red-600">
             {sendError}
           </p>
+        )}
+        <div className="relative flex items-end gap-1">
+        <button
+          type="button"
+          aria-label="Emoji"
+          disabled={!sessionOpen || !conversation?.instance_id || isSending}
+          onClick={() => setEmojiOpen((open) => !open)}
+          className="rounded-lg p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-600 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <span role="img" aria-hidden className="text-xl">😊</span>
+        </button>
+        {emojiOpen && sessionOpen && (
+          <div className="absolute bottom-14 left-0 z-40">
+            <Picker
+              data={data}
+              locale="pt"
+              theme="light"
+              onEmojiSelect={(emoji: { native?: string }) => {
+                const native = emoji.native ?? ''
+                if (!native) return
+                const field = textareaRef.current
+                const start = field?.selectionStart ?? text.length
+                const end = field?.selectionEnd ?? text.length
+                setText(text.slice(0, start) + native + text.slice(end))
+                setEmojiOpen(false)
+              }}
+            />
+          </div>
         )}
         <MetaOutboundAudioComposer
           key={conversationId}
@@ -886,21 +920,24 @@ export function MetaChatArea({
           acceptRef={mediaAcceptRef}
           clearRef={mediaClearRef}
         />
-        <div className="flex items-end gap-2">
-          {/* Botão Template — MVP4A */}
           <button
             type="button"
             onClick={() => setIsPickerOpen(true)}
             disabled={!canOpenPicker}
             aria-label="Template"
-            className="flex-shrink-0 rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-600 hover:text-blue-600 hover:border-blue-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="rounded-lg px-2 py-2 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Template
           </button>
-
           <textarea
+            ref={textareaRef}
             value={text}
-            onChange={e => setText(e.target.value)}
+            onChange={(event) => {
+              setText(event.target.value)
+              const field = event.target
+              field.style.height = '40px'
+              field.style.height = `${Math.min(field.scrollHeight, 120)}px`
+            }}
             onKeyDown={handleKeyDown}
             disabled={!sessionOpen || !conversation?.instance_id || isSending}
             placeholder={
@@ -912,16 +949,19 @@ export function MetaChatArea({
             }
             rows={1}
             aria-label="Mensagem"
-            className="flex-1 resize-none rounded-xl border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="min-w-0 flex-1 resize-none rounded-lg border border-gray-300 px-4 py-2 focus:border-blue-500 focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+            style={{ minHeight: '40px', maxHeight: '120px', height: '40px' }}
           />
           <button
             type="button"
             onClick={handleSend}
             disabled={!canSend}
             aria-label="Enviar"
-            className="flex-shrink-0 rounded-xl bg-blue-500 px-4 py-2 text-sm font-medium text-white hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="flex flex-shrink-0 items-center rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Enviar
+            <svg className="h-5 w-5" aria-hidden fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+            </svg>
           </button>
         </div>
       </div>

@@ -117,7 +117,7 @@ export function MetaOutboundMediaComposer({
   }
 
   return (
-    <div data-testid="meta-outbound-media">
+    <div data-testid="meta-outbound-media" className="flex flex-col-reverse items-start">
       <input
         ref={inputRef}
         type="file"
@@ -137,9 +137,11 @@ export function MetaOutboundMediaComposer({
         data-testid="meta-media-attach"
         disabled={!sessionAllowed || !instanceId || sending}
         onClick={() => inputRef.current?.click()}
-        className="mb-2 rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-600 disabled:opacity-50"
+        className="rounded-lg p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-600 disabled:opacity-50"
       >
-        Anexar
+        <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
+        </svg>
       </button>
       {notice && <p role="alert" data-testid="meta-media-notice" className="mb-2 text-xs text-amber-800">{notice}</p>}
       {preview && (
