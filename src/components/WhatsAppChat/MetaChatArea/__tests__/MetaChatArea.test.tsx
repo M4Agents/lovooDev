@@ -2497,7 +2497,7 @@ describe('MetaChatArea — janela de 24 horas', () => {
   it('janela fechada bloqueia texto e áudio e mantém o template', () => {
     mockIdle({ customerServiceWindow: { state: 'closed', expiresAt: null } })
     renderChat()
-    expect(screen.getByTestId('meta-window-closed').textContent).toMatch(/encerrou/)
+    expect(screen.getByTestId('meta-window-closed').textContent).toMatch(/está fechada/)
     expect(isDisabled('Mensagem')).toBe(true)
     expect(isDisabled('Enviar')).toBe(true)
     expect((screen.getByTestId('meta-outbound-audio-mic') as HTMLButtonElement).disabled).toBe(true)
@@ -2549,7 +2549,7 @@ describe('MetaChatArea — janela de 24 horas', () => {
     renderChat()
     fireEvent.change(screen.getByLabelText('Mensagem'), { target: { value: 'oi' } })
     fireEvent.click(screen.getByLabelText('Enviar'))
-    await waitFor(() => expect(bubbleNotice()).toMatch(/janela de 24 horas encerrou/))
+    await waitFor(() => expect(bubbleNotice()).toMatch(/janela de atendimento de 24 horas está fechada/))
     expect(screen.getByText('corpo msg-hist')).toBeTruthy()
   })
 

@@ -2,7 +2,11 @@ import { useEffect, useState } from 'react'
 import { X, MessageSquarePlus, WifiOff } from 'lucide-react'
 import ChatArea from '../WhatsAppChat/ChatArea/ChatArea'
 import LeadPanel from '../WhatsAppChat/LeadPanel/LeadPanel'
+import { useMetaChannelAdapter } from '../WhatsAppChat/LeadPanel/metaChannelAdapter'
 import { InstanceSelector } from '../WhatsAppChat/InstanceSelector'
+import { UnifiedChatPane, type SendDestination } from '../WhatsAppChat/UnifiedHistory/UnifiedHistory'
+import { fetchUnifiedLeadGroup } from '../../hooks/chat/useUnifiedInbox'
+import type { UnifiedGroup } from '../../services/chat/unifiedInbox'
 import { chatApi } from '../../services/chat/chatApi'
 import { supabase } from '../../lib/supabase'
 import { api } from '../../services/api'
@@ -49,6 +53,14 @@ export default function ChatModalSimple({
   const [leadPhone, setLeadPhone] = useState<string>('')
   const [leadName, setLeadName] = useState<string>('')
   const [startingConversation, setStartingConversation] = useState(false)
+  const [unifiedGroup, setUnifiedGroup] = useState<UnifiedGroup | null>(null)
+  const [unifiedTarget, setUnifiedTarget] = useState<SendDestination | null>(null)
+  const metaAdapter = useMetaChannelAdapter(
+    companyId,
+    unifiedTarget?.provider === 'meta' ? unifiedTarget.conversationId : null,
+    null,
+    leadId,
+  )
 
   const resetState = () => {
     setConversationId(null)
@@ -60,6 +72,8 @@ export default function ChatModalSimple({
     setLeadPhone('')
     setLeadName('')
     setStartingConversation(false)
+    setUnifiedGroup(null)
+    setUnifiedTarget(null)
   }
 
   const visibility = {
@@ -125,8 +139,14 @@ export default function ChatModalSimple({
         return
       }
 
-      const { conversations, instances } = await chatApi.listLeadChatsByInstance(leadId, companyId)
+      const [{ conversations, instances }, contact] = await Promise.all([
+        chatApi.listLeadChatsByInstance(leadId, companyId),
+        readLeadContact(),
+      ])
       if (!isActive()) return
+      const group = contact ? await fetchUnifiedLeadGroup(companyId, leadId, contact) : null
+      if (!isActive()) return
+      if (openUnifiedGroup(group)) return
       const options = leadInstanceOptions(conversations, instances, visibility)
       setInstanceOptions(options)
 
@@ -160,6 +180,49 @@ export default function ChatModalSimple({
     // A busca usa a empresa e o papel ativos. loadConversation lê o estado mais recente desse render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, leadId, companyId, userId, company?.id, company?.chat_visibility_by_assigned_to, currentRole])
+
+  const readLeadContact = async () => {
+    try {
+      const { data } = await supabase
+        .from('leads')
+        .select('name, phone')
+        .eq('id', leadId)
+        .eq('company_id', companyId)
+        .maybeSingle()
+      if (data?.name) setLeadName(data.name)
+      const phone = data?.phone?.replace(/\D/g, '') || ''
+      if (phone) setLeadPhone(phone)
+      return phone || data?.name || ''
+    } catch {
+      return ''
+    }
+  }
+
+  const openUnifiedGroup = (group: UnifiedGroup | null) => {
+    if (!group || group.companyId !== companyId) return false
+    const conversations = group.conversations.filter((row) => row.companyId === companyId)
+    if (!conversations.some((row) => row.provider === 'meta')) return false
+    const newest = conversations[0]
+    if (!newest?.id || !newest.instanceId) return false
+    setUnifiedGroup({ ...group, conversations })
+    setUnifiedTarget({
+      provider: newest.provider,
+      conversationId: newest.id,
+      instanceId: newest.instanceId,
+    })
+    setNoConversation(false)
+    return true
+  }
+
+  const handleSelectUnified = (conversationId: string) => {
+    const row = unifiedGroup?.conversations.find((item) => item.id === conversationId)
+    if (!row?.instanceId) return
+    setUnifiedTarget({
+      provider: row.provider,
+      conversationId: row.id,
+      instanceId: row.instanceId,
+    })
+  }
 
   const handleSelectLeadInstance = (instanceId: string) => {
     const option = instanceOptions.find(item => item.instance.id === instanceId)
@@ -360,6 +423,21 @@ export default function ChatModalSimple({
         <div className="relative z-20 flex items-center justify-between gap-4 rounded-t-lg px-6 py-4 border-b border-gray-200 bg-gradient-to-r from-blue-50 to-indigo-50 flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <h2 className="text-xl font-semibold text-gray-900 shrink-0">Chat do Lead</h2>
+            {unifiedGroup && unifiedTarget && unifiedGroup.conversations.length > 1 && (
+              <select
+                aria-label="Conexão da conversa"
+                value={unifiedTarget.conversationId}
+                onChange={(event) => handleSelectUnified(event.target.value)}
+                className="min-w-0 max-w-[18rem] border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white"
+              >
+                {unifiedGroup.conversations.map((row) => (
+                  <option key={row.id} value={row.id}>
+                    {row.provider === 'meta' ? 'API Oficial' : 'WhatsApp'}
+                    {row.contactPhone ? ` (${row.contactPhone})` : ''}
+                  </option>
+                ))}
+              </select>
+            )}
             {instanceOptions.length > 1 && conversationId && (
               <div className="min-w-0 w-72 max-w-[18rem]">
                 <InstanceSelector
@@ -413,6 +491,27 @@ export default function ChatModalSimple({
             </div>
           ) : noConversation ? (
             renderNoConversationState()
+          ) : unifiedGroup && unifiedTarget ? (
+            <>
+              <div className="flex h-full min-h-0 min-w-0 flex-col bg-white" style={{ width: '60%' }}>
+                <UnifiedChatPane
+                  key={`${unifiedTarget.provider}:${unifiedTarget.conversationId}`}
+                  companyId={companyId}
+                  userId={userId}
+                  group={unifiedGroup}
+                  sendTarget={unifiedTarget}
+                />
+              </div>
+              <div className="h-full min-h-0 overflow-hidden bg-white border-l border-gray-200" style={{ width: '40%' }}>
+                <LeadPanel
+                  key={unifiedTarget.conversationId}
+                  conversationId={unifiedTarget.conversationId}
+                  companyId={companyId}
+                  userId={userId}
+                  adapter={unifiedTarget.provider === 'meta' ? metaAdapter ?? undefined : undefined}
+                />
+              </div>
+            </>
           ) : conversationId ? (
             <>
               {/* ChatArea - 60% */}

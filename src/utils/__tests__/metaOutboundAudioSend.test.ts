@@ -85,7 +85,7 @@ describe('metaOutboundAudioSend', () => {
     expect(messageForMetaAudioSend('blocked', 'operation_in_progress')).not.toMatch(/Enviar novamente/)
     expect(messageForMetaAudioSend('error', 'audio_remux_failed')).toMatch(/Grave novamente/)
     expect(messageForMetaAudioSend('error', 'customer_service_window_closed')).toMatch(/template aprovado/)
-    expect(messageForMetaAudioSend('error', '131047')).toMatch(/janela de 24 horas/)
+    expect(messageForMetaAudioSend('error', '131047')).toMatch(/atendimento de 24 horas está fechada/)
     expect(messageForMetaAudioSend('error', 'customer_service_window_unproven')).toMatch(/template aprovado/)
   })
 

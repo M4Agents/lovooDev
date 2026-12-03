@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../../types/whatsapp-chat'
+import { META_WINDOW_CLOSED_NOTICE } from './metaWindowNotice'
 
 export type MetaOptimisticKind = 'text' | 'audio' | 'image' | 'video' | 'document' | 'template'
 export type MetaOptimisticPhase = 'sending' | 'failed' | 'uncertain'
@@ -139,7 +140,7 @@ function noticeForConfirmed(code: string): string {
   if (code === 'conversation_not_found') return 'Conversa não encontrada. Atualize a lista e tente novamente.'
   if (code === 'instance_not_connected') return 'A instância não está conectada.'
   if (code === 'customer_service_window_closed' || code === '131047') {
-    return 'A janela de 24 horas encerrou. Envie um template aprovado para retomar a conversa.'
+    return META_WINDOW_CLOSED_NOTICE
   }
   if (code === 'provider_error') {
     return 'Não foi possível enviar a mensagem. Se a conversa estiver fora do prazo de 24h, é necessário usar um template aprovado.'
