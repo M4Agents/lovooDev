@@ -17,6 +17,18 @@ import {
   type UnifiedGroup,
   type UnifiedHistoryMessage,
 } from '../../../services/chat/unifiedInbox'
+import {
+  claimMetaRealtime,
+  coveredOptimisticIds,
+  listMetaOptimistic,
+  metaOptimisticPreview,
+  preferChatStatus,
+  reconcileMetaHistory,
+  releaseMetaPreview,
+  subscribeMetaOptimistic,
+  type MetaHistoryClaim,
+  type MetaOptimisticItem,
+} from '../../../services/chat/metaOptimisticSend'
 
 const PAGE_SIZE = 30
 
@@ -38,6 +50,7 @@ export function UnifiedHistory({
   reloadToken?: number
 }) {
   const [loaded, setLoaded] = useState<UnifiedHistoryMessage[]>([])
+  const [pending, setPending] = useState<MetaOptimisticItem[]>([])
   const [shown, setShown] = useState(PAGE_SIZE)
   const [exhausted, setExhausted] = useState<Record<string, boolean>>({})
   const [loading, setLoading] = useState(false)
@@ -146,6 +159,7 @@ export function UnifiedHistory({
         const row = payload && typeof payload === 'object' ? (payload as { new?: Record<string, unknown> }).new : null
         if (row && typeof row.company_id === 'string' && row.company_id !== companyId) return
         if (row && typeof row.conversation_id === 'string' && row.conversation_id !== conversation.id) return
+        if (row && conversation.provider === 'meta') claimMetaRealtime(realtimeClaim(row, companyId, conversation.id))
         schedule(conversation)
       })
     }
@@ -206,7 +220,33 @@ export function UnifiedHistory({
     }
   }
 
-  const visible = takeHistoryPage(loaded, shown).page.slice().reverse()
+  const conversationIds = group.conversations.filter((conversation) => conversation.provider === 'meta').map((conversation) => conversation.id)
+  useEffect(() => {
+    const refresh = () => setPending(listMetaOptimistic(companyId, conversationIds))
+    refresh()
+    return subscribeMetaOptimistic(refresh)
+  }, [companyId, group.key, conversationIds.join('|')])
+  useEffect(() => {
+    for (const conversationId of conversationIds) {
+      const rows = loaded
+        .filter((message) => message.provider === 'meta' && message.conversationId === conversationId)
+        .map(historyClaim)
+      reconcileMetaHistory(companyId, conversationId, rows)
+      for (const row of rows) {
+        if (row.hasMedia) releaseMetaPreview(row.id)
+      }
+    }
+  }, [companyId, conversationIds.join('|'), loaded])
+
+  const covered = new Set(conversationIds.flatMap((conversationId) => [...coveredOptimisticIds(
+    companyId,
+    conversationId,
+    loaded.filter((message) => message.provider === 'meta' && message.conversationId === conversationId).map(historyClaim),
+  )]))
+  const pendingRows = pending
+    .filter((item) => !covered.has(item.localId))
+    .map((item) => optimisticHistoryMessage(item))
+  const visible = takeHistoryPage([...loaded, ...pendingRows], shown).page.slice().reverse()
   const hasMore = loaded.length > shown || Object.values(exhausted).some((done) => !done)
 
   const reactTo = async (message: UnifiedHistoryMessage, messageId: string, emoji: string | null) => {
@@ -286,12 +326,17 @@ export function UnifiedHistory({
           </div>
         )}
         {visible.map((message, index) => {
-          const chat = message.chat || fallbackChat(message, companyId)
+          const chat = withRetainedPreview(message.chat || fallbackChat(message, companyId), message)
+          const optimistic = pending.find((item) => item.localId === message.id)
           const previous = index > 0 ? (visible[index - 1].chat || fallbackChat(visible[index - 1], companyId)) : null
           const label = messageInstanceLabel(message.instanceId, instanceLabels)
           const quoteAllowed = Boolean(sendTarget && canQuoteOnDestination(message, sendTarget))
           return (
-            <div key={`${message.provider}:${message.id}`} data-message-date={chat.timestamp.toISOString()}>
+            <div
+              key={`${message.provider}:${message.id}`}
+              data-message-date={chat.timestamp.toISOString()}
+              data-optimistic={optimistic ? optimistic.phase : undefined}
+            >
               {label && (
                 <p className={`mb-1 px-1 text-[10px] text-gray-400 ${chat.direction === 'outbound' ? 'text-right' : 'text-left'}`}>
                   {label}
@@ -320,6 +365,11 @@ export function UnifiedHistory({
                 onReact={message.provider === 'uazapi' ? (messageId, emoji) => { void reactTo(message, messageId, emoji) } : undefined}
                 reactingMessageId={reactingMessageId}
               />
+              {optimistic?.notice && (
+                <p role="status" data-testid="meta-optimistic-notice" data-phase={optimistic.phase} className="mt-1 text-right text-[11px] text-amber-800">
+                  {optimistic.notice}
+                </p>
+              )}
             </div>
           )
         })}
@@ -330,13 +380,97 @@ export function UnifiedHistory({
   )
 }
 
+function combineHistory(current: UnifiedHistoryMessage, incoming: UnifiedHistoryMessage): UnifiedHistoryMessage {
+  const mediaUrl = incoming.mediaUrl || current.mediaUrl
+  const status = current.chat && incoming.chat
+    ? preferChatStatus(current.chat.status, incoming.chat.status)
+    : incoming.chat?.status
+  return {
+    ...incoming,
+    mediaUrl,
+    chat: incoming.chat
+      ? { ...incoming.chat, status: status ?? incoming.chat.status, media_url: mediaUrl || incoming.chat.media_url }
+      : current.chat,
+  }
+}
+
+function historyClaim(message: UnifiedHistoryMessage): MetaHistoryClaim {
+  return {
+    id: message.id,
+    instanceId: message.instanceId,
+    direction: message.direction,
+    messageType: message.sourceType || message.chat?.message_type || 'text',
+    body: message.text,
+    at: Date.parse(message.at),
+    hasMedia: Boolean(message.mediaUrl),
+  }
+}
+
+function realtimeClaim(row: Record<string, unknown>, companyId: string, conversationId: string) {
+  const at = typeof row.provider_timestamp === 'string'
+    ? row.provider_timestamp
+    : typeof row.created_at === 'string' ? row.created_at : new Date().toISOString()
+  return {
+    id: typeof row.id === 'string' ? row.id : '',
+    instanceId: typeof row.instance_id === 'string' ? row.instance_id : '',
+    direction: row.direction === 'inbound' ? 'inbound' as const : 'outbound' as const,
+    messageType: typeof row.message_type === 'string' ? row.message_type : 'text',
+    body: typeof row.body === 'string' ? row.body : '',
+    at: Date.parse(at),
+    hasMedia: false,
+    wamid: typeof row.meta_message_id === 'string' ? row.meta_message_id : null,
+    companyId: typeof row.company_id === 'string' ? row.company_id : companyId,
+    conversationId: typeof row.conversation_id === 'string' ? row.conversation_id : conversationId,
+  }
+}
+
+function optimisticHistoryMessage(item: MetaOptimisticItem): UnifiedHistoryMessage {
+  const at = new Date(item.createdAt + item.sequence).toISOString()
+  const messageType = item.kind === 'template' || item.kind === 'text' ? 'text' : item.kind
+  const stamp = new Date(at)
+  return {
+    provider: 'meta',
+    id: item.localId,
+    conversationId: item.conversationId,
+    instanceId: item.instanceId,
+    at,
+    direction: 'outbound',
+    text: item.content,
+    mediaUrl: item.previewUrl,
+    chat: {
+      id: item.localId,
+      conversation_id: item.conversationId,
+      company_id: item.companyId,
+      instance_id: item.instanceId,
+      message_type: messageType,
+      content: item.content || item.filename || '',
+      media_url: item.previewUrl || undefined,
+      direction: 'outbound',
+      status: item.phase === 'failed' ? 'failed' : 'sending',
+      is_scheduled: false,
+      timestamp: stamp,
+      created_at: stamp,
+      updated_at: stamp,
+    },
+  }
+}
+
+function withRetainedPreview(chat: ChatMessage, message: UnifiedHistoryMessage): ChatMessage {
+  if (message.mediaUrl || message.provider !== 'meta') return chat
+  const preview = metaOptimisticPreview(message.id)
+  return preview ? { ...chat, media_url: preview } : chat
+}
+
 function sourceKey(conversation: UnifiedGroup['conversations'][number]): string {
   return `${conversation.provider}:${conversation.id}`
 }
 
 function mergeHistory(current: UnifiedHistoryMessage[], page: UnifiedHistoryMessage[]): UnifiedHistoryMessage[] {
   const incoming = new Map(page.map((message) => [`${message.provider}:${message.id}`, message]))
-  const next = current.map((message) => incoming.get(`${message.provider}:${message.id}`) ?? message)
+  const next = current.map((message) => {
+    const fresh = incoming.get(`${message.provider}:${message.id}`)
+    return fresh ? combineHistory(message, fresh) : message
+  })
   const seen = new Set(next.map((message) => `${message.provider}:${message.id}`))
   for (const message of page) {
     const key = `${message.provider}:${message.id}`
@@ -439,6 +573,7 @@ async function fetchPage(
       direction: row.direction,
       text: row.body || '',
       mediaUrl: row.media?.url || null,
+      sourceType: row.message_type,
       chat,
     }
   })

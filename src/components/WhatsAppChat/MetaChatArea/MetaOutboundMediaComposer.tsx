@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { metaWhatsAppApi } from '../../../services/metaWhatsAppApi'
+import {
+  beginMetaOptimistic,
+  classifyMetaSendFailure,
+  enqueueMetaSend,
+  retainLocalPreview,
+  settleMetaOptimistic,
+} from '../../../services/chat/metaOptimisticSend'
 
 const MEDIA_MIME: Record<string, number> = {
   'image/jpeg': 5 * 1024 * 1024,
@@ -33,6 +40,8 @@ export function MetaOutboundMediaComposer({
   const [preview, setPreview] = useState<Preview | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
+  const sendingRef = useRef(false)
+  const optimisticIdRef = useRef<string | null>(null)
   const [uncertain, setUncertain] = useState(false)
   const [canRetryPersistence, setCanRetryPersistence] = useState(false)
   const inputRef = useRef<HTMLInputElement | null>(null)
@@ -49,6 +58,7 @@ export function MetaOutboundMediaComposer({
   }
 
   useEffect(() => {
+    optimisticIdRef.current = null
     clearPreview()
   }, [scope])
 
@@ -73,31 +83,60 @@ export function MetaOutboundMediaComposer({
   })
 
   async function confirm() {
-    if (!preview || !instanceId || sending || uncertain) return
+    if (!preview || !instanceId || sendingRef.current || uncertain) return
+    const current = preview
+    const targetCompanyId = companyId
+    const targetInstanceId = instanceId
+    const targetConversationId = conversationId
+    const kind = current.file.type.startsWith('image/')
+      ? 'image'
+      : current.file.type.startsWith('video/')
+        ? 'video'
+        : 'document'
+    sendingRef.current = true
     setSending(true)
     setNotice(null)
+    const item = optimisticIdRef.current
+      ? { localId: optimisticIdRef.current }
+      : beginMetaOptimistic({
+        companyId: targetCompanyId,
+        conversationId: targetConversationId,
+        instanceId: targetInstanceId,
+        kind,
+        content: '',
+        previewUrl: retainLocalPreview(current.file),
+        filename: current.file.name || 'arquivo',
+      })
+    optimisticIdRef.current = item.localId
     try {
-      const payload = {
-        companyId,
-        instanceId,
-        conversationId,
-        operationId: preview.operationId,
-        mimeType: preview.file.type,
-        sizeBytes: preview.file.size,
-        filename: preview.file.name || 'arquivo',
-      }
-      const prepared = await metaWhatsAppApi.presignOutboundMedia(payload)
-      if (!prepared.alreadyStored && prepared.upload?.signedUrl && prepared.upload.token) {
-        await metaWhatsAppApi.uploadOutboundMediaGrant(
-          { signedUrl: prepared.upload.signedUrl, token: prepared.upload.token },
-          preview.file,
-        )
-      }
-      await metaWhatsAppApi.sendOutboundMedia(payload)
+      await enqueueMetaSend(targetCompanyId, targetConversationId, targetInstanceId, async () => {
+        const payload = {
+          companyId: targetCompanyId,
+          instanceId: targetInstanceId,
+          conversationId: targetConversationId,
+          operationId: current.operationId,
+          mimeType: current.file.type,
+          sizeBytes: current.file.size,
+          filename: current.file.name || 'arquivo',
+        }
+        const prepared = await metaWhatsAppApi.presignOutboundMedia(payload)
+        if (!prepared.alreadyStored && prepared.upload?.signedUrl && prepared.upload.token) {
+          await metaWhatsAppApi.uploadOutboundMediaGrant(
+            { signedUrl: prepared.upload.signedUrl, token: prepared.upload.token },
+            current.file,
+          )
+        }
+        await metaWhatsAppApi.sendOutboundMedia(payload)
+      })
+      settleMetaOptimistic(item.localId, { ok: true, wamid: null })
+      optimisticIdRef.current = null
+      if (`${companyId}:${instanceId ?? ''}:${conversationId}` !== `${targetCompanyId}:${targetInstanceId}:${targetConversationId}`) return
       clearPreview()
       onSent()
     } catch (error) {
-      const code = (error as { code?: string }).code
+      const code = (error as { code?: string; message?: string }).code || (error as { message?: string }).message || ''
+      const outcome = classifyMetaSendFailure(code)
+      settleMetaOptimistic(item.localId, { ok: false, phase: outcome.phase, notice: outcome.notice })
       if (code === 'operation_unknown' || code === 'operation_in_progress') {
         setUncertain(true)
         setNotice('Não foi possível confirmar o envio. Ele não será reenviado automaticamente.')
@@ -109,9 +148,10 @@ export function MetaOutboundMediaComposer({
       } else if (code === 'customer_service_window_closed' || code === 'customer_service_window_unproven') {
         setNotice('A janela de 24 horas não está aberta para este envio.')
       } else {
-        setNotice('Não foi possível preparar o arquivo.')
+        setNotice(outcome.notice)
       }
     } finally {
+      sendingRef.current = false
       setSending(false)
     }
   }

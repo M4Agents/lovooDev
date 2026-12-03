@@ -154,6 +154,7 @@ vi.mock('../MetaTemplatePicker', () => ({
 
 import { useMetaChatMessages }    from '../../../../hooks/chat/useMetaChatMessages'
 import { metaWhatsAppApi }        from '../../../../services/metaWhatsAppApi'
+import { resetMetaOptimisticForTests } from '../../../../services/chat/metaOptimisticSend'
 
 const mockUseMetaChatMessages = useMetaChatMessages as ReturnType<typeof vi.fn>
 const mockSendMessage         = metaWhatsAppApi.sendMessage  as ReturnType<typeof vi.fn>
@@ -243,6 +244,7 @@ function mockIdle(overrides: Partial<{
 // ── Setup / Teardown ──────────────────────────────────────────────────────────
 
 beforeEach(() => {
+  resetMetaOptimisticForTests()
   vi.clearAllMocks()
   mockIdle()
   mockSendMessage.mockResolvedValue({ ok: true, message_id: FAKE_WAMID })
@@ -607,7 +609,7 @@ describe('MetaChatArea — MVP3D', () => {
   })
 
   // MA-26 — erro comum: preserva texto
-  it('MA-26: erro comum → preserva texto no textarea', async () => {
+  it('MA-26: erro incerto → libera o textarea sem reenviar', async () => {
     mockSendMessage.mockRejectedValue(new Error('internal_error'))
     render(
       <MetaChatArea companyId={COMPANY_ID} conversationId={CONV_ID} conversation={CONV_FULL} />
@@ -617,7 +619,9 @@ describe('MetaChatArea — MVP3D', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /enviar/i }))
     })
-    await waitFor(() => expect(textarea.value).toBe('Texto preservado'))
+    await waitFor(() => expect(textarea.value).toBe(''))
+    expect(mockSendMessage).toHaveBeenCalledTimes(1)
+    expect(textarea.disabled).toBe(false)
   })
 
   // MA-27 — erro comum: NÃO chama refresh
@@ -680,7 +684,8 @@ describe('MetaChatArea — MVP3D', () => {
       fireEvent.click(screen.getByRole('button', { name: /enviar/i }))
     })
     await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy())
-    expect(textarea.value).toBe('Texto importante')
+    expect(textarea.value).toBe('')
+    expect(mockSendMessage).toHaveBeenCalledTimes(1)
   })
 
   // MA-31 — send_persistence_failed: NÃO chama refresh
@@ -794,23 +799,29 @@ describe('MetaChatArea — MVP3D', () => {
   })
 
   // MA-38 — disabled durante envio
-  it('MA-38: durante envio → textarea e botão ficam disabled', async () => {
-    let resolveSend!: (v: unknown) => void
-    mockSendMessage.mockImplementation(() => new Promise(res => { resolveSend = res }))
+  it('MA-38: durante envio → textarea segue livre e a próxima mensagem espera a vez', async () => {
+    const resolvers: Array<(value: unknown) => void> = []
+    mockSendMessage.mockImplementation(() => new Promise((resolve) => { resolvers.push(resolve) }))
 
     render(
       <MetaChatArea companyId={COMPANY_ID} conversationId={CONV_ID} conversation={CONV_FULL} />
     )
     const textarea = document.querySelector('textarea')!
-    fireEvent.change(textarea, { target: { value: 'Texto' } })
+    fireEvent.change(textarea, { target: { value: 'Primeira' } })
     fireEvent.click(screen.getByRole('button', { name: /enviar/i }))
 
-    // Verificar disabled enquanto em andamento
-    await waitFor(() => expect(textarea.disabled).toBe(true))
-    expect(screen.getByRole('button', { name: /enviar/i })).toHaveProperty('disabled', true)
+    expect(textarea.disabled).toBe(false)
+    expect(textarea.value).toBe('')
+    expect(mockSendMessage).toHaveBeenCalledTimes(1)
 
-    // Liberar
-    await act(async () => { resolveSend({ ok: true, message_id: FAKE_WAMID }) })
+    fireEvent.change(textarea, { target: { value: 'Segunda' } })
+    fireEvent.click(screen.getByRole('button', { name: /enviar/i }))
+    expect(mockSendMessage).toHaveBeenCalledTimes(1)
+
+    await act(async () => { resolvers[0]({ ok: true, message_id: FAKE_WAMID }) })
+    await waitFor(() => expect(mockSendMessage).toHaveBeenCalledTimes(2))
+    expect(mockSendMessage.mock.calls.map((call) => call[3])).toEqual(['Primeira', 'Segunda'])
+    await act(async () => { resolvers[1]({ ok: true, message_id: `${FAKE_WAMID}.2` }) })
   })
 
   // MA-39 — após erro: controles liberados
@@ -825,7 +836,8 @@ describe('MetaChatArea — MVP3D', () => {
       fireEvent.click(screen.getByRole('button', { name: /enviar/i }))
     })
     await waitFor(() => expect(textarea.disabled).toBe(false))
-    expect(screen.getByRole('button', { name: /enviar/i })).toHaveProperty('disabled', false)
+    expect(textarea.value).toBe('')
+    expect(screen.getByRole('button', { name: /enviar/i })).toHaveProperty('disabled', true)
   })
 
   // MA-40 — após sucesso: controles liberados

@@ -21,7 +21,7 @@
 //   - Zero wa_id/to usado para envio — destinatário resolvido pelo backend
 //   - Zero imports Uazapi
 //   - Zero acesso Supabase
-//   - Zero optimistic append
+//   - A bolha imediata fica no histórico visível, não nesta lista
 //   - Zero console.log / secrets
 //
 // Anti-stale (mutation):
@@ -37,6 +37,12 @@ import data from '@emoji-mart/data'
 import Picker from '@emoji-mart/react'
 import { useMetaChatMessages }  from '../../../hooks/chat/useMetaChatMessages'
 import { metaWhatsAppApi }      from '../../../services/metaWhatsAppApi'
+import {
+  beginMetaOptimistic,
+  classifyMetaSendFailure,
+  enqueueMetaSend,
+  settleMetaOptimistic,
+} from '../../../services/chat/metaOptimisticSend'
 import { MetaTemplatePicker }   from './MetaTemplatePicker'
 import { MetaOutboundAudioComposer } from './MetaOutboundAudioComposer'
 import { MetaOutboundMediaComposer } from './MetaOutboundMediaComposer'
@@ -194,6 +200,16 @@ function getSendErrorMessage(error: unknown): string {
 
 // ⚠ Mensagem especial: Graph pode já ter entregue a mensagem.
 // Não limpar texto. Não chamar refresh. Não fazer retry automático.
+function outcomeForSend(err: unknown): { phase: 'failed' | 'uncertain'; notice: string } {
+  const code = err instanceof Error ? err.message : ''
+  const outcome = classifyMetaSendFailure(code)
+  if (code === 'send_persistence_failed') {
+    return { phase: 'uncertain', notice: SEND_PERSISTENCE_FAILED_MSG }
+  }
+  if (outcome.phase === 'failed') return { phase: 'failed', notice: getSendErrorMessage(err) }
+  return outcome
+}
+
 const SEND_PERSISTENCE_FAILED_MSG =
   'Mensagem possivelmente enviada, mas houve falha ao registrar o envio. ' +
   'Verifique a conversa antes de tentar novamente.'
@@ -590,6 +606,7 @@ export function MetaChatArea({
 
   // ── Composer state ──────────────────────────────────────────────────────────
   const [text, setText]               = useState('')
+  const draftRef = useRef('')
   const [isSending, setIsSending]     = useState(false)
   const [sendError, setSendError]     = useState<string | null>(null)
   const [isPickerOpen, setIsPickerOpen] = useState(false)
@@ -621,6 +638,7 @@ export function MetaChatArea({
   // Fecha picker e incrementa sendGenRef para invalidar envios em andamento da
   // conversa anterior — evita que o resultado de A contamine B.
   useEffect(() => {
+    draftRef.current = ''
     setText('')
     setSendError(null)
     setIsPickerOpen(false)
@@ -638,48 +656,45 @@ export function MetaChatArea({
   }, [conversationId, serviceWindow.expiresAt, serviceWindow.state])
 
   // ── handleSend (texto) ──────────────────────────────────────────────────────
-  const handleSend = useCallback(async () => {
-    if (sendingRef.current || !sessionOpen || !conversation?.instance_id || !text.trim()) return
+  const handleSend = useCallback(() => {
+    const textToSend = draftRef.current
+    if (!sessionOpen || !conversation?.instance_id || !textToSend.trim()) return
 
-    const textToSend = text
     const genAtSend = sendGenRef.current
     const targetConversationId = conversationId
     const targetInstanceId = conversation.instance_id
-
-    sendingRef.current = true
-    setIsSending(true)
+    draftRef.current = ''
+    setText('')
+    if (textareaRef.current) textareaRef.current.style.height = '40px'
     setSendError(null)
+    const item = beginMetaOptimistic({
+      companyId,
+      conversationId: targetConversationId,
+      instanceId: targetInstanceId,
+      kind: 'text',
+      content: textToSend.trim(),
+    })
 
-    let success      = false
-    let caughtError: unknown = undefined
-
-    try {
-      await metaWhatsAppApi.sendMessage(
-        companyId,
-        targetInstanceId,
-        targetConversationId,
-        textToSend,
-      )
-      success = true
-    } catch (err) {
-      caughtError = err
-    } finally {
-      sendingRef.current = false
-      if (mountedRef.current) setIsSending(false)
-    }
-
-    if (!mountedRef.current || sendGenRef.current !== genAtSend) return
-
-    if (success) {
-      setText('')
-      refresh()
-      onOutboundSent?.()
-    } else if (caughtError instanceof Error && caughtError.message === 'send_persistence_failed') {
-      setSendError(SEND_PERSISTENCE_FAILED_MSG)
-    } else {
-      setSendError(getSendErrorMessage(caughtError))
-    }
-  }, [companyId, conversation, conversationId, onOutboundSent, refresh, sessionOpen, text])
+    void enqueueMetaSend(companyId, targetConversationId, targetInstanceId, async () => {
+      try {
+        const result = await metaWhatsAppApi.sendMessage(
+          companyId,
+          targetInstanceId,
+          targetConversationId,
+          textToSend,
+        )
+        settleMetaOptimistic(item.localId, { ok: true, wamid: result.message_id })
+        if (!mountedRef.current || sendGenRef.current !== genAtSend) return
+        refresh()
+        onOutboundSent?.()
+      } catch (err) {
+        const outcome = outcomeForSend(err)
+        settleMetaOptimistic(item.localId, { ok: false, phase: outcome.phase, notice: outcome.notice })
+        if (item.wamid || !mountedRef.current || sendGenRef.current !== genAtSend) return
+        setSendError(outcome.notice)
+      }
+    })
+  }, [companyId, conversation, conversationId, onOutboundSent, refresh, sessionOpen])
 
   // ── handleSendTemplate (MVP4A + MVP4B + MVP4B.4D.2C) ─────────────────────
   // Reutiliza os mesmos guards anti-stale do handleSend (sendingRef, sendGenRef, mountedRef).
@@ -705,62 +720,56 @@ export function MetaChatArea({
     const targetInstanceId = conversation.instance_id
 
     // sendingRef ANTES de setIsSending para que re-render já encontre o guard.
+    if (pickerIdSnapshot && !parsePickerId(pickerIdSnapshot)) {
+      sendingRef.current = false
+      setSendError(getSendErrorMessage(new Error('invalid_request')))
+      return
+    }
+
     sendingRef.current = true
     setIsSending(true)
     setSendError(null)
-
-    let success      = false
-    let caughtError: unknown = undefined
+    const item = beginMetaOptimistic({
+      companyId,
+      conversationId: targetConversationId,
+      instanceId: targetInstanceId,
+      kind: 'template',
+      content: template.name,
+    })
 
     try {
-      let headerMediaAssetId: string | undefined = undefined
-
-      if (pickerIdSnapshot) {
-        const parsed = parsePickerId(pickerIdSnapshot)
-        if (!parsed) {
-          // picker_id malformado — fail-closed, sem envio
-          throw new Error('invalid_request')
+      await enqueueMetaSend(companyId, targetConversationId, targetInstanceId, async () => {
+        let headerMediaAssetId: string | undefined
+        if (pickerIdSnapshot) {
+          const parsed = parsePickerId(pickerIdSnapshot)
+          if (!parsed) throw new Error('invalid_request')
+          headerMediaAssetId = parsed.source === 'cml'
+            ? parsed.uuid
+            : (await metaWhatsAppApi.importMedia(companyId, parsed.uuid)).id
         }
-
-        if (parsed.source === 'cml') {
-          // Asset já está em company_media_library — uuid direto
-          headerMediaAssetId = parsed.uuid
-        } else {
-          // LMU → importar idempotentemente → obter CML uuid
-          const { id: cmlId } = await metaWhatsAppApi.importMedia(companyId, parsed.uuid)
-          headerMediaAssetId = cmlId
-        }
-      }
-
-      // Destinatário resolvido pelo backend via conversation_id.
-      // to/wa_id/waba_id/phone_number_id NUNCA enviados pelo frontend.
-      await metaWhatsAppApi.sendTemplate(
-        companyId,
-        targetInstanceId,
-        targetConversationId,
-        template.name,
-        template.language,
-        parameterValues,
-        headerMediaAssetId,
-      )
-      success = true
+        const result = await metaWhatsAppApi.sendTemplate(
+          companyId,
+          targetInstanceId,
+          targetConversationId,
+          template.name,
+          template.language,
+          parameterValues,
+          headerMediaAssetId,
+        )
+        settleMetaOptimistic(item.localId, { ok: true, wamid: result.message_id })
+        if (!mountedRef.current || sendGenRef.current !== genAtSend) return
+        setIsPickerOpen(false)
+        refresh()
+        onOutboundSent?.()
+      })
     } catch (err) {
-      caughtError = err
+      const outcome = outcomeForSend(err)
+      settleMetaOptimistic(item.localId, { ok: false, phase: outcome.phase, notice: outcome.notice })
+      if (item.wamid || !mountedRef.current || sendGenRef.current !== genAtSend) return
+      setSendError(outcome.notice)
     } finally {
       sendingRef.current = false
       if (mountedRef.current) setIsSending(false)
-    }
-
-    if (!mountedRef.current || sendGenRef.current !== genAtSend) return
-
-    if (success) {
-      setIsPickerOpen(false)
-      refresh()
-      onOutboundSent?.()
-    } else if (caughtError instanceof Error && caughtError.message === 'send_persistence_failed') {
-      setSendError(SEND_PERSISTENCE_FAILED_MSG)
-    } else {
-      setSendError(getSendErrorMessage(caughtError))
     }
   }, [companyId, conversation, conversationId, onOutboundSent, refresh])
 
@@ -775,7 +784,7 @@ export function MetaChatArea({
     [handleSend],
   )
 
-  const canSend        = sessionOpen && !isSending && !!conversation?.instance_id && !!text.trim()
+  const canSend        = sessionOpen && !!conversation?.instance_id && !!text.trim()
   const canOpenPicker  = !isSending && !!conversation?.instance_id
 
   return (
@@ -870,7 +879,7 @@ export function MetaChatArea({
         <button
           type="button"
           aria-label="Emoji"
-          disabled={!sessionOpen || !conversation?.instance_id || isSending}
+          disabled={!sessionOpen || !conversation?.instance_id}
           onClick={() => setEmojiOpen((open) => !open)}
           className="rounded-lg p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-600 disabled:cursor-not-allowed disabled:opacity-50"
         >
@@ -888,7 +897,9 @@ export function MetaChatArea({
                 const field = textareaRef.current
                 const start = field?.selectionStart ?? text.length
                 const end = field?.selectionEnd ?? text.length
-                setText(text.slice(0, start) + native + text.slice(end))
+                const next = text.slice(0, start) + native + text.slice(end)
+                draftRef.current = next
+                setText(next)
                 setEmojiOpen(false)
               }}
             />
@@ -933,13 +944,14 @@ export function MetaChatArea({
             ref={textareaRef}
             value={text}
             onChange={(event) => {
+              draftRef.current = event.target.value
               setText(event.target.value)
               const field = event.target
               field.style.height = '40px'
               field.style.height = `${Math.min(field.scrollHeight, 120)}px`
             }}
             onKeyDown={handleKeyDown}
-            disabled={!sessionOpen || !conversation?.instance_id || isSending}
+            disabled={!sessionOpen || !conversation?.instance_id}
             placeholder={
               sessionOpen
                 ? 'Digite uma mensagem...'
