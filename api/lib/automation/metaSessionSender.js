@@ -108,6 +108,54 @@ async function loadBytes(url, maxBytes) {
   return bytes
 }
 
+function digits(waId) {
+  const to = String(waId || '').replace(/^\+/, '')
+  return /^[0-9]+$/.test(to) ? to : null
+}
+
+async function conversationOnInstance(supabase, companyId, instanceId, scope) {
+  let query = supabase
+    .from('meta_conversations')
+    .select('id, wa_id, instance_id, company_id, lead_id')
+    .eq('company_id', companyId)
+    .eq('instance_id', instanceId)
+  if (scope.conversationId) {
+    query = query.eq('id', scope.conversationId)
+  } else {
+    query = query.eq('lead_id', Number(scope.leadId)).order('updated_at', { ascending: false }).limit(1)
+  }
+  const { data } = await query.maybeSingle()
+  return data ?? null
+}
+
+async function leadInCompany(supabase, companyId, leadId) {
+  const { data } = await supabase
+    .from('leads')
+    .select('id')
+    .eq('id', Number(leadId))
+    .eq('company_id', companyId)
+    .maybeSingle()
+  return data?.id ? data : null
+}
+
+async function resolveScopedLead(supabase, context) {
+  const direct = context.leadId || context.triggerData?.lead_id || context.triggerData?.leadId || null
+  if (direct) {
+    const lead = await leadInCompany(supabase, context.companyId, direct)
+    if (!lead) throw fail('recipient_unavailable')
+    return lead
+  }
+  if (!context.opportunityId) return null
+  const { data: opportunity } = await supabase
+    .from('opportunities')
+    .select('lead_id')
+    .eq('id', context.opportunityId)
+    .eq('company_id', context.companyId)
+    .maybeSingle()
+  if (!opportunity?.lead_id) return null
+  return leadInCompany(supabase, context.companyId, opportunity.lead_id)
+}
+
 async function resolveMedia(supabase, companyId, config, kind) {
   if (config.libraryFileId) {
     const { data } = await supabase
@@ -138,8 +186,7 @@ export async function sendMetaSessionNode(node, context, supabase) {
   if (prior) throw fail('meta_send_already_attempted')
 
   const instanceId = config.instanceId || context.instanceId
-  const conversationId = context.conversationId
-  if (!instanceId || !conversationId) throw fail('meta_connection_required')
+  if (!instanceId) throw fail('meta_connection_required')
 
   const { data: instance } = await supabase
     .from('meta_whatsapp_instances')
@@ -150,16 +197,33 @@ export async function sendMetaSessionNode(node, context, supabase) {
     .maybeSingle()
   if (!instance || instance.status !== 'connected') throw fail('instance_not_connected')
 
-  const { data: conversation } = await supabase
-    .from('meta_conversations')
-    .select('id, wa_id, instance_id, company_id')
-    .eq('id', conversationId)
-    .eq('company_id', context.companyId)
-    .eq('instance_id', instance.id)
-    .maybeSingle()
-  if (!conversation?.wa_id) throw fail('conversation_not_found')
-  const to = String(conversation.wa_id).replace(/^\+/, '')
-  if (!/^[0-9]+$/.test(to)) throw fail('conversation_not_found')
+  let conversation = null
+  if (context.conversationId) {
+    conversation = await conversationOnInstance(supabase, context.companyId, instance.id, {
+      conversationId: context.conversationId,
+    })
+  }
+  if (!conversation) {
+    const lead = await resolveScopedLead(supabase, context)
+    if (!lead) throw fail('recipient_unavailable')
+    context.leadId = context.leadId || lead.id
+    context._resolvedLeadId = context._resolvedLeadId || lead.id
+    conversation = await conversationOnInstance(supabase, context.companyId, instance.id, {
+      leadId: lead.id,
+    })
+    if (!conversation) {
+      const template = (config.messageType || 'text') === 'template'
+      const policy = config.templateWindow
+      if (template && (policy === 'open' || policy === 'closed')) {
+        throw fail('customer_service_window_unproven')
+      }
+      // O chat homologado persiste o template em meta_messages.conversation_id.
+      // Não há envio avulso para criar essa conversa; isso fica fora desta correção.
+      throw fail('conversation_not_found')
+    }
+  }
+  const to = digits(conversation.wa_id)
+  if (!to) throw fail('recipient_unavailable')
 
   const { data: credential } = await supabase
     .from('meta_whatsapp_credentials')

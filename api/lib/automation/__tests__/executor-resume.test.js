@@ -31,6 +31,7 @@ vi.mock('../plans/limitChecker.js', () => ({
 
 // Handlers de nós — não exercitados nestes testes
 vi.mock('../whatsappSender.js',    () => ({ sendMessageNode: vi.fn().mockResolvedValue({ sent: true }) }))
+vi.mock('../metaSessionSender.js', () => ({ sendMetaSessionNode: vi.fn() }))
 vi.mock('../delayHandler.js',      () => ({ pauseAtDelay: vi.fn().mockResolvedValue({ paused: true, resumeAt: '2099-01-01T00:00:00.000Z' }) }))
 vi.mock('../conditionEval.js',     () => ({ evaluateCondition: vi.fn() }))
 vi.mock('../crmActions.js',        () => ({ executeCrmAction: vi.fn() }))
@@ -1082,5 +1083,66 @@ describe('GRUPO — preAcquiredLock', () => {
 
     // O executor não deve chamar releaseLock — o webhook é o responsável
     expect(releaseLock).not.toHaveBeenCalled()
+  })
+
+  it('ação concluída permanece sucesso quando o envio seguinte falha', async () => {
+    const { executeCrmAction } = await import('../crmActions.js')
+    const { sendMetaSessionNode } = await import('../metaSessionSender.js')
+    const { sendMessageNode } = await import('../whatsappSender.js')
+    executeCrmAction.mockReset()
+    executeCrmAction.mockResolvedValue({ executed: true, action: 'add_tag' })
+    sendMetaSessionNode.mockReset()
+    sendMetaSessionNode.mockRejectedValue(Object.assign(new Error('conversation_not_found'), { code: 'conversation_not_found' }))
+    sendMessageNode.mockClear()
+
+    const start = { id: 'start', type: 'start', data: {}, position: { x: 0, y: 0 } }
+    const action = { id: 'action', type: 'action', data: { config: { actionType: 'add_tag' } }, position: { x: 0, y: 80 } }
+    const message = { id: 'message', type: 'message', data: { config: { provider: 'meta', instanceId: 'inst' } }, position: { x: 0, y: 160 } }
+    const flow = {
+      id: 'flow-uuid',
+      nodes: [start, action, message],
+      edges: [
+        { id: 'e1', source: 'start', target: 'action' },
+        { id: 'e2', source: 'action', target: 'message' },
+      ],
+    }
+    const supabase = makeSupabase()
+    await processFlowAsync(flow, {
+      ...BASE_EXECUTION_LEGACY,
+      status: 'running',
+      opportunity_id: 'opp-1',
+      trigger_data: {},
+    }, supabase)
+
+    const statuses = (id) => supabase._state.logInserts.filter(row => row.node_id === id).map(row => row.status)
+    expect(statuses('action')).toEqual(['started', 'success'])
+    expect(statuses('message')).toEqual(['started', 'error'])
+    expect(statuses('start')).toEqual(['started', 'success'])
+    expect(supabase._state.logInserts.find(row => row.node_id === 'message' && row.status === 'error')?.error_message)
+      .toBe('conversation_not_found')
+    expect(supabase._state.executionUpdates.some(row => row.status === 'failed' && row.error_message === 'conversation_not_found')).toBe(true)
+    expect(sendMessageNode).not.toHaveBeenCalled()
+  })
+
+  it('mensagem sem provedor Meta continua na Uazapi', async () => {
+    const { sendMessageNode } = await import('../whatsappSender.js')
+    const { sendMetaSessionNode } = await import('../metaSessionSender.js')
+    sendMessageNode.mockReset()
+    sendMessageNode.mockResolvedValue({ sent: true })
+    sendMetaSessionNode.mockClear()
+    const start = { id: 'start', type: 'start', data: {}, position: { x: 0, y: 0 } }
+    const message = { id: 'message', type: 'message', data: { config: { messageType: 'text', message: 'oi' } }, position: { x: 0, y: 80 } }
+    const supabase = makeSupabase()
+    await processFlowAsync({
+      id: 'flow-uuid',
+      nodes: [start, message, END_NODE_A],
+      edges: [
+        { id: 'e1', source: 'start', target: 'message' },
+        { id: 'e2', source: 'message', target: 'end-a' },
+      ],
+    }, { ...BASE_EXECUTION_LEGACY, status: 'running' }, supabase)
+    expect(sendMessageNode).toHaveBeenCalledTimes(1)
+    expect(sendMetaSessionNode).not.toHaveBeenCalled()
+    expect(supabase._state.logInserts.some(row => row.node_id === 'end-a' && row.status === 'success')).toBe(true)
   })
 })
