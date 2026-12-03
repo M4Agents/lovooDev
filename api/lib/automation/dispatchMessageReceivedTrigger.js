@@ -75,6 +75,11 @@ import { createExecution, processFlowAsync }      from './executor.js'
 
 const DEDUP_WINDOW_MS = 60 * 1000  // 60 s — mesma janela de trigger-event.ts
 
+function canRestartUnstartedMeta(execution) {
+  const walked = Array.isArray(execution?.executed_nodes) && execution.executed_nodes.length > 0
+  return execution?.status === 'running' && !walked && !execution.locked_at
+}
+
 /**
  * Dispara automações para o evento message.received diretamente no servidor.
  *
@@ -254,7 +259,7 @@ export async function dispatchMessageReceivedTrigger(
           }
           const { data: existingMeta } = await supabase
             .from('automation_executions')
-            .select('id')
+            .select('id, flow_id, company_id, status, lead_id, opportunity_id, trigger_data, variables, executed_nodes, locked_at')
             .eq('company_id', companyId)
             .eq('flow_id', flow.id)
             .eq('trigger_data->>channel', 'meta')
@@ -263,6 +268,9 @@ export async function dispatchMessageReceivedTrigger(
             .maybeSingle()
 
           if (existingMeta) {
+            if (canRestartUnstartedMeta(existingMeta)) {
+              await processFlowAsync(flow, existingMeta, supabase)
+            }
             dispatchResult.existingExecutions++
             continue
           }
@@ -316,7 +324,21 @@ export async function dispatchMessageReceivedTrigger(
 
       } catch (flowErr) {
         // Erros 23505 do índice de dedup de execution = já existe — não é falha operacional
-        if (flowErr?.code === '23505') {
+        if (flowErr?.code === '23505' && channel === 'meta') {
+          const { data: raced } = await supabase
+            .from('automation_executions')
+            .select('id, flow_id, company_id, status, lead_id, opportunity_id, trigger_data, variables, executed_nodes, locked_at')
+            .eq('company_id', companyId)
+            .eq('flow_id', flow.id)
+            .eq('trigger_data->>channel', 'meta')
+            .eq('trigger_data->>message_id', messageId)
+            .eq('trigger_data->>instance_id', instanceId)
+            .maybeSingle()
+          if (raced && canRestartUnstartedMeta(raced)) {
+            await processFlowAsync(flow, raced, supabase)
+          }
+          dispatchResult.existingExecutions++
+        } else if (flowErr?.code === '23505') {
           console.warn(`${tag} flow=${flow.id} — 23505: execution já existe para ig_message_id=${igMessageId}`)
           dispatchResult.existingExecutions++
         } else {

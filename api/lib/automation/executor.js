@@ -209,6 +209,7 @@ export async function createExecution(flow, triggerData, companyId, supabase) {
     if (error) throw error
     return data
   } catch (err) {
+    if (err?.code === '23505') throw err
     console.error('[executor] createExecution falhou:', err?.message)
     return null
   }
@@ -340,7 +341,17 @@ async function pauseAtUserInput(node, context, supabase) {
     if (config.provider === 'meta') throw sendErr
   }
 
-  if (config.provider === 'meta') {
+  if (context.triggerData?.channel === 'meta') {
+    const timeoutAt = new Date()
+    switch (timeoutUnit) {
+      case 'seconds': timeoutAt.setSeconds(timeoutAt.getSeconds() + timeoutValue); break
+      case 'minutes': timeoutAt.setMinutes(timeoutAt.getMinutes() + timeoutValue); break
+      case 'hours':   timeoutAt.setHours(timeoutAt.getHours() + timeoutValue); break
+      case 'days':    timeoutAt.setDate(timeoutAt.getDate() + timeoutValue); break
+      default:        timeoutAt.setHours(timeoutAt.getHours() + timeoutValue); break
+    }
+    const { scheduleMetaQuestionTimeout } = await import('./delayHandler.js')
+    await scheduleMetaQuestionTimeout(context, node.id, timeoutAt, supabase)
     const nextVariables = {
       ...(context.variables || {}),
       _meta_awaiting_input: {
@@ -670,6 +681,22 @@ async function _resumeFromNodeInternal({
     let wasAwaitingInput = false
 
     if (!alreadyClaimed) {
+      const metaDelayWait = execution.variables?._meta_awaiting_delay_response
+      if (metaDelayWait) {
+        const updatedVariables = { ...(execution.variables || {}) }
+        if (metaDelayWait.response_variable && userResponse != null) {
+          updatedVariables[metaDelayWait.response_variable] = userResponse
+        }
+        delete updatedVariables._meta_awaiting_delay_response
+        const { error: varErr } = await supabase
+          .from('automation_executions')
+          .update({ variables: updatedVariables })
+          .eq('id', execution.id)
+        if (varErr) throw new Error(`Erro ao salvar resposta do atraso: ${varErr.message}`)
+        execution.variables = updatedVariables
+        if (!resumeReason) resumeReason = 'lead_response'
+      }
+
       const awaitingInput = execution.variables?._meta_awaiting_input || execution.variables?._awaiting_input
       wasAwaitingInput = !!awaitingInput
 
@@ -905,14 +932,14 @@ async function _resumeFromNodeInternal({
 // Novos callers pós-claim devem usar resumeClaimedExecution().
 // ---------------------------------------------------------------------------
 
-export async function resumeFromNode(execution, flow, pausedNodeId, supabase, userResponse = undefined) {
+export async function resumeFromNode(execution, flow, pausedNodeId, supabase, userResponse = undefined, resumeReason = undefined) {
   return _resumeFromNodeInternal({
     execution,
     flow,
     pausedNodeId,
     supabase,
     userResponse,
-    resumeReason:   undefined,
+    resumeReason,
     awaitingType:   undefined,
     scheduleId:     undefined,
     alreadyClaimed: false,
