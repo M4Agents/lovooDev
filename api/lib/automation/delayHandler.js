@@ -97,7 +97,7 @@ function adjustToBusinessHours(date) {
 // Preserva exatamente o comportamento original — não altere esta função.
 // ---------------------------------------------------------------------------
 
-async function pauseAtDelayLegacy(node, config, context, supabase, resumeAt) {
+async function pauseAtDelayLegacy(node, config, context, supabase, resumeAt, isMeta = false) {
   const resumeAtIso = resumeAt.toISOString()
 
   console.log(`[delayHandler] pausando execução ${context.executionId} até ${resumeAtIso}`)
@@ -129,7 +129,7 @@ async function pauseAtDelayLegacy(node, config, context, supabase, resumeAt) {
       company_id:    context.companyId,
       scheduled_for: resumeAtIso,
       status:        'pending',
-      entity_type:   'delay_resume',
+      entity_type:   isMeta ? 'meta_delay_resume' : 'delay_resume',
       entity_id:     node.id,
       trigger_data:  {
         delay_config: {
@@ -188,7 +188,7 @@ async function pauseAtDelayLegacy(node, config, context, supabase, resumeAt) {
 //   projeto não tem RPC transacional reutilizável para schedule + pause.
 // ---------------------------------------------------------------------------
 
-async function pauseAtDelayTimeOrResponse(node, config, context, supabase, expiresAt) {
+async function pauseAtDelayTimeOrResponse(node, config, context, supabase, expiresAt, isMeta = false) {
   // Referência de tempo única — evita divergências entre started_at e scheduled_for
   const startedAt    = new Date()
   const expiresAtIso = expiresAt.toISOString()
@@ -213,7 +213,7 @@ async function pauseAtDelayTimeOrResponse(node, config, context, supabase, expir
       company_id:    context.companyId,
       scheduled_for: expiresAtIso,
       status:        'pending',
-      entity_type:   'delay_response_timeout',
+      entity_type:   isMeta ? 'meta_delay_response_timeout' : 'delay_response_timeout',
       entity_id:     node.id,
       trigger_data:  {
         delay_config: {
@@ -255,7 +255,7 @@ async function pauseAtDelayTimeOrResponse(node, config, context, supabase, expir
   // -------------------------------------------------------------------------
   const nextVariables = {
     ...(context.variables || {}),
-    _awaiting_delay_response: {
+    [isMeta ? '_meta_awaiting_delay_response' : '_awaiting_delay_response']: {
       node_id:           node.id,
       schedule_id:       scheduleId,
       started_at:        startedAtIso,
@@ -329,13 +329,7 @@ async function pauseAtDelayTimeOrResponse(node, config, context, supabase, expir
 // ---------------------------------------------------------------------------
 
 export async function pauseAtDelay(node, context, supabase) {
-  // O cron publicado em PROD reivindica delay_resume e delay_response_timeout.
-  // Um fluxo disparado pela API Oficial não pode criar esses registros:
-  // a retomada sairia pelo executor antigo, como Uazapi.
-  if (context?.triggerData?.channel === 'meta') {
-    throw new Error('meta_delay_not_scheduled')
-  }
-
+  const isMeta = context?.triggerData?.channel === 'meta'
   // Aceitar config em node.data.config ou diretamente em node.data (legado)
   const config = node.data?.config || node.data || {}
 
@@ -359,7 +353,7 @@ export async function pauseAtDelay(node, context, supabase) {
       console.log(`[delayHandler] businessHoursOnly ativo (time_or_response) → ajustado para: ${expiresAt.toISOString()}`)
     }
 
-    return pauseAtDelayTimeOrResponse(node, config, context, supabase, expiresAt)
+    return pauseAtDelayTimeOrResponse(node, config, context, supabase, expiresAt, isMeta)
   }
 
   // -------------------------------------------------------------------------
@@ -380,5 +374,23 @@ export async function pauseAtDelay(node, context, supabase) {
     console.log(`[delayHandler] businessHoursOnly ativo → ajustado para: ${resumeAt.toISOString()}`)
   }
 
-  return pauseAtDelayLegacy(node, config, context, supabase, resumeAt)
+  return pauseAtDelayLegacy(node, config, context, supabase, resumeAt, isMeta)
+}
+
+export async function scheduleMetaQuestionTimeout(context, nodeId, resumeAt, supabase) {
+  const resumeAtIso = resumeAt.toISOString()
+  const { error } = await supabase
+    .from('automation_schedules')
+    .insert({
+      execution_id:  context.executionId,
+      flow_id:       context.flowId,
+      company_id:    context.companyId,
+      scheduled_for: resumeAtIso,
+      status:        'pending',
+      entity_type:   'meta_delay_response_timeout',
+      entity_id:     nodeId,
+      trigger_data:  { wait: 'question' },
+      created_at:    new Date().toISOString(),
+    })
+  if (error) throw new Error(`Erro ao agendar timeout da pergunta: ${error.message}`)
 }

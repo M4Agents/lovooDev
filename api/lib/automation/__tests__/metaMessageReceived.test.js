@@ -124,6 +124,9 @@ function metaEvent(overrides = {}) {
 beforeEach(() => {
   executions = []
   processFlowAsync.mockReset()
+  processFlowAsync.mockImplementation(async (_flow, execution) => {
+    execution.locked_at = 'locked'
+  })
   createExecution.mockReset()
   createExecution.mockImplementation(async (item, triggerData, companyId) => {
     const row = {

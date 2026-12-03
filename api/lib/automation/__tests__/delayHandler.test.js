@@ -78,15 +78,28 @@ function makeNode(configOverride = {}) {
 // GRUPO 1 — Modo legado (wait_mode ausente ou "time")
 // =============================================================================
 describe('pauseAtDelay — API Oficial', () => {
-  it('não cria agenda que o cron de PROD retomaria', async () => {
+  it('grava meta_delay_resume e não usa o tipo legado', async () => {
     const supabase = makeSupabase()
-    await expect(pauseAtDelay(
-      makeNode(),
+    await pauseAtDelay(makeNode(), { ...BASE_CONTEXT, triggerData: { channel: 'meta' } }, supabase)
+    const insertCall = supabase._mocks.insert.mock.calls[0][0]
+    expect(insertCall.entity_type).toBe('meta_delay_resume')
+    expect(insertCall.status).toBe('pending')
+    expect(insertCall.timeout_at).toBeUndefined()
+  })
+
+  it('espera de resposta usa marcador e tipo exclusivos', async () => {
+    const supabase = makeSupabase()
+    await pauseAtDelay(
+      makeNode({ wait_mode: 'time_or_response', response_variable: 'resposta' }),
       { ...BASE_CONTEXT, triggerData: { channel: 'meta' } },
       supabase,
-    )).rejects.toThrow('meta_delay_not_scheduled')
-    expect(supabase._mocks.insert).not.toHaveBeenCalled()
-    expect(supabase._mocks.update).not.toHaveBeenCalled()
+    )
+    const insertCall = supabase._mocks.insert.mock.calls[0][0]
+    const pause = supabase._mocks.update.mock.calls[0][0]
+    expect(insertCall.entity_type).toBe('meta_delay_response_timeout')
+    expect(pause.variables._meta_awaiting_delay_response.response_variable).toBe('resposta')
+    expect(pause.variables._awaiting_delay_response).toBeUndefined()
+    expect(pause.timeout_at).toBeUndefined()
   })
 })
 

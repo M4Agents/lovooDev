@@ -21,8 +21,9 @@ export async function resumeMetaAwaitingInput(supabase, {
   if (error || !data?.length) return { resumed: false }
 
   const execution = data.find((row) =>
-    row.variables?._meta_awaiting_input &&
+    (row.variables?._meta_awaiting_input || row.variables?._meta_awaiting_delay_response) &&
     !row.variables?._awaiting_input &&
+    !row.variables?._awaiting_delay_response &&
     row.timeout_at == null
   )
   if (!execution?.current_node_id) return { resumed: false }
@@ -35,6 +36,14 @@ export async function resumeMetaAwaitingInput(supabase, {
     .maybeSingle()
   if (!flow) return { resumed: false }
 
-  await resumeFromNode(execution, flow, execution.current_node_id, supabase, text)
+  const resumeReason = execution.variables?._meta_awaiting_delay_response ? 'lead_response' : undefined
+  await resumeFromNode(execution, flow, execution.current_node_id, supabase, text, resumeReason)
+  await supabase
+    .from('automation_schedules')
+    .update({ status: 'processed' })
+    .eq('execution_id', execution.id)
+    .eq('company_id', companyId)
+    .eq('status', 'pending')
+    .in('entity_type', ['meta_delay_resume', 'meta_delay_response_timeout'])
   return { resumed: true, executionId: execution.id }
 }

@@ -19,6 +19,15 @@ import { getSupabaseAdmin } from '../lib/automation/supabaseAdmin.js'
 // @ts-ignore — arquivo JS ESM em api/lib/automation
 import { resumeFromNode, resumeClaimedExecution } from '../lib/automation/executor.js'
 
+export function scheduleEntityTypes(): string[] {
+  // CRON_ENABLED=true existe só no projeto Vercel de PROD (cronGuard.js).
+  // PROD retoma a operação Uazapi. DEV retoma só a espera Meta.
+  if (process.env.CRON_ENABLED === 'true') {
+    return ['delay_resume', 'delay_response_timeout']
+  }
+  return ['meta_delay_resume', 'meta_delay_response_timeout']
+}
+
 const BATCH_LIMIT         = 20
 const STUCK_THRESHOLD_MS  = 10 * 60 * 1000   // 10 minutos — define "processing preso"
 
@@ -72,7 +81,7 @@ export default async function handler(req: any, res: any) {
     .from('automation_schedules')
     .select('id, execution_id, flow_id, company_id, entity_id, entity_type, trigger_data, scheduled_for')
     .eq('status', 'pending')
-    .in('entity_type', ['delay_resume', 'delay_response_timeout'])
+    .in('entity_type', scheduleEntityTypes())
     .lte('scheduled_for', now)
     .order('scheduled_for', { ascending: true })
     .limit(BATCH_LIMIT)
@@ -119,10 +128,12 @@ export default async function handler(req: any, res: any) {
     try {
       let outcome: { skipped: boolean }
 
-      if (entityType === 'delay_resume') {
+      if (entityType === 'delay_resume' || entityType === 'meta_delay_resume') {
         outcome = await processDelayResumeSchedule(candidate, supabase)
       } else if (entityType === 'delay_response_timeout') {
         outcome = await processDelayResponseTimeoutSchedule(candidate, supabase)
+      } else if (entityType === 'meta_delay_response_timeout') {
+        outcome = await processMetaWaitTimeout(candidate, supabase)
       } else {
         throw new Error(`entity_type não suportado: ${entityType}`)
       }
@@ -159,6 +170,64 @@ export default async function handler(req: any, res: any) {
 // (defesa em profundidade — não altera comportamento funcional correto).
 // Antes: buscava execution apenas por execution_id (sem isolamento tenant).
 // ---------------------------------------------------------------------------
+
+export async function processMetaWaitTimeout(schedule: any, supabase: any): Promise<{ skipped: boolean }> {
+  const { data: execution, error } = await supabase
+    .from('automation_executions')
+    .select('id, flow_id, company_id, status, current_node_id, lead_id, opportunity_id, trigger_data, variables')
+    .eq('id', schedule.execution_id)
+    .eq('company_id', schedule.company_id)
+    .single()
+
+  if (error || !execution) throw new Error(`Execução ${schedule.execution_id} não encontrada`)
+  if (execution.status !== 'paused') {
+    await markSchedule(supabase, schedule.id, 'processed', null)
+    return { skipped: true }
+  }
+
+  if (execution.variables?._meta_awaiting_input) {
+    const variables = { ...(execution.variables || {}) }
+    delete variables._meta_awaiting_input
+    const { data: closed } = await supabase
+      .from('automation_executions')
+      .update({
+        status: 'completed',
+        completed_at: new Date().toISOString(),
+        paused_at: null,
+        resume_at: null,
+        current_node_id: null,
+        variables,
+        error_message: 'timeout_meta_question',
+      })
+      .eq('id', execution.id)
+      .eq('company_id', schedule.company_id)
+      .eq('status', 'paused')
+      .select('id')
+      .single()
+    if (!closed) {
+      await markSchedule(supabase, schedule.id, 'processed', null)
+      return { skipped: true }
+    }
+    await markSchedule(supabase, schedule.id, 'processed', null)
+    return { skipped: false }
+  }
+
+  const { data: flow, error: flowErr } = await supabase
+    .from('automation_flows')
+    .select('id, nodes, edges, company_id')
+    .eq('id', schedule.flow_id || execution.flow_id)
+    .eq('company_id', schedule.company_id)
+    .single()
+  if (flowErr || !flow) throw new Error(`Flow não encontrado para company ${schedule.company_id}`)
+
+  const resumed = await resumeFromNode(execution, flow, schedule.entity_id, supabase, undefined, 'timeout')
+  if (resumed?.skipped) {
+    await markSchedule(supabase, schedule.id, 'processed', null)
+    return { skipped: true }
+  }
+  await markSchedule(supabase, schedule.id, 'processed', null)
+  return { skipped: false }
+}
 
 export async function processDelayResumeSchedule(
   schedule: any,
