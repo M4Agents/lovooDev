@@ -604,14 +604,6 @@ async function _resumeFromNodeInternal({
   claimedMarker   = null,
   preAcquiredLock = null,
 }) {
-  if (productionBlocksMeta({
-    triggerData: execution?.trigger_data,
-    companyId: execution?.company_id,
-    flowId: flow?.id || execution?.flow_id,
-  })) {
-    console.warn(`[executor] retomada Meta ${execution?.id} bloqueada no executor de PROD`)
-    return { blocked: true }
-  }
   // -------------------------------------------------------------------------
   // Caminho legado: validar status = 'paused' antes de qualquer operação.
   // Caminho pós-claim: a RPC já garantiu a transição — status = 'running'.
@@ -1009,14 +1001,6 @@ export async function resumeClaimedExecution({
 // ---------------------------------------------------------------------------
 
 export async function processFlowAsync(flow, execution, supabase) {
-  if (productionBlocksMeta({
-    triggerData: execution?.trigger_data,
-    companyId: execution?.company_id,
-    flowId: flow?.id || execution?.flow_id,
-  })) {
-    console.warn(`[executor] execução Meta ${execution?.id} não percorrida no executor de PROD`)
-    return { blocked: true }
-  }
   const lock = await acquireLock(execution.id, supabase)
   if (!lock.acquired) {
     console.warn(`[executor] processFlowAsync: execução ${execution.id} ignorada — ${lock.reason}`)

@@ -112,7 +112,7 @@ describe('isolamento dos crons', () => {
     expect(processFlowAsync).not.toHaveBeenCalled()
   })
 
-  it('PROD não retoma espera Meta sem a exceção', async () => {
+  it('PROD retoma espera Meta do próprio runtime', async () => {
     process.env.CRON_ENABLED = 'true'
     const row = {
       id: 'exec-1',
@@ -126,7 +126,14 @@ describe('isolamento dos crons', () => {
     const builder = {
       select: () => builder,
       eq: () => builder,
+      in: () => builder,
+      update: () => builder,
       limit: () => Promise.resolve({ data: [row], error: null }),
+      maybeSingle: () => Promise.resolve({
+        data: { id: row.flow_id, nodes: [], edges: [], company_id: row.company_id },
+        error: null,
+      }),
+      then: (ok, fail) => Promise.resolve({ error: null }).then(ok, fail),
     }
     const supabase = { from: () => builder }
     await expect(resumeMetaAwaitingInput(supabase, {
@@ -134,7 +141,7 @@ describe('isolamento dos crons', () => {
       conversationId: 'conv-1',
       instanceId: '33333333-3333-4333-8333-333333333333',
       text: 'oi',
-    })).resolves.toEqual({ resumed: false, blocked: true })
+    })).resolves.not.toEqual({ resumed: false, blocked: true })
   })
 })
 
