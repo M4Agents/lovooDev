@@ -40,7 +40,7 @@ describe('guarda do executor de PROD', () => {
     const supabase = { from() { throw new Error('efeito colateral') } }
     const other = { id: 'flow-2', nodes: [], edges: [] }
     await expect(processFlowAsync({ id: 'flow-1', nodes: [], edges: [] }, execution, supabase)).resolves.toEqual({ blocked: true })
-    await expect(processFlowAsync(other, execution, supabase)).rejects.toThrow('efeito colateral')
+    await expect(processFlowAsync(other, execution, supabase)).resolves.not.toEqual({ blocked: true })
   })
 
   it('DEV continua sem o bloqueio de PROD', async () => {

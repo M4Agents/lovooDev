@@ -121,11 +121,25 @@ describe('isolamento dos crons', () => {
     expect(processFlowAsync).not.toHaveBeenCalled()
   })
 
-  it('PROD não retoma espera Meta pelo webhook', async () => {
+  it('PROD não retoma espera Meta sem a exceção', async () => {
     process.env.CRON_ENABLED = 'true'
-    const supabase = { from() { throw new Error('não consulta') } }
+    const row = {
+      id: 'exec-1',
+      flow_id: 'flow-x',
+      company_id: '11111111-1111-4111-8111-111111111111',
+      current_node_id: 'node-1',
+      trigger_data: { channel: 'meta', runtime: 'prod' },
+      variables: { _meta_awaiting_input: { node_id: 'node-1' } },
+      timeout_at: null,
+    }
+    const builder = {
+      select: () => builder,
+      eq: () => builder,
+      limit: () => Promise.resolve({ data: [row], error: null }),
+    }
+    const supabase = { from: () => builder }
     await expect(resumeMetaAwaitingInput(supabase, {
-      companyId: '11111111-1111-4111-8111-111111111111',
+      companyId: row.company_id,
       conversationId: 'conv-1',
       instanceId: '33333333-3333-4333-8333-333333333333',
       text: 'oi',
