@@ -1,6 +1,5 @@
 import { resumeFromNode } from './executor.js'
 import { executionBelongsToRuntime } from './delaySchedule.js'
-import { metaExecutionPermitted } from './metaAutomationGate.js'
 
 export async function resumeMetaAwaitingInput(supabase, {
   companyId,
@@ -30,9 +29,6 @@ export async function resumeMetaAwaitingInput(supabase, {
     row.timeout_at == null
   )
   if (!execution?.current_node_id) return { resumed: false }
-  if (!metaExecutionPermitted(execution.company_id, execution.flow_id)) {
-    return { resumed: false, blocked: true }
-  }
 
   const { data: flow } = await supabase
     .from('automation_flows')

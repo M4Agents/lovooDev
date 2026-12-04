@@ -183,16 +183,31 @@ beforeEach(() => {
   executions = []
   processFlowAsync.mockReset()
   createExecution.mockReset()
-  createExecution.mockImplementation(async (item, triggerData, companyId) => {
-    const row = {
-      id: `exec-${executions.length + 1}`,
-      flow_id: item.id,
-      company_id: companyId,
-      trigger_data: triggerData,
-      status: 'running',
-    }
-    executions.push(row)
-    return row
+  let queue = Promise.resolve()
+  createExecution.mockImplementation((item, triggerData, companyId) => {
+    const run = queue.then(() => {
+      const duplicate = executions.some((row) =>
+        row.company_id === companyId &&
+        row.flow_id === item.id &&
+        row.trigger_data?.channel === 'meta' &&
+        row.trigger_data?.message_id === triggerData?.message_id &&
+        row.trigger_data?.instance_id === triggerData?.instance_id
+      )
+      if (duplicate) throw Object.assign(new Error('duplicate'), { code: '23505' })
+      const row = {
+        id: `exec-${executions.length + 1}`,
+        flow_id: item.id,
+        company_id: companyId,
+        trigger_data: triggerData,
+        status: 'running',
+        executed_nodes: [],
+        locked_at: null,
+      }
+      executions.push(row)
+      return row
+    })
+    queue = run.then(() => {}, () => {})
+    return run
   })
 })
 
@@ -231,7 +246,7 @@ describe('webhook Meta → gatilho', () => {
   })
 
   it('created=false recupera execução ausente e não repete a já gravada', async () => {
-    process.env.META_EXECUTION_DEDUP_INDEX = '1'
+    delete process.env.META_EXECUTION_DEDUP_INDEX
     try {
       await post(payload('wamid.LOST'))
       executions.splice(0, executions.length)
@@ -251,7 +266,7 @@ describe('webhook Meta → gatilho', () => {
   })
 
   it('created=false concorrente gera uma execução e um percurso', async () => {
-    process.env.META_EXECUTION_DEDUP_INDEX = '1'
+    delete process.env.META_EXECUTION_DEDUP_INDEX
     won.add(`${INSTANCE}:wamid.CONC`)
     let queue = Promise.resolve()
     createExecution.mockImplementation((item, triggerData, companyId) => {

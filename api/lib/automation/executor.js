@@ -11,7 +11,6 @@
 
 import { acquireLock, releaseLock } from './executionLock.js'
 import { executionRuntime, userInputMarker } from './delaySchedule.js'
-import { metaExecutionPermitted, productionBlocksMeta } from './metaAutomationGate.js'
 import { getPlanLimits, checkLimit }  from '../plans/limitChecker.js'
 import { readConversationIdFromExecution } from './contextUtils.js'
 
@@ -139,11 +138,6 @@ export async function createExecution(flow, triggerData, companyId, supabase) {
   // ── ENFORCEMENT: is_over_plan ────────────────────────────────────────────────
   // Flow marcado como excedente pelo plano não pode disparar execuções.
   // O campo is_over_plan deve ser incluído no SELECT do caller (trigger-event.ts).
-  if (triggerData?.channel === 'meta' && !metaExecutionPermitted(companyId, flow.id)) {
-    console.warn(`[executor] execução Meta bloqueada. company=${companyId} flow=${flow.id}`)
-    return null
-  }
-
   if (flow.is_over_plan === true) {
     console.warn(
       '[executor][plan_limit] flow is_over_plan=true — execução bloqueada.',
@@ -528,15 +522,6 @@ async function executeNodeAction(node, context, supabase) {
 }
 
 async function processNode(node, allNodes, allEdges, context, supabase) {
-  if (productionBlocksMeta({
-    triggerData: context.triggerData,
-    node,
-    companyId: context.companyId,
-    flowId: context.flowId,
-  })) {
-    console.warn(`[executor] nó Meta ${node.id} bloqueado no executor de PROD`)
-    return
-  }
   console.log(`[executor] nó: ${node.id} (${node.type})`)
 
   await createLog(context, node, 'started', null, null, supabase)

@@ -1,5 +1,5 @@
-// A recuperação com created=false só é segura depois do índice
-// idx_ae_meta_execution_dedup. Sem ele, dois requests simultâneos duplicam.
+// idx_ae_meta_execution_dedup já está ativo no banco compartilhado.
+// created=false recupera a execução sem variável de ambiente.
 export function metaDedupRecoveryEnabled() {
-  return process.env.META_EXECUTION_DEDUP_INDEX === '1'
+  return true
 }

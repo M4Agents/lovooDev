@@ -72,8 +72,6 @@
 import { getSupabaseAdmin }                       from './supabaseAdmin.js'
 import { matchesTriggerConditions }               from './triggerEvaluator.js'
 import { createExecution, processFlowAsync }      from './executor.js'
-import { metaExecutionPermitted }                 from './metaAutomationGate.js'
-
 const DEDUP_WINDOW_MS = 60 * 1000  // 60 s — mesma janela de trigger-event.ts
 
 function canRestartUnstartedMeta(execution) {
@@ -224,10 +222,6 @@ export async function dispatchMessageReceivedTrigger(
 
     // 3. Para cada flow compatível: deduplicar, criar execução e processar
     for (const flow of matchedFlows) {
-      if (channel === 'meta' && !metaExecutionPermitted(companyId, flow.id)) {
-        dispatchResult.skippedFlows++
-        continue
-      }
       // Enforcement de plano: flow acima do limite não executa
       if (flow.is_over_plan === true) {
         console.warn(`${tag} flow=${flow.id} is_over_plan=true — ignorado (plano excedido)`)
