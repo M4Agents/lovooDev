@@ -53,7 +53,18 @@ function chain(result) {
 }
 
 function supabase() {
-  return { from: () => chain({ data: null, error: null }) }
+  return {
+    from(table) {
+      if (table === 'leads') {
+        return chain({
+          data: { id: 42044, phone: '5511999999999', phone_normalized: '5511999999999' },
+          error: null,
+        })
+      }
+      if (table === 'lead_whatsapp_consents') return chain({ data: [], error: null })
+      return chain({ data: null, error: null })
+    },
+  }
 }
 
 function context(extra = {}) {

@@ -135,7 +135,8 @@ describe('pausa segue o ambiente, não o provedor', () => {
     const pause = supabase._mocks.update.mock.calls[0][0]
     expect(insertCall.entity_type).toBe('meta_delay_response_timeout')
     expect(insertCall.trigger_data.runtime).toBe('dev')
-    expect(pause.variables._awaiting_delay_response.response_variable).toBe('resposta')
+    expect(pause.variables._dev_awaiting_delay_response.response_variable).toBe('resposta')
+    expect(pause.variables._awaiting_delay_response).toBeUndefined()
     expect(pause.variables._meta_awaiting_delay_response).toBeUndefined()
   })
 

@@ -20,7 +20,7 @@
 // Sem imports de src/ — usa supabaseAdmin como parâmetro.
 // =====================================================
 
-import { executionRuntime, ownedDelayEntityType } from './delaySchedule.js'
+import { delayResponseMarker, executionRuntime, ownedDelayEntityType } from './delaySchedule.js'
 
 // ---------------------------------------------------------------------------
 // Calcular resume_at a partir da config do nó
@@ -259,7 +259,7 @@ async function pauseAtDelayTimeOrResponse(node, config, context, supabase, expir
   // -------------------------------------------------------------------------
   const nextVariables = {
     ...(context.variables || {}),
-    [metaReply ? '_meta_awaiting_delay_response' : '_awaiting_delay_response']: {
+    [delayResponseMarker(metaReply ? 'meta' : 'uazapi')]: {
       node_id:           node.id,
       schedule_id:       scheduleId,
       started_at:        startedAtIso,

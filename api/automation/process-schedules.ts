@@ -19,21 +19,51 @@ import { getSupabaseAdmin } from '../lib/automation/supabaseAdmin.js'
 // @ts-ignore — arquivo JS ESM em api/lib/automation
 import { resumeFromNode, resumeClaimedExecution } from '../lib/automation/executor.js'
 // @ts-ignore — arquivo JS ESM em api/lib/automation
-import { scheduleBelongsToRuntime } from '../lib/automation/delaySchedule.js'
+import { dueScheduleScopes, scheduleBelongsToRuntime } from '../lib/automation/delaySchedule.js'
 
 export function scheduleEntityTypes(): string[] {
-  // CRON_ENABLED=true existe só no projeto Vercel de PROD.
-  // DEV lê só a fila que o cron publicado de PROD ignora.
-  // PROD lê as duas e descarta, antes do lock, o que não é dele.
-  if (process.env.CRON_ENABLED === 'true') {
-    return [
-      'delay_resume',
-      'delay_response_timeout',
-      'meta_delay_resume',
-      'meta_delay_response_timeout',
-    ]
+  return [...new Set(dueScheduleScopes().flatMap((scope) => scope.entityTypes))]
+}
+
+const SCHEDULE_COLUMNS = 'id, execution_id, flow_id, company_id, entity_id, entity_type, trigger_data, scheduled_for'
+
+function applyRuntimeScope(query: any, scope: { runtimes: Array<string | null>, companyId?: string, flowId?: string }) {
+  const named = scope.runtimes.filter((runtime): runtime is string => runtime != null)
+  if (scope.runtimes.includes(null) && named.length === 1) {
+    query = query.or(`trigger_data->>runtime.is.null,trigger_data->>runtime.eq.${named[0]}`)
+  } else if (named.length === 1) {
+    query = query.eq('trigger_data->>runtime', named[0])
   }
-  return ['meta_delay_resume', 'meta_delay_response_timeout']
+  if (scope.companyId && scope.flowId) {
+    query = query.eq('company_id', scope.companyId).eq('flow_id', scope.flowId)
+  }
+  return query
+}
+
+async function loadDueSchedules(supabase: any, now: string) {
+  const rows: any[] = []
+  for (const scope of dueScheduleScopes()) {
+    let query = supabase
+      .from('automation_schedules')
+      .select(SCHEDULE_COLUMNS)
+      .eq('status', 'pending')
+      .in('entity_type', scope.entityTypes)
+      .lte('scheduled_for', now)
+      .order('scheduled_for', { ascending: true })
+      .limit(BATCH_LIMIT)
+    query = applyRuntimeScope(query, scope)
+    const { data, error } = await query
+    if (error) return { data: null, error }
+    rows.push(...(data || []))
+  }
+  rows.sort((left, right) => String(left.scheduled_for).localeCompare(String(right.scheduled_for)))
+  const seen = new Set<string>()
+  const unique = rows.filter((row) => {
+    if (seen.has(row.id)) return false
+    seen.add(row.id)
+    return true
+  })
+  return { data: unique.slice(0, BATCH_LIMIT), error: null }
 }
 
 const BATCH_LIMIT         = 20
@@ -84,15 +114,8 @@ export default async function handler(req: any, res: any) {
   //    trigger_data é PRESERVADO — permite que re-entrada detecte post_claim.
   await releaseStuckSchedules(supabase, now)
 
-  // 1. Buscar schedules pendentes — ambos os entity_types
-  const { data: candidates, error: fetchErr } = await supabase
-    .from('automation_schedules')
-    .select('id, execution_id, flow_id, company_id, entity_id, entity_type, trigger_data, scheduled_for')
-    .eq('status', 'pending')
-    .in('entity_type', scheduleEntityTypes())
-    .lte('scheduled_for', now)
-    .order('scheduled_for', { ascending: true })
-    .limit(BATCH_LIMIT)
+  // 1. Buscar só a fila deste ambiente. O limite vale depois do filtro.
+  const { data: candidates, error: fetchErr } = await loadDueSchedules(supabase, now)
 
   if (fetchErr) {
     console.error('[process-schedules] erro ao buscar schedules:', fetchErr.message)
@@ -195,6 +218,45 @@ export async function processMetaWaitTimeout(schedule: any, supabase: any): Prom
   if (execution.status !== 'paused') {
     await markSchedule(supabase, schedule.id, 'processed', null)
     return { skipped: true }
+  }
+
+  if (execution.variables?._dev_awaiting_input) {
+    const variables = { ...(execution.variables || {}) }
+    delete variables._dev_awaiting_input
+    const { data: closed } = await supabase
+      .from('automation_executions')
+      .update({
+        status: 'completed',
+        completed_at: new Date().toISOString(),
+        paused_at: null,
+        resume_at: null,
+        timeout_at: null,
+        current_node_id: null,
+        variables,
+        error_message: 'Finalizado por timeout de user_input',
+      })
+      .eq('id', execution.id)
+      .eq('company_id', schedule.company_id)
+      .eq('status', 'paused')
+      .select('id')
+      .single()
+    if (!closed) {
+      await markSchedule(supabase, schedule.id, 'processed', null)
+      return { skipped: true }
+    }
+    await markSchedule(supabase, schedule.id, 'processed', null)
+    return { skipped: false }
+  }
+
+  if (execution.variables?._dev_awaiting_delay_response) {
+    const variables = { ...(execution.variables || {}) }
+    delete variables._dev_awaiting_delay_response
+    await supabase
+      .from('automation_executions')
+      .update({ variables })
+      .eq('id', execution.id)
+      .eq('company_id', schedule.company_id)
+    execution.variables = variables
   }
 
   if (execution.variables?._meta_awaiting_input) {
@@ -632,20 +694,24 @@ async function releaseStuckSchedules(supabase: any, now: string) {
   try {
     const stuckBefore = new Date(new Date(now).getTime() - STUCK_THRESHOLD_MS).toISOString()
 
-    const { data: stuck, error } = await supabase
-      .from('automation_schedules')
-      .select('id, entity_type, trigger_data')
-      .eq('status', 'processing')
-      .in('entity_type', scheduleEntityTypes())
-      .not('executed_at', 'is', null)
-      .lte('executed_at', stuckBefore)
-
-    if (error) {
-      console.warn('[process-schedules] cleanup: erro ao liberar schedules presos:', error.message)
-      return
+    const stuckRows: any[] = []
+    for (const scope of dueScheduleScopes()) {
+      let query = supabase
+        .from('automation_schedules')
+        .select('id, entity_type, trigger_data')
+        .eq('status', 'processing')
+        .in('entity_type', scope.entityTypes)
+        .not('executed_at', 'is', null)
+        .lte('executed_at', stuckBefore)
+      query = applyRuntimeScope(query, scope)
+      const { data, error: scopeError } = await query
+      if (scopeError) {
+        console.warn('[process-schedules] cleanup: erro ao liberar schedules presos:', scopeError.message)
+        return
+      }
+      stuckRows.push(...(data || []))
     }
-
-    const owned = (stuck || []).filter((row: any) => scheduleBelongsToRuntime(row))
+    const owned = stuckRows.filter((row: any) => scheduleBelongsToRuntime(row))
     if (owned.length === 0) {
       console.log('[process-schedules] cleanup: nenhum schedule preso encontrado')
       return

@@ -16,6 +16,8 @@
 
 // @ts-ignore — arquivo JS ESM em api/lib/automation
 import { getSupabaseAdmin } from '../lib/automation/supabaseAdmin.js'
+// @ts-ignore — arquivo JS ESM em api/lib/automation
+import { executionRuntime } from '../lib/automation/delaySchedule.js'
 
 const BATCH_LIMIT = 50
 
@@ -45,13 +47,16 @@ export default async function handler(req: any, res: any) {
   //
   // A condição jsonb usa o operador ? para verificar a chave — filtra apenas
   // execuções que estão aguardando resposta de user_input (não delay genérico).
-  const { data: candidates, error: fetchErr } = await supabase
+  let timeoutQuery = supabase
     .from('automation_executions')
-    .select('id, flow_id, company_id, current_node_id, timeout_at, variables')
+    .select('id, flow_id, company_id, current_node_id, timeout_at, variables, trigger_data')
     .eq('status', 'paused')
     .not('timeout_at', 'is', null)
     .lte('timeout_at', now)
-    .limit(BATCH_LIMIT)
+  timeoutQuery = executionRuntime() === 'prod'
+    ? timeoutQuery.or('trigger_data->>runtime.is.null,trigger_data->>runtime.eq.prod')
+    : timeoutQuery.eq('trigger_data->>runtime', 'dev')
+  const { data: candidates, error: fetchErr } = await timeoutQuery.limit(BATCH_LIMIT)
 
   if (fetchErr) {
     console.error('[process-timeouts] erro ao buscar execuções:', fetchErr.message)
@@ -110,13 +115,16 @@ async function recoverStuckRunningExecutions(supabase: any, now: string): Promis
   try {
     const cutoff = new Date(Date.now() - STUCK_RUNNING_THRESHOLD_MS).toISOString()
 
-    const { data: stuck, error: fetchErr } = await supabase
+    let stuckQuery = supabase
       .from('automation_executions')
       .select('id, flow_id, company_id, started_at')
       .eq('status', 'running')
       .is('locked_at', null)
       .lt('started_at', cutoff)
-      .limit(STUCK_RUNNING_BATCH)
+    stuckQuery = executionRuntime() === 'prod'
+      ? stuckQuery.or('trigger_data->>runtime.is.null,trigger_data->>runtime.eq.prod')
+      : stuckQuery.eq('trigger_data->>runtime', 'dev')
+    const { data: stuck, error: fetchErr } = await stuckQuery.limit(STUCK_RUNNING_BATCH)
 
     if (fetchErr) {
       console.warn('[process-timeouts][stuck-recovery] erro ao buscar execuções presas:', fetchErr.message)
