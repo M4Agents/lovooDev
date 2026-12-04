@@ -25,6 +25,14 @@ function isPlanStageLimitError(error) {
   );
 }
 
+function stageLimitMessage(limit) {
+  const cap = Number(limit);
+  if (Number.isInteger(cap) && cap > 0) {
+    return `Este funil já atingiu o limite de ${cap} etapas do plano. Apague uma etapa que não estiver em uso ou faça upgrade para criar outra.`;
+  }
+  return 'Este funil já atingiu o limite de etapas do plano. Apague uma etapa que não estiver em uso ou faça upgrade para criar outra.';
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
@@ -86,7 +94,7 @@ export default async function handler(req, res) {
         if (err instanceof PlanEnforcementError) {
           return res.status(422).json({
             code: 'PLAN_LIMIT_EXCEEDED',
-            message: 'Limite de etapas do plano atingido. Faça upgrade ou remova etapas existentes.',
+            message: stageLimitMessage(err.data.max_allowed),
             details: { current: err.data.current, limit: err.data.max_allowed },
           });
         }
@@ -142,7 +150,7 @@ export default async function handler(req, res) {
       if (isPlanStageLimitError(createError)) {
         return res.status(422).json({
           code: 'PLAN_LIMIT_EXCEEDED',
-          message: 'Limite de etapas do plano atingido. Faça upgrade ou remova etapas existentes.',
+          message: stageLimitMessage(),
           details: {},
         });
       }
@@ -159,7 +167,7 @@ export default async function handler(req, res) {
     if (isPlanStageLimitError(error)) {
       return res.status(422).json({
         code: 'PLAN_LIMIT_EXCEEDED',
-        message: 'Limite de etapas do plano atingido. Faça upgrade ou remova etapas existentes.',
+        message: stageLimitMessage(),
         details: {},
       });
     }

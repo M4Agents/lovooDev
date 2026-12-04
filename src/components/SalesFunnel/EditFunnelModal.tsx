@@ -316,7 +316,7 @@ export const EditFunnelModal: React.FC<EditFunnelModalProps> = ({
           const data = await response.json()
           // Erro de limite de plano (422): mensagem amigável
           if (response.status === 422 && data.code === 'PLAN_LIMIT_EXCEEDED') {
-            throw new Error(data.message || 'Limite do plano atingido. Faça upgrade ou remova etapas existentes.')
+            throw new Error(data.message || 'Este funil já atingiu o limite de etapas do plano. Apague uma etapa que não estiver em uso ou faça upgrade para criar outra.')
           }
           throw new Error(data.message || data.error || 'Erro ao criar etapa')
         } else {
