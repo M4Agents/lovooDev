@@ -1,9 +1,7 @@
-import { metaAutomationException } from './metaAutomationGate.js'
-
 // Dono da execução: o ambiente que a criou, não o provedor do gatilho ou do nó.
 // PROD é o projeto com CRON_ENABLED=true. DEV é o restante.
-// O cron publicado de PROD só lê a fila legada. O DEV grava meta_delay_* para
-// ficar fora dela. Espera de resposta da API Oficial permanece em
+// PROD lê a fila legada e a fila Meta com runtime prod. O DEV grava meta_delay_*
+// para ficar fora da fila legada. Espera de resposta da API Oficial permanece em
 // meta_delay_response_timeout: o claim da Uazapi exige o marcador legado e,
 // quando falha, marca o schedule como processado.
 
@@ -54,18 +52,14 @@ export function dueScheduleScopes() {
       runtimes: ['dev', null],
     }]
   }
-  const scopes = [{
-    entityTypes: ['delay_resume', 'delay_response_timeout'],
-    runtimes: ['prod', null],
-  }]
-  const exception = metaAutomationException()
-  if (exception) {
-    scopes.push({
+  return [
+    {
+      entityTypes: ['delay_resume', 'delay_response_timeout'],
+      runtimes: ['prod', null],
+    },
+    {
       entityTypes: ['meta_delay_resume', 'meta_delay_response_timeout'],
       runtimes: ['prod'],
-      companyId: exception.companyId,
-      flowId: exception.flowId,
-    })
-  }
-  return scopes
+    },
+  ]
 }

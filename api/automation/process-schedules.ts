@@ -27,15 +27,12 @@ export function scheduleEntityTypes(): string[] {
 
 const SCHEDULE_COLUMNS = 'id, execution_id, flow_id, company_id, entity_id, entity_type, trigger_data, scheduled_for'
 
-function applyRuntimeScope(query: any, scope: { runtimes: Array<string | null>, companyId?: string, flowId?: string }) {
+function applyRuntimeScope(query: any, scope: { runtimes: Array<string | null> }) {
   const named = scope.runtimes.filter((runtime): runtime is string => runtime != null)
   if (scope.runtimes.includes(null) && named.length === 1) {
     query = query.or(`trigger_data->>runtime.is.null,trigger_data->>runtime.eq.${named[0]}`)
   } else if (named.length === 1) {
     query = query.eq('trigger_data->>runtime', named[0])
-  }
-  if (scope.companyId && scope.flowId) {
-    query = query.eq('company_id', scope.companyId).eq('flow_id', scope.flowId)
   }
   return query
 }

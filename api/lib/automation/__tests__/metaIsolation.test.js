@@ -9,7 +9,7 @@ vi.mock('../executor.js', () => ({
 
 import { scheduleEntityTypes, processMetaWaitTimeout } from '../../../automation/process-schedules'
 import { delayResponseMarker, dueScheduleScopes, executionBelongsToRuntime, scheduleBelongsToRuntime, userInputMarker } from '../delaySchedule.js'
-import { metaExecutionPermitted } from '../metaAutomationGate.js'
+import { metaDedupRecoveryEnabled } from '../metaExecutionDedup.js'
 import { dispatchMessageReceivedTrigger } from '../dispatchMessageReceivedTrigger.js'
 import { resumeMetaAwaitingInput } from '../metaAwaitingResume.js'
 import { createExecution, processFlowAsync } from '../executor.js'
@@ -43,29 +43,26 @@ describe('isolamento dos crons', () => {
   afterEach(() => {
     if (previous === undefined) delete process.env.CRON_ENABLED
     else process.env.CRON_ENABLED = previous
-    delete process.env.META_AUTOMATION_COMPANY_ID
-    delete process.env.META_AUTOMATION_FLOW_ID
   })
 
-  it('PROD lê a fila legada e só a Meta da exceção', () => {
+  it('PROD lê a fila legada e a fila Meta do próprio runtime', () => {
     process.env.CRON_ENABLED = 'true'
-    delete process.env.META_AUTOMATION_COMPANY_ID
-    delete process.env.META_AUTOMATION_FLOW_ID
-    expect(scheduleEntityTypes()).toEqual(['delay_resume', 'delay_response_timeout'])
-    expect(dueScheduleScopes()).toEqual([{
-      entityTypes: ['delay_resume', 'delay_response_timeout'],
-      runtimes: ['prod', null],
-    }])
-    process.env.META_AUTOMATION_COMPANY_ID = 'company-1'
-    process.env.META_AUTOMATION_FLOW_ID = 'flow-1'
-    expect(dueScheduleScopes()[1]).toEqual({
-      entityTypes: ['meta_delay_resume', 'meta_delay_response_timeout'],
-      runtimes: ['prod'],
-      companyId: 'company-1',
-      flowId: 'flow-1',
-    })
-    delete process.env.META_AUTOMATION_FLOW_ID
-    expect(dueScheduleScopes()).toHaveLength(1)
+    expect(scheduleEntityTypes()).toEqual([
+      'delay_resume',
+      'delay_response_timeout',
+      'meta_delay_resume',
+      'meta_delay_response_timeout',
+    ])
+    expect(dueScheduleScopes()).toEqual([
+      {
+        entityTypes: ['delay_resume', 'delay_response_timeout'],
+        runtimes: ['prod', null],
+      },
+      {
+        entityTypes: ['meta_delay_resume', 'meta_delay_response_timeout'],
+        runtimes: ['prod'],
+      },
+    ])
     expect(scheduleBelongsToRuntime({ entity_type: 'delay_resume', trigger_data: {} })).toBe(true)
     expect(scheduleBelongsToRuntime({ entity_type: 'meta_delay_resume', trigger_data: {} })).toBe(false)
     expect(scheduleBelongsToRuntime({
@@ -97,13 +94,7 @@ describe('isolamento dos crons', () => {
     expect(delayResponseMarker('uazapi')).toBe('_awaiting_delay_response')
     expect(delayResponseMarker('meta')).toBe('_meta_awaiting_delay_response')
     expect(userInputMarker()).toBe('_awaiting_input')
-    expect(metaExecutionPermitted('company-1', 'flow-1')).toBe(false)
-    process.env.META_AUTOMATION_COMPANY_ID = 'company-1'
-    process.env.META_AUTOMATION_FLOW_ID = 'flow-1'
-    expect(metaExecutionPermitted('company-1', 'flow-1')).toBe(true)
-    expect(metaExecutionPermitted('company-1', 'flow-2')).toBe(false)
-    delete process.env.META_AUTOMATION_COMPANY_ID
-    delete process.env.META_AUTOMATION_FLOW_ID
+    expect(metaDedupRecoveryEnabled()).toBe(true)
   })
 
   it('PROD não abre execução Meta ao receber mensagem', async () => {
