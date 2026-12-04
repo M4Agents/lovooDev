@@ -20,6 +20,8 @@
 // Sem imports de src/ — usa supabaseAdmin como parâmetro.
 // =====================================================
 
+import { executionRuntime, ownedDelayEntityType } from './delaySchedule.js'
+
 // ---------------------------------------------------------------------------
 // Calcular resume_at a partir da config do nó
 // Retorna Date ou lança erro se config inválida.
@@ -97,7 +99,7 @@ function adjustToBusinessHours(date) {
 // Preserva exatamente o comportamento original — não altere esta função.
 // ---------------------------------------------------------------------------
 
-async function pauseAtDelayLegacy(node, config, context, supabase, resumeAt, isMeta = false) {
+async function pauseAtDelayLegacy(node, config, context, supabase, resumeAt) {
   const resumeAtIso = resumeAt.toISOString()
 
   console.log(`[delayHandler] pausando execução ${context.executionId} até ${resumeAtIso}`)
@@ -129,9 +131,10 @@ async function pauseAtDelayLegacy(node, config, context, supabase, resumeAt, isM
       company_id:    context.companyId,
       scheduled_for: resumeAtIso,
       status:        'pending',
-      entity_type:   isMeta ? 'meta_delay_resume' : 'delay_resume',
+      entity_type:   ownedDelayEntityType('resume'),
       entity_id:     node.id,
       trigger_data:  {
+        runtime: executionRuntime(),
         delay_config: {
           duration:          config.duration        || null,
           unit:              config.unit            || null,
@@ -188,7 +191,7 @@ async function pauseAtDelayLegacy(node, config, context, supabase, resumeAt, isM
 //   projeto não tem RPC transacional reutilizável para schedule + pause.
 // ---------------------------------------------------------------------------
 
-async function pauseAtDelayTimeOrResponse(node, config, context, supabase, expiresAt, isMeta = false) {
+async function pauseAtDelayTimeOrResponse(node, config, context, supabase, expiresAt, metaReply = false) {
   // Referência de tempo única — evita divergências entre started_at e scheduled_for
   const startedAt    = new Date()
   const expiresAtIso = expiresAt.toISOString()
@@ -213,9 +216,10 @@ async function pauseAtDelayTimeOrResponse(node, config, context, supabase, expir
       company_id:    context.companyId,
       scheduled_for: expiresAtIso,
       status:        'pending',
-      entity_type:   isMeta ? 'meta_delay_response_timeout' : 'delay_response_timeout',
+      entity_type:   ownedDelayEntityType('response', metaReply ? 'meta' : 'uazapi'),
       entity_id:     node.id,
       trigger_data:  {
+        runtime: executionRuntime(),
         delay_config: {
           duration:          config.duration        || null,
           unit:              config.unit            || null,
@@ -255,7 +259,7 @@ async function pauseAtDelayTimeOrResponse(node, config, context, supabase, expir
   // -------------------------------------------------------------------------
   const nextVariables = {
     ...(context.variables || {}),
-    [isMeta ? '_meta_awaiting_delay_response' : '_awaiting_delay_response']: {
+    [metaReply ? '_meta_awaiting_delay_response' : '_awaiting_delay_response']: {
       node_id:           node.id,
       schedule_id:       scheduleId,
       started_at:        startedAtIso,
@@ -329,7 +333,7 @@ async function pauseAtDelayTimeOrResponse(node, config, context, supabase, expir
 // ---------------------------------------------------------------------------
 
 export async function pauseAtDelay(node, context, supabase) {
-  const isMeta = context?.triggerData?.channel === 'meta'
+  const metaReply = context?.triggerData?.channel === 'meta'
   // Aceitar config em node.data.config ou diretamente em node.data (legado)
   const config = node.data?.config || node.data || {}
 
@@ -353,7 +357,7 @@ export async function pauseAtDelay(node, context, supabase) {
       console.log(`[delayHandler] businessHoursOnly ativo (time_or_response) → ajustado para: ${expiresAt.toISOString()}`)
     }
 
-    return pauseAtDelayTimeOrResponse(node, config, context, supabase, expiresAt, isMeta)
+    return pauseAtDelayTimeOrResponse(node, config, context, supabase, expiresAt, metaReply)
   }
 
   // -------------------------------------------------------------------------
@@ -374,7 +378,7 @@ export async function pauseAtDelay(node, context, supabase) {
     console.log(`[delayHandler] businessHoursOnly ativo → ajustado para: ${resumeAt.toISOString()}`)
   }
 
-  return pauseAtDelayLegacy(node, config, context, supabase, resumeAt, isMeta)
+  return pauseAtDelayLegacy(node, config, context, supabase, resumeAt)
 }
 
 export async function scheduleMetaQuestionTimeout(context, nodeId, resumeAt, supabase) {
@@ -389,7 +393,7 @@ export async function scheduleMetaQuestionTimeout(context, nodeId, resumeAt, sup
       status:        'pending',
       entity_type:   'meta_delay_response_timeout',
       entity_id:     nodeId,
-      trigger_data:  { wait: 'question' },
+      trigger_data:  { runtime: executionRuntime(), wait: 'question' },
       created_at:    new Date().toISOString(),
     })
   if (error) throw new Error(`Erro ao agendar timeout da pergunta: ${error.message}`)

@@ -8,6 +8,7 @@ vi.mock('../executor.js', () => ({
 }))
 
 import { scheduleEntityTypes, processMetaWaitTimeout } from '../../../automation/process-schedules'
+import { executionBelongsToRuntime, scheduleBelongsToRuntime } from '../delaySchedule.js'
 import { dispatchMessageReceivedTrigger } from '../dispatchMessageReceivedTrigger.js'
 import { createExecution, processFlowAsync } from '../executor.js'
 
@@ -42,14 +43,39 @@ describe('isolamento dos crons', () => {
     else process.env.CRON_ENABLED = previous
   })
 
-  it('PROD com CRON_ENABLED só vê a agenda legada', () => {
+  it('PROD lê as duas filas e fica só com o que é dele', () => {
     process.env.CRON_ENABLED = 'true'
-    expect(scheduleEntityTypes()).toEqual(['delay_resume', 'delay_response_timeout'])
+    expect(scheduleEntityTypes()).toEqual([
+      'delay_resume',
+      'delay_response_timeout',
+      'meta_delay_resume',
+      'meta_delay_response_timeout',
+    ])
+    expect(scheduleBelongsToRuntime({ entity_type: 'delay_resume', trigger_data: {} })).toBe(true)
+    expect(scheduleBelongsToRuntime({ entity_type: 'meta_delay_resume', trigger_data: {} })).toBe(false)
+    expect(scheduleBelongsToRuntime({
+      entity_type: 'meta_delay_response_timeout',
+      trigger_data: { runtime: 'prod' },
+    })).toBe(true)
+    expect(scheduleBelongsToRuntime({
+      entity_type: 'delay_response_timeout',
+      trigger_data: { runtime: 'dev' },
+    })).toBe(false)
+    expect(executionBelongsToRuntime({})).toBe(false)
+    expect(executionBelongsToRuntime({ runtime: 'prod' })).toBe(true)
   })
 
-  it('DEV sem CRON_ENABLED só vê a agenda Meta', () => {
+  it('DEV só lê a fila meta e não pega a espera legada', () => {
     delete process.env.CRON_ENABLED
     expect(scheduleEntityTypes()).toEqual(['meta_delay_resume', 'meta_delay_response_timeout'])
+    expect(scheduleBelongsToRuntime({ entity_type: 'meta_delay_resume', trigger_data: {} })).toBe(true)
+    expect(scheduleBelongsToRuntime({
+      entity_type: 'meta_delay_resume',
+      trigger_data: { runtime: 'prod' },
+    })).toBe(false)
+    expect(scheduleBelongsToRuntime({ entity_type: 'delay_resume', trigger_data: {} })).toBe(false)
+    expect(executionBelongsToRuntime({})).toBe(true)
+    expect(executionBelongsToRuntime({ runtime: 'prod' })).toBe(false)
   })
 })
 
