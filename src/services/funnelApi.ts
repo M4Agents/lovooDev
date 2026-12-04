@@ -336,7 +336,7 @@ class FunnelApiService {
       const supaErr = error as Record<string, unknown>
       const errMsg = String(supaErr?.message || '')
       if (errMsg === 'plan_funnel_stages_limit_exceeded' || errMsg.includes('plan_funnel_stages_limit_exceeded')) {
-        throw new Error('Limite de etapas do plano atingido. Faça upgrade ou remova etapas existentes.')
+        throw new Error('Este funil já atingiu o limite de etapas do plano. Apague uma etapa que não estiver em uso ou faça upgrade para criar outra.')
       }
 
       throw error
