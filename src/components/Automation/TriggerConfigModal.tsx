@@ -10,9 +10,11 @@ import type { TriggerConfig } from '../../types/automation'
 import type { CustomActivityType } from '../../types/calendar'
 import { useAuth } from '../../contexts/AuthContext'
 import { useWhatsAppInstances } from '../../hooks/useWhatsAppInstances'
+import { useMetaWhatsAppInstances } from '../../hooks/useMetaWhatsAppInstances'
 import { useFunnels } from '../../hooks/useFunnels'
 import { useFunnelStages } from '../../hooks/useFunnelStages'
 import { LEAD_SOURCE_OPTIONS, LEAD_SOURCE_ANY } from './leadSourceOptions'
+import { normalizeReceivedTriggerConfig } from './normalizeReceivedTriggerConfig'
 
 interface TriggerConfigModalProps {
   isOpen: boolean
@@ -43,9 +45,11 @@ function composeMinutes(d: number, h: number, m: number) {
 export default function TriggerConfigModal({ isOpen, onClose, trigger, onSave }: TriggerConfigModalProps) {
   const { company } = useAuth()
   const { instances, loading: loadingInstances } = useWhatsAppInstances(company?.id)
+  const { instances: metaInstances, loading: loadingMetaInstances } = useMetaWhatsAppInstances(company?.id)
   const selectableInstances = instances.filter(
     (instance) => instance.status === 'connected' && !instance.deleted_at
   )
+  const connectedMeta = metaInstances.filter((instance) => instance.status === 'connected')
   const { funnels, loading: loadingFunnels } = useFunnels(company?.id || '')
   const [config, setConfig] = useState<Record<string, any>>(trigger?.config || {})
   const [activityTypes, setActivityTypes] = useState<CustomActivityType[]>([])
@@ -114,7 +118,7 @@ export default function TriggerConfigModal({ isOpen, onClose, trigger, onSave }:
   if (!isOpen || !trigger) return null
 
   const handleSave = () => {
-    onSave(trigger.id, config)
+    onSave(trigger.id, normalizeReceivedTriggerConfig(trigger.type, config))
     onClose()
   }
 
@@ -285,10 +289,75 @@ export default function TriggerConfigModal({ isOpen, onClose, trigger, onSave }:
           </div>
         )
 
-      case 'message.received':
+      case 'message.received': {
+        const isInstagram = config.channel === 'instagram'
+        const isMeta = config.channel === 'meta'
         return (
           <div className="space-y-4">
-            {/* 1. SELEÇÃO DE INSTÂNCIA */}
+            {!isInstagram && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Canal
+                </label>
+                <select
+                  value={isMeta ? 'meta' : 'whatsapp'}
+                  onChange={(e) => {
+                    const channel = e.target.value
+                    const next = {
+                      ...config,
+                      channel,
+                      instanceId: '',
+                      instanceName: '',
+                    }
+                    if (channel !== 'whatsapp' && next.comparisonType === 'link_origin') {
+                      next.comparisonType = 'contains'
+                    }
+                    if (channel !== 'meta') delete next.channel
+                    setConfig(next)
+                  }}
+                  className="w-full border border-gray-300 rounded-md px-3 py-2 focus:ring-blue-500 focus:border-blue-500"
+                >
+                  <option value="whatsapp">WhatsApp (Uazapi)</option>
+                  <option value="meta">API Oficial Meta</option>
+                </select>
+              </div>
+            )}
+
+            {isMeta ? (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Conexão API Oficial
+                </label>
+                {loadingMetaInstances ? (
+                  <div className="text-sm text-gray-500">Carregando conexões...</div>
+                ) : connectedMeta.length === 0 ? (
+                  <div className="text-sm text-amber-600 bg-amber-50 p-3 rounded-md">
+                    Nenhuma conexão da API Oficial ativa nesta empresa.
+                  </div>
+                ) : (
+                  <select
+                    value={config.instanceId || ''}
+                    onChange={(e) => {
+                      const selected = connectedMeta.find((inst) => inst.id === e.target.value)
+                      setConfig({
+                        ...config,
+                        channel: 'meta',
+                        instanceId: e.target.value,
+                        instanceName: selected?.display_name || selected?.verified_name || selected?.phone_number || '',
+                      })
+                    }}
+                    className="w-full border border-gray-300 rounded-md px-3 py-2 focus:ring-blue-500 focus:border-blue-500"
+                  >
+                    <option value="">Selecione uma conexão</option>
+                    {connectedMeta.map((inst) => (
+                      <option key={inst.id} value={inst.id}>
+                        {inst.display_name || inst.verified_name || inst.phone_number || inst.id}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            ) : (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 Qual a instância que irá ouvir as mensagens e iniciar a automação?
@@ -310,6 +379,7 @@ export default function TriggerConfigModal({ isOpen, onClose, trigger, onSave }:
                 </select>
               )}
             </div>
+            )}
 
             {/* 2. TIPO DE COMPARAÇÃO */}
             <div>
@@ -324,7 +394,9 @@ export default function TriggerConfigModal({ isOpen, onClose, trigger, onSave }:
                 <option value="contains">Contém</option>
                 <option value="equals">Igual</option>
                 <option value="regex">Regex</option>
-                <option value="link_origin">Gerada por link</option>
+                {config.channel !== 'meta' && (
+                  <option value="link_origin">Gerada por link</option>
+                )}
               </select>
               {config.comparisonType === 'link_origin' && (
                 <p className="text-xs text-gray-500 mt-1">
@@ -419,6 +491,7 @@ export default function TriggerConfigModal({ isOpen, onClose, trigger, onSave }:
             )}
           </div>
         )
+      }
 
       case 'message.sent':
         return (
