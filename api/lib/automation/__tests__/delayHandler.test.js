@@ -10,7 +10,7 @@
 // Para executar: npm test
 // =============================================================================
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { pauseAtDelay } from '../delayHandler.js'
 
 // ---------------------------------------------------------------------------
@@ -78,6 +78,8 @@ function makeNode(configOverride = {}) {
 // GRUPO 1 — Modo legado (wait_mode ausente ou "time")
 // =============================================================================
 describe('pauseAtDelay — API Oficial', () => {
+  beforeEach(() => { delete process.env.CRON_ENABLED })
+
   it('grava meta_delay_resume e não usa o tipo legado', async () => {
     const supabase = makeSupabase()
     await pauseAtDelay(makeNode(), { ...BASE_CONTEXT, triggerData: { channel: 'meta' } }, supabase)
@@ -103,8 +105,79 @@ describe('pauseAtDelay — API Oficial', () => {
   })
 })
 
+describe('pausa segue o ambiente, não o provedor', () => {
+  const previous = process.env.CRON_ENABLED
+  afterEach(() => {
+    if (previous === undefined) delete process.env.CRON_ENABLED
+    else process.env.CRON_ENABLED = previous
+  })
+
+  it('DEV grava a fila meta para Uazapi, CRM e Meta', async () => {
+    delete process.env.CRON_ENABLED
+    for (const triggerData of [undefined, { channel: 'uazapi' }, { source: 'crm' }, { channel: 'meta' }]) {
+      const supabase = makeSupabase()
+      await pauseAtDelay(makeNode(), { ...BASE_CONTEXT, triggerData }, supabase)
+      const insertCall = supabase._mocks.insert.mock.calls[0][0]
+      expect(insertCall.entity_type).toBe('meta_delay_resume')
+      expect(insertCall.trigger_data.runtime).toBe('dev')
+    }
+  })
+
+  it('DEV preserva o marcador da Uazapi na espera de resposta', async () => {
+    delete process.env.CRON_ENABLED
+    const supabase = makeSupabase()
+    await pauseAtDelay(
+      makeNode({ wait_mode: 'time_or_response', response_variable: 'resposta' }),
+      { ...BASE_CONTEXT, triggerData: { channel: 'uazapi' } },
+      supabase,
+    )
+    const insertCall = supabase._mocks.insert.mock.calls[0][0]
+    const pause = supabase._mocks.update.mock.calls[0][0]
+    expect(insertCall.entity_type).toBe('meta_delay_response_timeout')
+    expect(insertCall.trigger_data.runtime).toBe('dev')
+    expect(pause.variables._awaiting_delay_response.response_variable).toBe('resposta')
+    expect(pause.variables._meta_awaiting_delay_response).toBeUndefined()
+  })
+
+  it('PROD mantém a fila legada e a espera Meta fora do claim', async () => {
+    process.env.CRON_ENABLED = 'true'
+    const uazapi = makeSupabase()
+    await pauseAtDelay(
+      makeNode({ wait_mode: 'time_or_response' }),
+      { ...BASE_CONTEXT, triggerData: { channel: 'uazapi' } },
+      uazapi,
+    )
+    expect(uazapi._mocks.insert.mock.calls[0][0].entity_type).toBe('delay_response_timeout')
+    expect(uazapi._mocks.insert.mock.calls[0][0].trigger_data.runtime).toBe('prod')
+    expect(uazapi._mocks.update.mock.calls[0][0].variables._awaiting_delay_response).toBeTruthy()
+
+    const meta = makeSupabase()
+    await pauseAtDelay(makeNode(), { ...BASE_CONTEXT, triggerData: { channel: 'meta' } }, meta)
+    expect(meta._mocks.insert.mock.calls[0][0].entity_type).toBe('delay_resume')
+    expect(meta._mocks.insert.mock.calls[0][0].trigger_data.runtime).toBe('prod')
+
+    const metaWait = makeSupabase()
+    await pauseAtDelay(
+      makeNode({ wait_mode: 'time_or_response' }),
+      { ...BASE_CONTEXT, triggerData: { channel: 'meta' } },
+      metaWait,
+    )
+    expect(metaWait._mocks.insert.mock.calls[0][0].entity_type).toBe('meta_delay_response_timeout')
+    expect(metaWait._mocks.update.mock.calls[0][0].variables._meta_awaiting_delay_response).toBeTruthy()
+    expect(metaWait._mocks.update.mock.calls[0][0].variables._awaiting_delay_response).toBeUndefined()
+  })
+})
+
 describe('pauseAtDelay — modo legado', () => {
-  beforeEach(() => { vi.clearAllMocks() })
+  const previous = process.env.CRON_ENABLED
+  beforeEach(() => {
+    vi.clearAllMocks()
+    process.env.CRON_ENABLED = 'true'
+  })
+  afterEach(() => {
+    if (previous === undefined) delete process.env.CRON_ENABLED
+    else process.env.CRON_ENABLED = previous
+  })
 
   it('TC01 — wait_mode ausente: usa entity_type delay_resume', async () => {
     const supabase = makeSupabase()
@@ -153,7 +226,15 @@ describe('pauseAtDelay — modo legado', () => {
 // GRUPO 2 — Modo time_or_response
 // =============================================================================
 describe('pauseAtDelay — modo time_or_response', () => {
-  beforeEach(() => { vi.clearAllMocks() })
+  const previous = process.env.CRON_ENABLED
+  beforeEach(() => {
+    vi.clearAllMocks()
+    process.env.CRON_ENABLED = 'true'
+  })
+  afterEach(() => {
+    if (previous === undefined) delete process.env.CRON_ENABLED
+    else process.env.CRON_ENABLED = previous
+  })
 
   it('TC03 — cria schedule com entity_type delay_response_timeout', async () => {
     const supabase = makeSupabase()

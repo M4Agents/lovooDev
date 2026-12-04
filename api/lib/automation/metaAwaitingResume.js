@@ -1,4 +1,5 @@
 import { resumeFromNode } from './executor.js'
+import { executionBelongsToRuntime } from './delaySchedule.js'
 
 export async function resumeMetaAwaitingInput(supabase, {
   companyId,
@@ -22,6 +23,7 @@ export async function resumeMetaAwaitingInput(supabase, {
   if (error || !data?.length) return { resumed: false }
 
   const execution = data.find((row) =>
+    executionBelongsToRuntime(row.trigger_data) &&
     (row.variables?._meta_awaiting_input || row.variables?._meta_awaiting_delay_response) &&
     !row.variables?._awaiting_input &&
     !row.variables?._awaiting_delay_response &&
@@ -46,6 +48,11 @@ export async function resumeMetaAwaitingInput(supabase, {
     .eq('execution_id', execution.id)
     .eq('company_id', companyId)
     .eq('status', 'pending')
-    .in('entity_type', ['meta_delay_resume', 'meta_delay_response_timeout'])
+    .in('entity_type', [
+      'meta_delay_resume',
+      'meta_delay_response_timeout',
+      'delay_resume',
+      'delay_response_timeout',
+    ])
   return { resumed: true, executionId: execution.id }
 }

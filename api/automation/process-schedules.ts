@@ -18,12 +18,20 @@
 import { getSupabaseAdmin } from '../lib/automation/supabaseAdmin.js'
 // @ts-ignore — arquivo JS ESM em api/lib/automation
 import { resumeFromNode, resumeClaimedExecution } from '../lib/automation/executor.js'
+// @ts-ignore — arquivo JS ESM em api/lib/automation
+import { scheduleBelongsToRuntime } from '../lib/automation/delaySchedule.js'
 
 export function scheduleEntityTypes(): string[] {
-  // CRON_ENABLED=true existe só no projeto Vercel de PROD (cronGuard.js).
-  // PROD retoma a operação Uazapi. DEV retoma só a espera Meta.
+  // CRON_ENABLED=true existe só no projeto Vercel de PROD.
+  // DEV lê só a fila que o cron publicado de PROD ignora.
+  // PROD lê as duas e descarta, antes do lock, o que não é dele.
   if (process.env.CRON_ENABLED === 'true') {
-    return ['delay_resume', 'delay_response_timeout']
+    return [
+      'delay_resume',
+      'delay_response_timeout',
+      'meta_delay_resume',
+      'meta_delay_response_timeout',
+    ]
   }
   return ['meta_delay_resume', 'meta_delay_response_timeout']
 }
@@ -101,6 +109,10 @@ export default async function handler(req: any, res: any) {
   const results = { processed: 0, failed: 0, skipped: 0 }
 
   for (const candidate of candidates) {
+    if (!scheduleBelongsToRuntime(candidate)) {
+      results.skipped++
+      continue
+    }
     const scheduleId  = candidate.id
     const executionId = candidate.execution_id
     const entityType  = candidate.entity_type
@@ -622,24 +634,36 @@ async function releaseStuckSchedules(supabase: any, now: string) {
 
     const { data: stuck, error } = await supabase
       .from('automation_schedules')
-      .update({ status: 'pending', executed_at: null })
+      .select('id, entity_type, trigger_data')
       .eq('status', 'processing')
+      .in('entity_type', scheduleEntityTypes())
       .not('executed_at', 'is', null)
       .lte('executed_at', stuckBefore)
-      .select('id')
 
     if (error) {
       console.warn('[process-schedules] cleanup: erro ao liberar schedules presos:', error.message)
       return
     }
 
-    const count = stuck?.length ?? 0
-    if (count > 0) {
-      const ids = (stuck as any[]).map((s: any) => s.id).join(', ')
-      console.warn(`[process-schedules] cleanup: ${count} schedule(s) preso(s) liberado(s) para pending — ids: ${ids}`)
-    } else {
+    const owned = (stuck || []).filter((row: any) => scheduleBelongsToRuntime(row))
+    if (owned.length === 0) {
       console.log('[process-schedules] cleanup: nenhum schedule preso encontrado')
+      return
     }
+
+    const ids = owned.map((row: any) => row.id)
+    const { error: releaseError } = await supabase
+      .from('automation_schedules')
+      .update({ status: 'pending', executed_at: null })
+      .in('id', ids)
+      .eq('status', 'processing')
+
+    if (releaseError) {
+      console.warn('[process-schedules] cleanup: erro ao liberar schedules presos:', releaseError.message)
+      return
+    }
+
+    console.warn(`[process-schedules] cleanup: ${ids.length} schedule(s) preso(s) liberado(s) para pending — ids: ${ids.join(', ')}`)
   } catch (err: any) {
     console.warn('[process-schedules] cleanup: exceção inesperada:', err?.message)
   }

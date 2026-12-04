@@ -10,6 +10,7 @@
 // =====================================================
 
 import { acquireLock, releaseLock } from './executionLock.js'
+import { executionRuntime } from './delaySchedule.js'
 import { getPlanLimits, checkLimit }  from '../plans/limitChecker.js'
 import { readConversationIdFromExecution } from './contextUtils.js'
 
@@ -195,7 +196,7 @@ export async function createExecution(flow, triggerData, companyId, supabase) {
       .insert({
         flow_id:        flow.id,
         company_id:     companyId,
-        trigger_data:   triggerData,
+        trigger_data:   { ...(triggerData || {}), runtime: executionRuntime() },
         lead_id:        triggerData.lead_id || triggerData.opportunity?.lead_id || null,
         opportunity_id: triggerData.opportunity_id || triggerData.opportunity?.id || null,
         status:         'running',
