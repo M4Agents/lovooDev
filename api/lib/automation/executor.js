@@ -10,7 +10,8 @@
 // =====================================================
 
 import { acquireLock, releaseLock } from './executionLock.js'
-import { executionRuntime } from './delaySchedule.js'
+import { executionRuntime, userInputMarker } from './delaySchedule.js'
+import { metaExecutionPermitted, productionBlocksMeta } from './metaAutomationGate.js'
 import { getPlanLimits, checkLimit }  from '../plans/limitChecker.js'
 import { readConversationIdFromExecution } from './contextUtils.js'
 
@@ -138,6 +139,11 @@ export async function createExecution(flow, triggerData, companyId, supabase) {
   // ── ENFORCEMENT: is_over_plan ────────────────────────────────────────────────
   // Flow marcado como excedente pelo plano não pode disparar execuções.
   // O campo is_over_plan deve ser incluído no SELECT do caller (trigger-event.ts).
+  if (triggerData?.channel === 'meta' && !metaExecutionPermitted(companyId, flow.id)) {
+    console.warn(`[executor] execução Meta bloqueada. company=${companyId} flow=${flow.id}`)
+    return null
+  }
+
   if (flow.is_over_plan === true) {
     console.warn(
       '[executor][plan_limit] flow is_over_plan=true — execução bloqueada.',
@@ -390,9 +396,16 @@ async function pauseAtUserInput(node, context, supabase) {
   // Cópia imutável — não muta context.variables diretamente.
   // _awaiting_input é um marcador interno: persiste no banco mas nunca deve
   // entrar em context.variables em memória nem ser exposto em output_data de API.
+  const devOwned = executionRuntime() === 'dev'
+  if (devOwned) {
+    const { scheduleMetaQuestionTimeout } = await import('./delayHandler.js')
+    await scheduleMetaQuestionTimeout(context, node.id, timeoutAt, supabase)
+  }
+
+  const marker = userInputMarker()
   const nextVariables = {
     ...(context.variables || {}),
-    _awaiting_input: {
+    [marker]: {
       node_id:        node.id,
       variable_name:  variableName,
       question,
@@ -409,7 +422,7 @@ async function pauseAtUserInput(node, context, supabase) {
     .update({
       status:          'paused',
       paused_at:       new Date().toISOString(),
-      timeout_at:      timeoutAt.toISOString(),
+      timeout_at:      devOwned ? null : timeoutAt.toISOString(),
       current_node_id: node.id,
       variables:       nextVariables,
     })
@@ -514,14 +527,13 @@ async function executeNodeAction(node, context, supabase) {
   }
 }
 
-function productionBlocksMeta(triggerData, node) {
-  if (process.env.CRON_ENABLED !== 'true') return false
-  if (triggerData?.channel === 'meta') return true
-  return node?.data?.config?.provider === 'meta'
-}
-
 async function processNode(node, allNodes, allEdges, context, supabase) {
-  if (productionBlocksMeta(context.triggerData, node)) {
+  if (productionBlocksMeta({
+    triggerData: context.triggerData,
+    node,
+    companyId: context.companyId,
+    flowId: context.flowId,
+  })) {
     console.warn(`[executor] nó Meta ${node.id} bloqueado no executor de PROD`)
     return
   }
@@ -607,7 +619,11 @@ async function _resumeFromNodeInternal({
   claimedMarker   = null,
   preAcquiredLock = null,
 }) {
-  if (productionBlocksMeta(execution?.trigger_data)) {
+  if (productionBlocksMeta({
+    triggerData: execution?.trigger_data,
+    companyId: execution?.company_id,
+    flowId: flow?.id || execution?.flow_id,
+  })) {
     console.warn(`[executor] retomada Meta ${execution?.id} bloqueada no executor de PROD`)
     return { blocked: true }
   }
@@ -1008,7 +1024,11 @@ export async function resumeClaimedExecution({
 // ---------------------------------------------------------------------------
 
 export async function processFlowAsync(flow, execution, supabase) {
-  if (productionBlocksMeta(execution?.trigger_data)) {
+  if (productionBlocksMeta({
+    triggerData: execution?.trigger_data,
+    companyId: execution?.company_id,
+    flowId: flow?.id || execution?.flow_id,
+  })) {
     console.warn(`[executor] execução Meta ${execution?.id} não percorrida no executor de PROD`)
     return { blocked: true }
   }

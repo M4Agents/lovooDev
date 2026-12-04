@@ -72,6 +72,7 @@
 import { getSupabaseAdmin }                       from './supabaseAdmin.js'
 import { matchesTriggerConditions }               from './triggerEvaluator.js'
 import { createExecution, processFlowAsync }      from './executor.js'
+import { metaExecutionPermitted }                 from './metaAutomationGate.js'
 
 const DEDUP_WINDOW_MS = 60 * 1000  // 60 s — mesma janela de trigger-event.ts
 
@@ -125,13 +126,6 @@ export async function dispatchMessageReceivedTrigger(
 
   if (!companyId) {
     console.warn(`${tag} companyId é obrigatório — abortando`)
-    return { matchedFlows: 0, createdExecutions: 0, existingExecutions: 0, skippedFlows: 0, failedFlows: 0, errors: [] }
-  }
-
-  // PROD recebe o código, mas não abre execução Meta enquanto o cron legado
-  // estiver ativo. O guarda do executor continua sendo a segunda barreira.
-  if (channel === 'meta' && process.env.CRON_ENABLED === 'true') {
-    console.warn(`${tag} execução Meta não aberta no dispatcher de PROD`)
     return { matchedFlows: 0, createdExecutions: 0, existingExecutions: 0, skippedFlows: 0, failedFlows: 0, errors: [] }
   }
 
@@ -230,6 +224,10 @@ export async function dispatchMessageReceivedTrigger(
 
     // 3. Para cada flow compatível: deduplicar, criar execução e processar
     for (const flow of matchedFlows) {
+      if (channel === 'meta' && !metaExecutionPermitted(companyId, flow.id)) {
+        dispatchResult.skippedFlows++
+        continue
+      }
       // Enforcement de plano: flow acima do limite não executa
       if (flow.is_over_plan === true) {
         console.warn(`${tag} flow=${flow.id} is_over_plan=true — ignorado (plano excedido)`)
