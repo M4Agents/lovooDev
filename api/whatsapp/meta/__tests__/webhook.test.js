@@ -1356,7 +1356,7 @@ describe('POST /api/whatsapp/meta/webhook — inbound messages (MVP3A)', () => {
     await handler(req, res);
 
     expect(res._status).toBe(200);
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(3);
+    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
   });
 
   // ---------------------------------------------------------------------------
@@ -1530,7 +1530,7 @@ describe('POST /api/whatsapp/meta/webhook — inbound messages (MVP3A)', () => {
     await handler(req, res);
 
     expect(res._status).toBe(200);
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(3);
+    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
   });
 
   // ---------------------------------------------------------------------------
@@ -1558,7 +1558,7 @@ describe('POST /api/whatsapp/meta/webhook — inbound messages (MVP3A)', () => {
     // Ramo A: instância, pendência, tracking, toque, limpeza e varredura
     expect(mockSvc.from).toHaveBeenCalledTimes(7);
     // Ramo B permanece a primeira RPC. As duas seguintes são a recuperação.
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(3);
+    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
     expect(mockSvc.rpc.mock.calls[0][0]).toBe('process_meta_inbound_message');
   });
 
@@ -1585,10 +1585,11 @@ describe('POST /api/whatsapp/meta/webhook — inbound messages (MVP3A)', () => {
     await handler(req, res);
 
     expect(res._status).toBe(200);
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
-    // Primeira mensagem usa contato correto por wa_id
-    expect(mockSvc.rpc.mock.calls[0][1].p_contact_name).toBe('Usuario Um');
-    expect(mockSvc.rpc.mock.calls[1][1].p_contact_name).toBe('Usuario Dois');
+    const inbound = mockSvc.rpc.mock.calls.filter((call) => call[0] === 'process_meta_inbound_message');
+    expect(inbound).toHaveLength(2);
+    expect(inbound[0][1].p_contact_name).toBe('Usuario Um');
+    expect(inbound[1][1].p_contact_name).toBe('Usuario Dois');
+    expect(mockSvc.rpc.mock.calls.filter((call) => call[0] === 'cancel_meta_scheduled_on_reply')).toHaveLength(2);
   });
 
   // ---------------------------------------------------------------------------
@@ -1742,7 +1743,7 @@ describe('POST — inbound DOCUMENT (INBOUND-DOC-C2)', () => {
     expect(processorArgs.token).toBe(FAKE_PLAIN_TOKEN);             // token plain
 
     // RPC chamado com message_type='document' e asset correto
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(3);
+    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
     const rpcArgs = mockSvc.rpc.mock.calls[0];
     expect(rpcArgs[0]).toBe('process_meta_inbound_media_message');
     expect(rpcArgs[1]).toMatchObject({
@@ -1974,7 +1975,7 @@ describe('POST — inbound DOCUMENT (INBOUND-DOC-C2)', () => {
     await handler(req, res);
 
     expect(res._status).toBe(200);
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(3);
+    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
     expect(mockSvc.rpc.mock.calls[0][1].p_media_asset_id).toBe(FAKE_ASSET_ID);
   });
 
@@ -2247,7 +2248,7 @@ describe('POST — inbound IMAGE', () => {
     expect(processorArgs.hintFilename).toBeUndefined();
     expect(processorArgs.token).toBe(FAKE_PLAIN_TOKEN);
 
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(3);
+    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
     const [rpcName, rpcArgs] = mockSvc.rpc.mock.calls[0];
     expect(rpcName).toBe('process_meta_inbound_media_message');
     expect(rpcArgs).toMatchObject({
@@ -2372,7 +2373,7 @@ describe('POST — inbound VIDEO', () => {
     expect(processorArgs.hintFilename).toBeUndefined();
     expect(processorArgs.token).toBe(FAKE_PLAIN_TOKEN);
 
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(3);
+    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
     const [rpcName, rpcArgs] = mockSvc.rpc.mock.calls[0];
     expect(rpcName).toBe('process_meta_inbound_media_message');
     expect(rpcArgs).toMatchObject({
@@ -2509,7 +2510,7 @@ describe('POST — inbound AUDIO (MVP5.B3.2.B)', () => {
     expect(processorArgs.token).toBe(FAKE_PLAIN_TOKEN);
     expect(processorArgs).not.toHaveProperty('voice');
 
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(3);
+    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
     const [rpcName, rpcArgs] = mockSvc.rpc.mock.calls[0];
     expect(rpcName).toBe('process_meta_inbound_media_message');
     expect(rpcArgs).toMatchObject({
@@ -2815,7 +2816,7 @@ describe('POST — inbound BUTTON / QUICK_REPLY (MVP4C.12)', () => {
 
     expect(res._status).toBe(200);
     expect(res._body).toEqual({ received: true });
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(3);
+    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
     expect(mockSvc.rpc).toHaveBeenCalledWith(
       'process_meta_inbound_message',
       expectedTextRpcArgs(),
@@ -2964,15 +2965,16 @@ describe('POST — inbound BUTTON / QUICK_REPLY (MVP4C.12)', () => {
     await handler(makePostReq(), res);
 
     expect(res._status).toBe(200);
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
-    expect(mockSvc.rpc.mock.calls[0]).toEqual([
+    const inbound = mockSvc.rpc.mock.calls.filter((call) => call[0] === 'process_meta_inbound_message');
+    expect(inbound[0]).toEqual([
       'process_meta_inbound_message',
       expectedTextRpcArgs({ body: FAKE_BUTTON_TEXT, wamid: 'wamid.INBOUND_FAKE_BTN_MIX' }),
     ]);
-    expect(mockSvc.rpc.mock.calls[1]).toEqual([
+    expect(inbound[1]).toEqual([
       'process_meta_inbound_message',
       expectedTextRpcArgs({ body: 'Opção A', wamid: 'wamid.INBOUND_FAKE_INT_MIX' }),
     ]);
+    expect(mockSvc.rpc.mock.calls.filter((call) => call[0] === 'cancel_meta_scheduled_on_reply')).toHaveLength(2);
   });
 
   it('BTN-10: sticker continua skipped; document intacto', async () => {
@@ -3055,7 +3057,7 @@ describe('POST — inbound INTERACTIVE (MVP5.B3.1)', () => {
 
     expect(res._status).toBe(200);
     expect(res._body).toEqual({ received: true });
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(3);
+    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
     expect(mockSvc.rpc).toHaveBeenCalledWith(
       'process_meta_inbound_message',
       expectedTextRpcArgs({ body: FAKE_INTERACTIVE_BUTTON_TITLE }),
@@ -3078,7 +3080,7 @@ describe('POST — inbound INTERACTIVE (MVP5.B3.1)', () => {
     await handler(makePostReq(), res);
 
     expect(res._status).toBe(200);
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(3);
+    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
     expect(mockSvc.rpc).toHaveBeenCalledWith(
       'process_meta_inbound_message',
       expectedTextRpcArgs({ body: FAKE_INTERACTIVE_LIST_TITLE }),
@@ -3098,7 +3100,7 @@ describe('POST — inbound INTERACTIVE (MVP5.B3.1)', () => {
     await handler(makePostReq(), res);
 
     expect(res._status).toBe(200);
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(3);
+    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
     expect(mockSvc.rpc.mock.calls[0][1].p_body).toBe('Confirmar pedido');
   });
 
@@ -3165,7 +3167,7 @@ describe('POST — inbound INTERACTIVE (MVP5.B3.1)', () => {
     await handler(makePostReq(), exactRes);
 
     expect(exactRes._status).toBe(200);
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(3);
+    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
     expect(mockSvc.rpc.mock.calls[0][1].p_body).toBe(exact);
     expect(mockSvc.rpc.mock.calls[0][1].p_body).toHaveLength(MAX_INBOUND_TEXT_BODY_LENGTH);
   });
@@ -3248,7 +3250,7 @@ describe('POST — inbound INTERACTIVE (MVP5.B3.1)', () => {
 
     expect(res._status).toBe(200);
     expect(res._body).toEqual({ received: true });
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(3);
+    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
     expect(mockSvc.rpc.mock.calls[0][1].p_meta_message_id).toBe(FAKE_INBOUND_WAMID);
   });
 
@@ -4267,7 +4269,7 @@ describe('POST /api/whatsapp/meta/webhook — continuidade do lote inbound', () 
 
   it('C: falha intermediária ainda processa a mensagem seguinte', async () => {
     mockSvc.from.mockReturnValueOnce(makeInstChain(FAKE_INSTANCE));
-    mockSvc.rpc.mockResolvedValueOnce(rpcOk()).mockResolvedValueOnce(rpcFail()).mockResolvedValueOnce(rpcOk());
+    mockSvc.rpc.mockResolvedValueOnce(rpcOk()).mockResolvedValueOnce(rpcOk()).mockResolvedValueOnce(rpcFail()).mockResolvedValueOnce(rpcOk());
     const res = makeRes();
     await handler(postEntries([{
       changes: [{ field: 'messages', value: valueWith([text('wamid.a'), text('wamid.b'), text('wamid.c')]) }],
@@ -4278,7 +4280,7 @@ describe('POST /api/whatsapp/meta/webhook — continuidade do lote inbound', () 
 
   it('D: falha na última mensagem responde 500 depois de persistir as anteriores', async () => {
     mockSvc.from.mockReturnValueOnce(makeInstChain(FAKE_INSTANCE));
-    mockSvc.rpc.mockResolvedValueOnce(rpcOk()).mockResolvedValueOnce(rpcFail());
+    mockSvc.rpc.mockResolvedValueOnce(rpcOk()).mockResolvedValueOnce(rpcOk()).mockResolvedValueOnce(rpcFail());
     const res = makeRes();
     await handler(postEntries([{
       changes: [{ field: 'messages', value: valueWith([text('wamid.a'), text('wamid.b')]) }],
@@ -4369,7 +4371,7 @@ describe('POST /api/whatsapp/meta/webhook — continuidade do lote inbound', () 
     }]), res);
     expect(res._status).toBe(500);
     expect(mockDownloadAndStoreInboundMedia).not.toHaveBeenCalled();
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(3);
+    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
     expect(mockSvc.rpc.mock.calls[0][1].p_meta_message_id).toBe('wamid.text');
   });
 
@@ -4840,7 +4842,7 @@ describe('POST /api/whatsapp/meta/webhook — continuidade do lote de status', (
     }]), res);
 
     expect(res._status).toBe(500);
-    expect(mockSvc.rpc).toHaveBeenCalledTimes(3);
+    expect(mockSvc.rpc).toHaveBeenCalledTimes(4);
     expect(mockSvc.rpc.mock.calls[0][0]).toBe('process_meta_inbound_message');
     expect(mockSvc.rpc.mock.calls[0][1].p_meta_message_id).toBe('wamid.text');
     expect(mockSvc.rpc.mock.calls[0][1].p_company_id).toBe(FAKE_COMPANY_ID);
