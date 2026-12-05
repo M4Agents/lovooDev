@@ -76,7 +76,7 @@ import * as customerServiceWindow from '../../../lib/meta-whatsapp/customerServi
 
 // UUID v4 básico — mesma regex de validateMetaCaller.js.
 // Rejeita inputs obviamente inválidos antes de qualquer query no banco.
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const CONVERSATION_FIELDS = 'id, wa_id, company_id, instance_id, assigned_to';
 
@@ -89,20 +89,20 @@ function visibilityFailure(scope) {
   };
 }
 
-function normalizeWaId(waId) {
+export function normalizeWaId(waId) {
   const raw = waId ?? '';
   const normalized = raw.startsWith('+') ? raw.slice(1) : raw;
   if (!/^[0-9]+$/.test(normalized) || normalized.length === 0) return null;
   return normalized;
 }
 
-async function resolveSendScope(svc, auth) {
+export async function resolveSendScope(svc, auth) {
   const scope = await resolveMetaConversationVisibility(svc, auth);
   if (!scope.ok) return visibilityFailure(scope);
   return { ok: true, scope };
 }
 
-async function loadAuthorizedConversation(svc, auth, scope, conversationId, instanceId) {
+export async function loadAuthorizedConversation(svc, auth, scope, conversationId, instanceId) {
   const instanceFilter = UUID_RE.test(instanceId) ? instanceId : null;
   const filtered = applyMetaConversationFilters(
     svc.from('meta_conversations').select(CONVERSATION_FIELDS),
@@ -124,7 +124,7 @@ async function loadAuthorizedConversation(svc, auth, scope, conversationId, inst
   return { ok: true, conversation: data };
 }
 
-async function revalidateAuthorizedConversation(req, svc, companyId, conversationId, instanceId) {
+export async function revalidateAuthorizedConversation(req, svc, companyId, conversationId, instanceId) {
   const auth = await validateMetaCaller(req, svc, companyId, { roles: META_SEND_ROLES });
   if (!auth.ok) return { ok: false, status: auth.status, error: auth.error };
   const scope = await resolveSendScope(svc, auth);
@@ -371,6 +371,26 @@ export default async function handler(req, res) {
   // phone_number_id vem EXCLUSIVAMENTE de instance.phone_number_id (banco).
   // access_token é plainToken (decriptado) — nunca do body.
   // toNormalized derivado de conversation.wa_id (banco) — nunca do body.
+  let replyToWamid = null;
+  const replyToId = message?.context?.message_id;
+  if (replyToId != null) {
+    if (typeof replyToId !== 'string' || !UUID_RE.test(replyToId)) {
+      return res.status(400).json({ error: 'invalid_request' });
+    }
+    const { data: quoted, error: quoteErr } = await svc
+      .from('meta_messages')
+      .select('meta_message_id')
+      .eq('id', replyToId)
+      .eq('company_id', auth.companyId)
+      .eq('instance_id', instance.id)
+      .eq('conversation_id', conversation.id)
+      .maybeSingle();
+    if (quoteErr || typeof quoted?.meta_message_id !== 'string' || quoted.meta_message_id.length === 0) {
+      return res.status(400).json({ error: 'invalid_request' });
+    }
+    replyToWamid = quoted.meta_message_id;
+  }
+
   let result;
   try {
     result = await sendTextMessage(
@@ -378,6 +398,7 @@ export default async function handler(req, res) {
       instance.phone_number_id,
       toNormalized,
       message.text.body,
+      ...(replyToWamid ? [replyToWamid] : []),
     );
   } catch (err) {
     const code = err?.code;
@@ -463,6 +484,7 @@ export default async function handler(req, res) {
       message_type:      'text',
       body:              bodyTrimmed,
       provider_timestamp: providerTimestamp,
+      ...(replyToWamid ? { reply_to_wamid: replyToWamid } : {}),
     });
 
   if (insertChatErr) {

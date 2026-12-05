@@ -64,6 +64,7 @@ import {
   resolveCustomerServiceWindow,
 } from '../../../../lib/meta-whatsapp/customerServiceWindow.js';
 import { sanitizeTemplateButtonsSnapshot }    from '../../../../lib/meta-whatsapp/templateButtonsSnapshot.js';
+import { presentMetaThread }                   from '../../../../lib/meta-whatsapp/metaReplyReaction.js';
 import {
   SIGNED_URL_TTL_SECONDS,
   signMetaInboundAudioGetUrl,
@@ -111,6 +112,7 @@ const MSG_FIELDS = [
   'media_asset_id',       // MVP4B.6C — interno; removido do DTO antes de retornar
   'template_buttons',     // MVP4C.4B — sanitizado no DTO; nunca JSONB cru
   'meta_message_id',      // MVP5.B1.1 — interno; correlaciona tracking; nunca no DTO
+  'reply_to_wamid',       // interno; o DTO só recebe a citação da mesma conversa
 ].join(', ');
 
 // Statuses públicos de entrega. Qualquer outro valor do tracking → null.
@@ -612,8 +614,52 @@ export default async function handler(req, res) {
     }
   }
 
+  const pageWamids = [...new Set(rawMessages.flatMap((row) => (
+    typeof row.meta_message_id === 'string' && row.meta_message_id.length > 0
+      ? [row.meta_message_id]
+      : []
+  )))];
+  const replyWamids = [...new Set(rawMessages.flatMap((row) => (
+    typeof row.reply_to_wamid === 'string' && row.reply_to_wamid.length > 0
+      ? [row.reply_to_wamid]
+      : []
+  )))];
+
+  let quoteRows = [];
+  if (replyWamids.length > 0) {
+    const { data: quotes, error: quoteErr } = await svc
+      .from('meta_messages')
+      .select('id, meta_message_id, body, direction, message_type, company_id, instance_id, conversation_id')
+      .eq('company_id', auth.companyId)
+      .eq('instance_id', conversation.instance_id)
+      .eq('conversation_id', conversation.id)
+      .in('meta_message_id', replyWamids);
+    if (quoteErr) return res.status(500).json({ error: 'internal_error' });
+    quoteRows = quotes ?? [];
+  }
+
+  let reactionRows = [];
+  if (pageWamids.length > 0) {
+    const { data: reactions, error: reactionErr } = await svc
+      .from('meta_message_reactions')
+      .select('target_wamid, actor, emoji, company_id, instance_id, conversation_id')
+      .eq('company_id', auth.companyId)
+      .eq('instance_id', conversation.instance_id)
+      .eq('conversation_id', conversation.id)
+      .in('target_wamid', pageWamids)
+      .not('emoji', 'is', null);
+    if (reactionErr) return res.status(500).json({ error: 'internal_error' });
+    reactionRows = reactions ?? [];
+  }
+
+  const presented = presentMetaThread(rawMessages, quoteRows, reactionRows, {
+    companyId: auth.companyId,
+    instanceId: conversation.instance_id,
+    conversationId: conversation.id,
+  });
+
   // Enriquecer DTO: media + delivery_status; remover campos internos.
-  const messages = rawMessages.map(({ media_asset_id, template_buttons, meta_message_id, ...msg }) => {
+  const messages = rawMessages.map(({ media_asset_id, template_buttons, meta_message_id, reply_to_wamid: _replyToWamid, ...msg }, index) => {
     let media = null;
     if (media_asset_id) {
       const asset = assetMap.get(media_asset_id);
@@ -641,6 +687,7 @@ export default async function handler(req, res) {
       media,
       template_buttons: sanitizeTemplateButtonsSnapshot(template_buttons),
       delivery_status:  deliveryStatus,
+      ...presented[index],
     };
   });
 

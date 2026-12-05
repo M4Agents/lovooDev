@@ -177,6 +177,8 @@ describe('historySourceLabel', () => {
     expect(canQuoteOnDestination(same, other)).toBe(false)
     expect(canQuoteOnDestination(meta, same)).toBe(false)
     expect(canQuoteOnDestination(same, meta)).toBe(false)
+    expect(canQuoteOnDestination(meta, meta)).toBe(true)
+    expect(canQuoteOnDestination(meta, { provider: 'meta', conversationId: 'meta-b' })).toBe(false)
     expect(replyMessageIdForSend({ id: 'm1', conversation_id: 'uaz' }, 'uaz')).toBe('m1')
     expect(replyMessageIdForSend({ id: 'meta-1', conversation_id: 'meta' }, 'uaz')).toBeUndefined()
     expect(replyMessageIdForSend({ id: 'm2', conversation_id: 'uaz-b' }, 'uaz')).toBeUndefined()

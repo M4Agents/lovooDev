@@ -592,6 +592,7 @@ export const metaWhatsAppApi = {
     instanceId:     string,
     conversationId: string,
     body:           string,
+    replyToMessageId?: string,
   ): Promise<MetaSendMessageResponse> {
     // Validação defensiva — rejeitar localmente sem request ao backend.
     // Segurança real (RBAC, tenant, conversa) continua sendo responsabilidade backend.
@@ -613,6 +614,7 @@ export const metaWhatsAppApi = {
         message: {
           type: 'text',
           text: { body },
+          ...(replyToMessageId ? { context: { message_id: replyToMessageId } } : {}),
         },
       }),
     })
@@ -630,6 +632,32 @@ export const metaWhatsAppApi = {
     }
 
     return { ok: true, message_id: data.message_id }
+  },
+
+  async reactToMessage(
+    companyId: string,
+    instanceId: string,
+    conversationId: string,
+    messageId: string,
+    emoji: string | null,
+  ): Promise<void> {
+    if (!companyId || !instanceId || !conversationId || !messageId) {
+      throw new Error('invalid_request')
+    }
+    const headers = await getAuthHeaders()
+    const res = await fetch('/api/whatsapp/meta/messages/react', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        company_id: companyId,
+        instance_id: instanceId,
+        conversation_id: conversationId,
+        message_id: messageId,
+        emoji,
+      }),
+    })
+    const data = await res.json().catch(() => ({} as { error?: string }))
+    if (!res.ok) throw new Error(data.error ?? 'Erro ao reagir')
   },
 
   // ===========================================================================

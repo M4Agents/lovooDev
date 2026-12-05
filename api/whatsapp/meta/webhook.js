@@ -61,6 +61,7 @@ import {
   getMetaWebhookConfig,
 }                                      from '../../lib/meta-whatsapp/config.js';
 import { decryptMetaToken }            from '../../lib/meta-whatsapp/tokenCrypto.js';
+import { inboundReaction, quotedWamid } from '../../lib/meta-whatsapp/metaReplyReaction.js';
 import { downloadAndStoreInboundMedia } from '../../lib/meta-whatsapp/inboundMediaProcessor.js';
 import { MEDIA_SIZE_LIMITS }           from '../../lib/meta-whatsapp/mediaConstants.js';
 import {
@@ -476,6 +477,18 @@ async function handlePost(req, res) {
           });
           if (audTransient) hasTransientFailure = true;
 
+        } else if (message.type === 'reaction') {
+          const reaction = inboundReaction(message);
+          if (!reaction) {
+            console.log('[meta/webhook] event_type=inbound_reaction outcome=invalid_target');
+            continue;
+          }
+          rememberInstance(instance);
+          const reactionTransient = await persistInboundReaction(
+            svc, instance, message, reaction, providerTimestamp,
+          );
+          if (reactionTransient) hasTransientFailure = true;
+
         } else {
           // ── B.5.5 Tipos não suportados (sticker, location, etc.) ────
           console.log('[meta/webhook] event_type=inbound_message type_skipped=%s', message.type ?? 'unknown');
@@ -547,6 +560,7 @@ async function persistInboundTextLikeMessage(svc, instance, message, body, conta
   if (created || (rpcData?.created === false && metaDedupRecoveryEnabled())) {
     await dispatchMetaLeadTrigger(svc, instance, message, body, rpcData?.conversation_id ?? null);
   }
+  await persistReplyPointer(svc, instance, message);
   return false;
 }
 
@@ -762,6 +776,56 @@ async function processInboundMediaMessage({
     await dispatchMetaLeadTrigger(
       svc, instance, message, null, mediaRpcData?.conversation_id ?? null,
     );
+  }
+  await persistReplyPointer(svc, instance, message);
+  return false;
+}
+
+async function persistReplyPointer(svc, instance, message) {
+  const quoted = quotedWamid(message);
+  if (!quoted) return;
+  const { error } = await svc
+    .from('meta_messages')
+    .update({ reply_to_wamid: quoted })
+    .eq('company_id', instance.company_id)
+    .eq('instance_id', instance.id)
+    .eq('meta_message_id', message.id)
+    .is('reply_to_wamid', null);
+  if (error) {
+    console.error('[meta/webhook] event_type=inbound_reply outcome=persist_failed');
+  }
+}
+
+async function persistInboundReaction(svc, instance, message, reaction, providerTimestamp) {
+  const { data: conversation, error: convErr } = await svc
+    .from('meta_conversations')
+    .select('id')
+    .eq('company_id', instance.company_id)
+    .eq('instance_id', instance.id)
+    .eq('wa_id', message.from)
+    .maybeSingle();
+  if (convErr) {
+    console.error('[meta/webhook] event_type=inbound_reaction outcome=conversation_lookup_failed');
+    return true;
+  }
+  if (!conversation?.id) {
+    console.log('[meta/webhook] event_type=inbound_reaction outcome=conversation_missing');
+    return false;
+  }
+
+  const { error } = await svc.rpc('apply_meta_message_reaction', {
+    p_company_id: instance.company_id,
+    p_instance_id: instance.id,
+    p_conversation_id: conversation.id,
+    p_target_wamid: reaction.targetWamid,
+    p_actor: 'customer',
+    p_emoji: reaction.emoji,
+    p_event_at: providerTimestamp ?? new Date().toISOString(),
+    p_source_wamid: message.id,
+  });
+  if (error) {
+    console.error('[meta/webhook] event_type=inbound_reaction outcome=persist_failed');
+    return true;
   }
   return false;
 }

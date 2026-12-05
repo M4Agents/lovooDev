@@ -2063,6 +2063,32 @@ describe('POST — inbound DOCUMENT (INBOUND-DOC-C2)', () => {
     expect(mockSvc.rpc).not.toHaveBeenCalled();
   });
 
+  it('W-REACT-01 | reação inbound persiste e não dispara automação', async () => {
+    const reactionMsg = {
+      id: 'wamid.react.1',
+      from: FAKE_WA_ID,
+      type: 'reaction',
+      timestamp: FAKE_TIMESTAMP,
+      reaction: { message_id: 'wamid.alvo', emoji: '👍' },
+    };
+    const payload = makeInboundPayload({ messages: [reactionMsg] });
+    mockReadRawBody.mockResolvedValue(Buffer.from(JSON.stringify(payload)));
+    mockSvc.from
+      .mockReturnValueOnce(makeInstChain(FAKE_INSTANCE))
+      .mockReturnValueOnce(makeDedupeChain({ id: 'conv-react-1' }));
+
+    const req = makePostReq();
+    const res = makeRes();
+    await handler(req, res);
+
+    expect(res._status).toBe(200);
+    const rpcNames = mockSvc.rpc.mock.calls.map((call) => call[0]);
+    expect(rpcNames).toContain('apply_meta_message_reaction');
+    expect(rpcNames).not.toContain('process_meta_inbound_message');
+    expect(rpcNames).not.toContain('process_meta_inbound_media_message');
+    expect(mockDispatchMessageReceivedTrigger).not.toHaveBeenCalled();
+  });
+
   // R-SCHEMA-01 — Regressão: instance lookup SELECT não contém access_token_enc ——
   // Se alguém adicionar access_token_enc ao SELECT de meta_whatsapp_instances,
   // este teste falha imediatamente (schema drift detection).

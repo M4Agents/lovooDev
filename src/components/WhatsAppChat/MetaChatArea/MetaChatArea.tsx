@@ -65,6 +65,7 @@ import type {
   MetaWhatsAppTemplate,
   MetaTemplateParameterValues,
 } from '../../../types/meta-whatsapp'
+import type { ChatMessage } from '../../../types/whatsapp-chat'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -223,6 +224,8 @@ export interface MetaChatAreaProps {
   conversation:   MetaChatConversation | undefined
   composerOnly?:  boolean
   dropBridgeRef?: MutableRefObject<ChatDropBridge | null>
+  replyQuote?: ChatMessage | null
+  onReplyQuoteChange?: (message: ChatMessage | null) => void
   onOutboundSent?: () => void
 }
 
@@ -580,6 +583,8 @@ export function MetaChatArea({
   conversation,
   composerOnly = false,
   dropBridgeRef,
+  replyQuote = null,
+  onReplyQuoteChange,
   onOutboundSent,
 }: MetaChatAreaProps) {
   const localDropRef = useRef<ChatDropBridge | null>(null)
@@ -645,12 +650,13 @@ export function MetaChatArea({
   useEffect(() => {
     draftRef.current = ''
     setText('')
+    onReplyQuoteChange?.(null)
     setSendError(null)
     setIsPickerOpen(false)
     setEmojiOpen(false)
     setNowMs(Date.now())
     sendGenRef.current += 1
-  }, [conversationId])
+  }, [conversationId, onReplyQuoteChange])
 
   useEffect(() => {
     if (serviceWindow.state !== 'open' || !serviceWindow.expiresAt) return
@@ -668,8 +674,10 @@ export function MetaChatArea({
     const genAtSend = sendGenRef.current
     const targetConversationId = conversationId
     const targetInstanceId = conversation.instance_id
+    const quote = replyQuote?.conversation_id === targetConversationId ? replyQuote : null
     draftRef.current = ''
     setText('')
+    onReplyQuoteChange?.(null)
     if (textareaRef.current) textareaRef.current.style.height = '40px'
     setSendError(null)
     const item = beginMetaOptimistic({
@@ -678,6 +686,10 @@ export function MetaChatArea({
       instanceId: targetInstanceId,
       kind: 'text',
       content: textToSend.trim(),
+      replyToMessageId: quote?.id ?? null,
+      replyToContent: quote?.content ?? null,
+      replyToDirection: quote?.direction ?? null,
+      replyToType: quote?.message_type ?? null,
     })
 
     void enqueueMetaSend(companyId, targetConversationId, targetInstanceId, async () => {
@@ -687,6 +699,7 @@ export function MetaChatArea({
           targetInstanceId,
           targetConversationId,
           textToSend,
+          quote?.id,
         )
         settleMetaOptimistic(item.localId, { ok: true, wamid: result.message_id })
         if (!mountedRef.current || sendGenRef.current !== genAtSend) return
@@ -697,7 +710,7 @@ export function MetaChatArea({
         settleMetaOptimistic(item.localId, { ok: false, phase: outcome.phase, notice: outcome.notice })
       }
     })
-  }, [companyId, conversation, conversationId, onOutboundSent, refresh, sessionOpen])
+  }, [companyId, conversation, conversationId, onOutboundSent, onReplyQuoteChange, refresh, replyQuote, sessionOpen])
 
   // ── handleSendTemplate (MVP4A + MVP4B + MVP4B.4D.2C) ─────────────────────
   // Reutiliza os mesmos guards anti-stale do handleSend (sendingRef, sendGenRef, mountedRef).
@@ -856,6 +869,32 @@ export function MetaChatArea({
           messages.map(msg => <MetaMessageBubble key={msg.id} message={msg} />)
         )}
       </div>
+
+      {replyQuote && (
+        <div className="border-t border-gray-200 bg-gray-50 px-4 py-2 flex items-center gap-3">
+          <div className="flex-1 min-w-0 border-l-4 border-green-500 pl-3">
+            <p className="text-xs font-semibold text-green-700 mb-0.5">
+              {replyQuote.direction === 'outbound' ? 'Você' : 'Contato'}
+            </p>
+            <p className="text-xs text-gray-600 truncate">
+              {replyQuote.reply_unavailable
+                ? 'Mensagem indisponível'
+                : (replyQuote.content || (replyQuote.message_type !== 'text' ? `[${replyQuote.message_type}]` : ''))}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onReplyQuoteChange?.(null)}
+            className="flex-shrink-0 p-1 text-gray-400 hover:text-gray-600 rounded transition-colors"
+            title="Cancelar resposta"
+            aria-label="Cancelar resposta"
+          >
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      )}
 
       {/* Composer — MVP3D + MVP4A */}
       <div className="flex-shrink-0 border-t border-gray-200 bg-white p-4">

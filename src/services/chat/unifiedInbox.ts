@@ -108,9 +108,9 @@ export function canQuoteOnDestination(
   message: { provider: InboxProvider; conversationId: string },
   target: { provider: InboxProvider; conversationId: string },
 ): boolean {
-  return message.provider === 'uazapi'
-    && target.provider === 'uazapi'
-    && message.conversationId === target.conversationId
+  if (message.conversationId !== target.conversationId) return false
+  if (message.provider === 'uazapi' && target.provider === 'uazapi') return true
+  return message.provider === 'meta' && target.provider === 'meta'
 }
 
 export function replyMessageIdForSend(
