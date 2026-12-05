@@ -2072,17 +2072,26 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const reactionPickerRef = React.useRef<HTMLDivElement>(null)
   const READ_MORE_THRESHOLD = 600
 
-  // Fechar picker ao clicar fora
+  const metaPickerOpen = showReactionPicker && message.reaction_target === true
+
+  // Fechar picker ao clicar fora. Esc fecha o seletor Meta.
   React.useEffect(() => {
     if (!showReactionPicker) return
-    const handler = (e: MouseEvent) => {
+    const onPointerDown = (e: MouseEvent) => {
       if (reactionPickerRef.current && !reactionPickerRef.current.contains(e.target as Node)) {
         setShowReactionPicker(false)
       }
     }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [showReactionPicker])
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (message.reaction_target === true && e.key === 'Escape') setShowReactionPicker(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [showReactionPicker, message.reaction_target])
 
   const isReacting = reactingMessageId === message.id
   const { t } = useTranslation('chat')
@@ -2185,8 +2194,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         )}
 
         {/* Botões de ação para mensagens inbound — responder + reagir */}
-        {!isOwn && hovered && (onReply || onReact) && (
-          <div className="flex justify-end mb-0.5 gap-1 opacity-0 group-hover:opacity-100 transition-opacity relative">
+        {!isOwn && (hovered || metaPickerOpen) && (onReply || onReact) && (
+          <div className={`flex justify-end mb-0.5 gap-1 transition-opacity relative ${
+            metaPickerOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+          }`}>
             {onReply && (
               <button
                 type="button"
@@ -2217,6 +2228,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 </button>
                 {showReactionPicker && (
                   <div className="absolute bottom-full right-0 mb-1 z-50 bg-white border border-gray-200 rounded-xl shadow-lg p-2 flex gap-1">
+                    {message.reaction_target === true && (
+                      <span className="absolute inset-x-0 top-full h-2" aria-hidden="true" />
+                    )}
                     {['👍','❤️','😂','😮','😢','🙏'].map(e => (
                       <button
                         key={e}
