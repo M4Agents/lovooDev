@@ -46,7 +46,7 @@ export function UnifiedHistory({
   group: UnifiedGroup
   instanceLabels?: Record<string, string>
   sendTarget?: SendDestination | null
-  onQuote?: (message: ChatMessage) => void
+  onQuote?: (message: ChatMessage, provider: 'uazapi' | 'meta') => void
   reloadToken?: number
 }) {
   const [loaded, setLoaded] = useState<UnifiedHistoryMessage[]>([])
@@ -162,6 +162,19 @@ export function UnifiedHistory({
         if (row && conversation.provider === 'meta') claimMetaRealtime(realtimeClaim(row, companyId, conversation.id))
         schedule(conversation)
       })
+      if (conversation.provider === 'meta') {
+        channel.on('postgres_changes', {
+          event: '*',
+          schema: 'public',
+          table: 'meta_message_reactions',
+          filter: `conversation_id=eq.${conversation.id}`,
+        }, (payload: unknown) => {
+          const row = payload && typeof payload === 'object' ? (payload as { new?: Record<string, unknown> }).new : null
+          if (row && typeof row.company_id === 'string' && row.company_id !== companyId) return
+          if (row && typeof row.conversation_id === 'string' && row.conversation_id !== conversation.id) return
+          schedule(conversation)
+        })
+      }
     }
     channel.subscribe((status: string) => {
       if (status === 'SUBSCRIBED') {
@@ -250,7 +263,7 @@ export function UnifiedHistory({
   const hasMore = loaded.length > shown || Object.values(exhausted).some((done) => !done)
 
   const reactTo = async (message: UnifiedHistoryMessage, messageId: string, emoji: string | null) => {
-    if (message.provider !== 'uazapi' || reactingMessageId === messageId) return
+    if ((message.provider !== 'uazapi' && message.provider !== 'meta') || reactingMessageId === messageId) return
     setReactingMessageId(messageId)
     let previous: UnifiedHistoryMessage[] | null = null
     setLoaded((current) => {
@@ -260,7 +273,11 @@ export function UnifiedHistory({
         : item)
     })
     try {
-      await chatApi.reactToMessage(messageId, message.conversationId, companyId, emoji)
+      if (message.provider === 'meta') {
+        await metaWhatsAppApi.reactToMessage(companyId, message.instanceId, message.conversationId, messageId, emoji)
+      } else {
+        await chatApi.reactToMessage(messageId, message.conversationId, companyId, emoji)
+      }
     } catch {
       if (previous) setLoaded(previous)
     } finally {
@@ -361,8 +378,10 @@ export function UnifiedHistory({
                   next.delete(messageId)
                   return next
                 })}
-                onReply={quoteAllowed && onQuote ? () => onQuote(chat) : undefined}
-                onReact={message.provider === 'uazapi' ? (messageId, emoji) => { void reactTo(message, messageId, emoji) } : undefined}
+                onReply={quoteAllowed && onQuote ? () => onQuote(chat, message.provider === 'meta' ? 'meta' : 'uazapi') : undefined}
+                onReact={message.provider === 'uazapi' || chat.reaction_target
+                  ? (messageId, emoji) => { void reactTo(message, messageId, emoji) }
+                  : undefined}
                 reactingMessageId={reactingMessageId}
               />
               {optimistic?.notice && (
@@ -451,6 +470,10 @@ function optimisticHistoryMessage(item: MetaOptimisticItem): UnifiedHistoryMessa
       timestamp: stamp,
       created_at: stamp,
       updated_at: stamp,
+      reply_to_message_id: item.replyToMessageId || undefined,
+      reply_to_content: item.replyToContent || undefined,
+      reply_to_direction: item.replyToDirection || undefined,
+      reply_to_message_type: item.replyToType || undefined,
     },
   }
 }
@@ -601,10 +624,10 @@ export function UnifiedChatPane({
   leadPhoto?: string | null
 }) {
   const [historyReload, setHistoryReload] = useState(0)
-  const [replyQuote, setReplyQuote] = useState<ChatMessage | null>(null)
+  const [replyQuote, setReplyQuote] = useState<{ message: ChatMessage; provider: 'uazapi' | 'meta' } | null>(null)
   const [sharedConversation, setSharedConversation] = useState<ChatConversation | null>(null)
   const quoted = replyQuote && canQuoteOnDestination(
-    { provider: 'uazapi', conversationId: replyQuote.conversation_id },
+    { provider: replyQuote.provider, conversationId: replyQuote.message.conversation_id },
     sendTarget,
   ) ? replyQuote : null
   useEffect(() => {
@@ -666,7 +689,7 @@ export function UnifiedChatPane({
           group={group}
           instanceLabels={instanceLabels}
           sendTarget={sendTarget}
-          onQuote={setReplyQuote}
+          onQuote={(message, provider) => setReplyQuote({ message, provider })}
           reloadToken={historyReload}
         />
       </div>
@@ -677,6 +700,8 @@ export function UnifiedChatPane({
           conversationId={sendTarget.conversationId}
           conversation={metaConversation}
           dropBridgeRef={dropBridgeRef}
+          replyQuote={quoted?.provider === 'meta' ? quoted.message : null}
+          onReplyQuoteChange={(message) => setReplyQuote(message ? { message, provider: 'meta' } : null)}
           onOutboundSent={() => setHistoryReload((token) => token + 1)}
         />
       ) : (
@@ -685,8 +710,8 @@ export function UnifiedChatPane({
           conversationId={sendTarget.conversationId}
           companyId={companyId}
           userId={userId}
-          replyQuote={quoted}
-          onReplyQuoteChange={setReplyQuote}
+          replyQuote={quoted?.provider === 'uazapi' ? quoted.message : null}
+          onReplyQuoteChange={(message) => setReplyQuote(message ? { message, provider: 'uazapi' } : null)}
           knownConversation={sharedConversation?.id === sendTarget.conversationId ? sharedConversation : null}
           dropBridgeRef={dropBridgeRef}
         />
@@ -780,5 +805,22 @@ function metaToChatMessage(row: MetaChatMessage, companyId: string): ChatMessage
     timestamp: new Date(at),
     created_at: new Date(row.created_at),
     updated_at: new Date(row.created_at),
+    reply_to_message_id: row.reply_to?.id || (row.reply_unavailable ? row.id : undefined),
+    reply_to_content: row.reply_unavailable
+      ? 'Mensagem indisponível'
+      : (row.reply_to?.body || undefined),
+    reply_to_direction: row.reply_to?.direction,
+    reply_to_message_type: replyTypeOf(row.reply_to?.message_type),
+    reactions: row.reactions,
+    my_reaction: row.my_reaction || undefined,
+    reaction_target: row.direction === 'inbound',
+    reply_unavailable: row.reply_unavailable,
   }
+}
+
+function replyTypeOf(value: string | undefined): ChatMessage['reply_to_message_type'] | undefined {
+  if (value === 'text' || value === 'image' || value === 'document' || value === 'audio' || value === 'video') {
+    return value
+  }
+  return undefined
 }

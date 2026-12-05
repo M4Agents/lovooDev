@@ -21,6 +21,10 @@ export interface MetaOptimisticItem {
   createdAt: number
   sequence: number
   seenIds: string[]
+  replyToMessageId: string | null
+  replyToContent: string | null
+  replyToDirection: 'inbound' | 'outbound' | null
+  replyToType: ChatMessage['reply_to_message_type'] | null
 }
 
 export interface MetaHistoryClaim {
@@ -172,6 +176,10 @@ export function beginMetaOptimistic(input: {
   content: string
   previewUrl?: string | null
   filename?: string | null
+  replyToMessageId?: string | null
+  replyToContent?: string | null
+  replyToDirection?: 'inbound' | 'outbound' | null
+  replyToType?: ChatMessage['reply_to_message_type'] | null
 }): MetaOptimisticItem {
   const item: MetaOptimisticItem = {
     localId: `meta-opt-${crypto.randomUUID()}`,
@@ -190,6 +198,10 @@ export function beginMetaOptimistic(input: {
     createdAt: Date.now(),
     sequence: ++sequence,
     seenIds: [...(observed.get(scopeKey(input.companyId, input.conversationId)) ?? [])],
+    replyToMessageId: input.replyToMessageId ?? null,
+    replyToContent: input.replyToContent ?? null,
+    replyToDirection: input.replyToDirection ?? null,
+    replyToType: input.replyToType ?? null,
   }
   items.set(item.localId, item)
   emit()

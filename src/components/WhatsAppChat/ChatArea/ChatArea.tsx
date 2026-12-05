@@ -2200,7 +2200,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 </svg>
               </button>
             )}
-            {onReact && message.uazapi_message_id && (
+            {onReact && (message.uazapi_message_id || message.reaction_target) && (
               <div className="relative" ref={reactionPickerRef}>
                 <button
                   type="button"

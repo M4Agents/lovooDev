@@ -928,7 +928,7 @@ export async function createMessageTemplate(token, wabaId, payload) {
  *   send_network_error    — falha de rede não-timeout
  *   send_invalid_response — HTTP 2xx mas response sem message id válido
  */
-export async function sendTextMessage(accessToken, phoneNumberId, to, text) {
+export async function sendTextMessage(accessToken, phoneNumberId, to, text, contextMessageId) {
   // ── Validação de entrada (fail-closed antes de qualquer fetch) ────────────
   if (typeof accessToken !== 'string' || accessToken.length === 0) {
     throw makeError('send_invalid_input', 'Meta send: invalid input');
@@ -950,19 +950,33 @@ export async function sendTextMessage(accessToken, phoneNumberId, to, text) {
     throw makeError('send_invalid_input', 'Meta send: invalid input');
   }
 
+  if (
+    contextMessageId != null
+    && (typeof contextMessageId !== 'string'
+      || contextMessageId.length === 0
+      || contextMessageId.length > 256
+      || contextMessageId !== contextMessageId.trim())
+  ) {
+    throw makeError('send_invalid_input', 'Meta send: invalid input');
+  }
+
   const { graphVersion } = getMetaServerConfig();
 
   // URL construída internamente — nunca usa valor externo como base de URL
   const url = new URL(`${GRAPH_BASE_URL}/${graphVersion}/${phoneNumberId}/messages`);
 
   // Payload construído internamente — não expõe campos arbitrários ao Graph
-  const body = JSON.stringify({
+  const payload = {
     messaging_product: 'whatsapp',
     recipient_type:    'individual',
     to,
     type:              'text',
     text:              { body: text.trim() },
-  });
+  };
+  if (typeof contextMessageId === 'string') {
+    payload.context = { message_id: contextMessageId };
+  }
+  const body = JSON.stringify(payload);
 
   let res;
   try {
@@ -1009,6 +1023,91 @@ export async function sendTextMessage(accessToken, phoneNumberId, to, text) {
     throw makeError('send_invalid_response', 'Meta send invalid response');
   }
 
+  return { messageId };
+}
+
+/**
+ * Reação da empresa numa mensagem recebida.
+ * emoji vazio remove. O Graph só confirma sent; delivered e read não vêm.
+ */
+export async function sendReactionMessage(accessToken, phoneNumberId, to, targetMessageId, emoji) {
+  if (typeof accessToken !== 'string' || accessToken.length === 0) {
+    throw makeError('send_invalid_input', 'Meta send: invalid input');
+  }
+  if (typeof phoneNumberId !== 'string' || !META_ID_RE.test(phoneNumberId)) {
+    throw makeError('send_invalid_input', 'Meta send: invalid input');
+  }
+  if (typeof to !== 'string' || !TO_PHONE_RE.test(to)) {
+    throw makeError('send_invalid_input', 'Meta send: invalid input');
+  }
+  if (
+    typeof targetMessageId !== 'string'
+    || targetMessageId.length === 0
+    || targetMessageId.length > 256
+    || targetMessageId !== targetMessageId.trim()
+  ) {
+    throw makeError('send_invalid_input', 'Meta send: invalid input');
+  }
+  const stored = typeof emoji === 'string' ? emoji.trim() : '';
+  if (stored.length > 32) {
+    throw makeError('send_invalid_input', 'Meta send: invalid input');
+  }
+
+  const { graphVersion } = getMetaServerConfig();
+  const url = new URL(`${GRAPH_BASE_URL}/${graphVersion}/${phoneNumberId}/messages`);
+  const body = JSON.stringify({
+    messaging_product: 'whatsapp',
+    recipient_type:    'individual',
+    to,
+    type:              'reaction',
+    reaction: {
+      message_id: targetMessageId,
+      emoji:      stored,
+    },
+  });
+
+  let res;
+  try {
+    res = await fetchWithTimeout(url, {
+      method:  'POST',
+      headers: {
+        Authorization:  `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body,
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw makeError('send_timeout', 'Meta send request timed out');
+    }
+    throw makeError('send_network_error', 'Meta send network error');
+  }
+
+  if (!res.ok) {
+    const errObj = makeError('send_failed', 'Meta send failed');
+    errObj.graphStatus = res.status;
+    const raw = await readSendErrorBodyLimited(res, GRAPH_SEND_ERROR_BODY_MAX_BYTES);
+    if (raw != null) {
+      try {
+        attachSafeSendMetaCodes(errObj, JSON.parse(raw));
+      } catch {
+        // JSON inválido — send_failed sem metaErrorCode.
+      }
+    }
+    throw errObj;
+  }
+
+  let payload;
+  try {
+    payload = await res.json();
+  } catch {
+    throw makeError('send_invalid_response', 'Meta send invalid response');
+  }
+
+  const messageId = payload?.messages?.[0]?.id;
+  if (typeof messageId !== 'string' || messageId.length === 0) {
+    throw makeError('send_invalid_response', 'Meta send invalid response');
+  }
   return { messageId };
 }
 

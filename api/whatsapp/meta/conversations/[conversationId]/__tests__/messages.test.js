@@ -133,9 +133,15 @@ const FAKE_MSG_OLDEST = {
 };
 
 // Shape esperado no DTO final — media:null, template_buttons:null, delivery_status:null (inbound).
-const FAKE_MSG_NEWEST_DTO = { ...FAKE_MSG_NEWEST, media: null, template_buttons: null, delivery_status: null };
-const FAKE_MSG_MIDDLE_DTO = { ...FAKE_MSG_MIDDLE, media: null, template_buttons: null, delivery_status: null };
-const FAKE_MSG_OLDEST_DTO = { ...FAKE_MSG_OLDEST, media: null, template_buttons: null, delivery_status: null };
+const REPLY_DEFAULTS = {
+  reply_to: null,
+  reply_unavailable: false,
+  reactions: [],
+  my_reaction: null,
+};
+const FAKE_MSG_NEWEST_DTO = { ...FAKE_MSG_NEWEST, media: null, template_buttons: null, delivery_status: null, ...REPLY_DEFAULTS };
+const FAKE_MSG_MIDDLE_DTO = { ...FAKE_MSG_MIDDLE, media: null, template_buttons: null, delivery_status: null, ...REPLY_DEFAULTS };
+const FAKE_MSG_OLDEST_DTO = { ...FAKE_MSG_OLDEST, media: null, template_buttons: null, delivery_status: null, ...REPLY_DEFAULTS };
 const FAKE_MSGS_DESC_DTO  = [FAKE_MSG_NEWEST_DTO, FAKE_MSG_MIDDLE_DTO, FAKE_MSG_OLDEST_DTO];
 const FAKE_MSGS_ASC_DTO   = [FAKE_MSG_OLDEST_DTO, FAKE_MSG_MIDDLE_DTO, FAKE_MSG_NEWEST_DTO];
 
@@ -272,6 +278,14 @@ function installFromRouter() {
   queuedFrom.length = 0;
   mockSvc.from.mockImplementation((table) => {
     if (table === 'companies') return makeFlagChain();
+    if (table === 'meta_message_reactions') {
+      return {
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+        in: vi.fn().mockReturnThis(),
+        not: vi.fn().mockResolvedValue({ data: [], error: null }),
+      };
+    }
     return queuedFrom.shift();
   });
   mockSvc.from.mockReturnValueOnce = (value) => {
@@ -1597,11 +1611,12 @@ describe('GET messages — delivery_status (MVP5.B1.1)', () => {
     await handler(makeReq(), res);
 
     expect(res._status).toBe(200);
-    expect(mockSvc.from).toHaveBeenCalledTimes(4);
+    expect(mockSvc.from).toHaveBeenCalledTimes(5);
     expect(mockSvc.from.mock.calls.map((c) => c[0])).toEqual([
       'companies',
       'meta_conversations',
       'meta_messages',
+      'meta_message_reactions',
       'meta_messages',
     ]);
     expect(res._body.messages[0].delivery_status).toBeNull();
@@ -1693,7 +1708,7 @@ describe('GET messages — delivery_status (MVP5.B1.1)', () => {
     await handler(makeReq(), res);
 
     expect(res._status).toBe(200);
-    expect(mockSvc.from).toHaveBeenCalledTimes(5);
+    expect(mockSvc.from).toHaveBeenCalledTimes(6);
     expect(trackingChain.in).toHaveBeenCalledTimes(1);
     const ids = trackingChain.in.mock.calls[0][1];
     expect(ids).toHaveLength(2);

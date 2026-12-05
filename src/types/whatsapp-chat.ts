@@ -70,6 +70,8 @@ export interface ChatMessage {
   // Campos de reação
   reactions?: MessageReaction[]
   my_reaction?: string
+  reaction_target?: boolean
+  reply_unavailable?: boolean
 }
 
 export interface ChatContact {
