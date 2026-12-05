@@ -966,7 +966,7 @@ export async function sendTextMessage(accessToken, phoneNumberId, to, text, cont
   const url = new URL(`${GRAPH_BASE_URL}/${graphVersion}/${phoneNumberId}/messages`);
 
   // Payload construído internamente — não expõe campos arbitrários ao Graph
-  const payload = {
+  const requestBody = {
     messaging_product: 'whatsapp',
     recipient_type:    'individual',
     to,
@@ -974,9 +974,9 @@ export async function sendTextMessage(accessToken, phoneNumberId, to, text, cont
     text:              { body: text.trim() },
   };
   if (typeof contextMessageId === 'string') {
-    payload.context = { message_id: contextMessageId };
+    requestBody.context = { message_id: contextMessageId };
   }
-  const body = JSON.stringify(payload);
+  const body = JSON.stringify(requestBody);
 
   let res;
   try {
