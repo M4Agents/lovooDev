@@ -97,6 +97,28 @@ function canRestartUnstartedMeta(execution) {
  * @returns {Promise<DispatchResult>} Resultado estruturado. Nunca lança exceção para o caller.
  *   { matchedFlows, createdExecutions, existingExecutions, skippedFlows, failedFlows, errors }
  */
+async function resolveMetaConversationLead(supabase, companyId, conversationId) {
+  const { data: conversation, error: conversationErr } = await supabase
+    .from('meta_conversations')
+    .select('lead_id')
+    .eq('id', conversationId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+
+  const candidate = conversation?.lead_id
+  if (conversationErr || !candidate) return null
+
+  const { data: lead, error: leadErr } = await supabase
+    .from('leads')
+    .select('id')
+    .eq('id', Number(candidate))
+    .eq('company_id', companyId)
+    .maybeSingle()
+
+  if (leadErr || !lead?.id) return null
+  return lead.id
+}
+
 export async function dispatchMessageReceivedTrigger(
   {
     companyId,
@@ -120,7 +142,7 @@ export async function dispatchMessageReceivedTrigger(
   },
   supabaseOverride
 ) {
-  const tag = `[dispatchMessageReceivedTrigger][company:${companyId}][channel:${channel}][lead:${leadId}][conv:${conversationId}]`
+  let tag = `[dispatchMessageReceivedTrigger][company:${companyId}][channel:${channel}][lead:${leadId}][conv:${conversationId}]`
 
   if (!companyId) {
     console.warn(`${tag} companyId é obrigatório — abortando`)
@@ -128,6 +150,15 @@ export async function dispatchMessageReceivedTrigger(
   }
 
   const supabase = supabaseOverride ?? getSupabaseAdmin()
+
+  if (channel === 'meta' && !leadId && conversationId) {
+    try {
+      leadId = await resolveMetaConversationLead(supabase, companyId, conversationId)
+    } catch {
+      leadId = null
+    }
+    tag = `[dispatchMessageReceivedTrigger][company:${companyId}][channel:${channel}][lead:${leadId}][conv:${conversationId}]`
+  }
 
   // Resultado agregado — retornado ao caller (cron) para auditoria
   const dispatchResult = {
