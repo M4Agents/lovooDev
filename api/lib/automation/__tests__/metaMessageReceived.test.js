@@ -104,6 +104,31 @@ function supabaseFor(companyId) {
   }
 }
 
+function supabaseWithMetaLead({ conversationLead, ownedLead }) {
+  const base = supabaseFor(COMPANY_A)
+  return {
+    from(table) {
+      if (table === 'meta_conversations') {
+        return chain(() => ({
+          data: conversationLead ? { lead_id: conversationLead } : null,
+          error: null,
+        }))
+      }
+      if (table === 'leads') {
+        return chain((query) => {
+          const id = query.filters.find(([column]) => column === 'id')?.[1]
+          const company = query.filters.find(([column]) => column === 'company_id')?.[1]
+          const owned = ownedLead
+            && Number(id) === Number(ownedLead)
+            && company === COMPANY_A
+          return { data: owned ? { id: ownedLead } : null, error: null }
+        })
+      }
+      return base.from(table)
+    },
+  }
+}
+
 function metaEvent(overrides = {}) {
   return {
     companyId: COMPANY_A,
@@ -217,7 +242,28 @@ describe('gatilho message.received da API Oficial', () => {
     expect(processFlowAsync).toHaveBeenCalledTimes(2)
   })
 
-  it('mantém o disparo Uazapi no executor', async () => {
+  it('grava o lead da conversa Meta da mesma empresa', async () => {
+    const result = await dispatchMessageReceivedTrigger(
+      metaEvent(),
+      supabaseWithMetaLead({ conversationLead: 40861, ownedLead: 40861 }),
+    )
+
+    expect(result.createdExecutions).toBe(1)
+    expect(createExecution.mock.calls[0][1].lead_id).toBe(40861)
+    expect(createExecution.mock.calls[0][0].id).toBe(META_FLOW)
+  })
+
+  it('não usa lead de outra empresa nem inventa lead', async () => {
+    const result = await dispatchMessageReceivedTrigger(
+      metaEvent(),
+      supabaseWithMetaLead({ conversationLead: 40861, ownedLead: null }),
+    )
+
+    expect(result.createdExecutions).toBe(1)
+    expect(createExecution.mock.calls[0][1].lead_id).toBeNull()
+  })
+
+  it('mantém o lead informado pela Uazapi', async () => {
     const result = await dispatchMessageReceivedTrigger({
       companyId: COMPANY_A,
       leadId: 42,
@@ -230,6 +276,7 @@ describe('gatilho message.received da API Oficial', () => {
 
     expect(result.createdExecutions).toBe(1)
     expect(createExecution.mock.calls[0][0].id).toBe(UAZAPI_FLOW)
+    expect(createExecution.mock.calls[0][1].lead_id).toBe(42)
     expect(processFlowAsync).toHaveBeenCalledTimes(1)
     expect(executions[0].status).toBe('running')
   })
