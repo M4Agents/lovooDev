@@ -62,6 +62,7 @@ import {
 }                                      from '../../lib/meta-whatsapp/config.js';
 import { decryptMetaToken }            from '../../lib/meta-whatsapp/tokenCrypto.js';
 import { inboundReaction, quotedWamid } from '../../lib/meta-whatsapp/metaReplyReaction.js';
+import { cancelMetaScheduleOnReply } from '../../lib/meta-whatsapp/metaScheduleStore.js';
 import { downloadAndStoreInboundMedia } from '../../lib/meta-whatsapp/inboundMediaProcessor.js';
 import { MEDIA_SIZE_LIMITS }           from '../../lib/meta-whatsapp/mediaConstants.js';
 import {
@@ -561,6 +562,7 @@ async function persistInboundTextLikeMessage(svc, instance, message, body, conta
     await dispatchMetaLeadTrigger(svc, instance, message, body, rpcData?.conversation_id ?? null);
   }
   await persistReplyPointer(svc, instance, message);
+  await cancelScheduledAfterReply(svc, instance, rpcData?.conversation_id);
   return false;
 }
 
@@ -778,7 +780,20 @@ async function processInboundMediaMessage({
     );
   }
   await persistReplyPointer(svc, instance, message);
+  await cancelScheduledAfterReply(svc, instance, mediaRpcData?.conversation_id);
   return false;
+}
+
+async function cancelScheduledAfterReply(svc, instance, conversationId) {
+  try {
+    await cancelMetaScheduleOnReply(svc, {
+      companyId: instance.company_id,
+      instanceId: instance.id,
+      conversationId,
+    })
+  } catch {
+    console.error('[meta/webhook] event_type=schedule_cancel_failed')
+  }
 }
 
 async function persistReplyPointer(svc, instance, message) {

@@ -20,6 +20,7 @@ import { useLeadPermissions } from '../../../hooks/useLeadPermissions'
 import { useAuth } from '../../../contexts/AuthContext'
 import { api } from '../../../services/api'
 import { createUazapiChannelAdapter } from './uazapiChannelAdapter'
+import { MetaSchedulePanel } from './MetaSchedulePanel'
 import { ExplicitLeadLinkSection } from './ExplicitLeadLinkSection'
 import data from '@emoji-mart/data'
 // @ts-ignore - tipos de emoji-mart podem não estar instalados
@@ -441,6 +442,7 @@ export const LeadPanel: React.FC<LeadPanelProps> = ({
               contact={contact}
               associatedLead={associatedLead}
               schedulingEnabled={resolvedAdapter.capabilities.supportsScheduledWhatsApp}
+              scheduleChannel={resolvedAdapter.channel}
             />
           ) : (
             <div className="p-8 text-center">
@@ -1278,6 +1280,7 @@ interface ScheduleMessagesProps {
   contact?: ChatContact | null
   associatedLead?: {id: number, name: string, phone?: string, email?: string} | null
   schedulingEnabled?: boolean
+  scheduleChannel?: string
 }
 
 const ScheduleMessages: React.FC<ScheduleMessagesProps> = ({
@@ -1290,7 +1293,8 @@ const ScheduleMessages: React.FC<ScheduleMessagesProps> = ({
   conversation,
   contact,
   associatedLead,
-  schedulingEnabled = true
+  schedulingEnabled = true,
+  scheduleChannel
 }) => {
   const { t } = useTranslation('chat')
 
@@ -1659,6 +1663,13 @@ const ScheduleMessages: React.FC<ScheduleMessagesProps> = ({
 
   return (
     <div className="p-4 space-y-4">
+      {scheduleChannel === 'meta' && !schedulingEnabled && instanceId && (
+        <MetaSchedulePanel
+          companyId={companyId}
+          instanceId={instanceId}
+          conversationId={conversationId}
+        />
+      )}
       {/* Botões Agendar Mensagem e Atividades */}
       <div className="grid grid-cols-2 gap-3">
         {schedulingEnabled && (

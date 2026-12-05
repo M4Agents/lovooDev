@@ -1397,4 +1397,47 @@ export const metaWhatsAppApi = {
     }
     return data
   },
+
+  async listScheduledMessages(companyId: string, instanceId: string, conversationId: string) {
+    const headers = await getAuthHeaders()
+    const params = new URLSearchParams({ company_id: companyId, instance_id: instanceId, conversation_id: conversationId })
+    const res = await fetch(`/api/whatsapp/meta/scheduled?${params}`, { headers })
+    const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; messages?: unknown[] }
+    if (!res.ok || data.ok !== true) throw new Error(data.error || 'invalid_request')
+    return data.messages || []
+  },
+
+  async createScheduledMessage(payload: Record<string, unknown>) {
+    const headers = await getAuthHeaders()
+    const res = await fetch('/api/whatsapp/meta/scheduled', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    })
+    const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; id?: string }
+    if (!res.ok || data.ok !== true) throw new Error(data.error || 'invalid_request')
+    return data.id
+  },
+
+  async updateScheduledMessage(id: string, payload: Record<string, unknown>) {
+    const headers = await getAuthHeaders()
+    const res = await fetch(`/api/whatsapp/meta/scheduled/${id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify(payload),
+    })
+    const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string }
+    if (!res.ok || data.ok !== true) throw new Error(data.error || 'conflict')
+  },
+
+  async cancelScheduledMessage(id: string, payload: Record<string, unknown>) {
+    const headers = await getAuthHeaders()
+    const res = await fetch(`/api/whatsapp/meta/scheduled/${id}`, {
+      method: 'DELETE',
+      headers,
+      body: JSON.stringify(payload),
+    })
+    const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string }
+    if (!res.ok || data.ok !== true) throw new Error(data.error || 'conflict')
+  },
 }
