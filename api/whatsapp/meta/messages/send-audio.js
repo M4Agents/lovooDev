@@ -50,6 +50,7 @@ import {
   resolveExistingOperationDecision,
 } from '../../../lib/meta-whatsapp/outboundAudioOperation.js';
 import { orchestrateOutboundAudioSend } from '../../../lib/meta-whatsapp/outboundAudioSendOrchestrator.js';
+import { reauthBody, revokeIfMetaAuthError } from '../../../lib/meta-whatsapp/revokeIfMetaAuthError.js';
 import { completeMetaOutboundAudioPersistence } from '../../../lib/meta-whatsapp/outboundAudioPersistenceOrchestrator.js';
 import {
   claimCreatedToGraphInFlight,
@@ -320,7 +321,9 @@ async function resolveMetaAccessToken(svc, instanceId) {
   }
   try {
     const token = decryptMetaToken(credential.access_token_enc);
-    return typeof token === 'string' && token.length > 0 ? token : null;
+    return typeof token === 'string' && token.length > 0
+      ? { accessToken: token, accessTokenEnc: credential.access_token_enc }
+      : null;
   } catch {
     return null;
   }
@@ -401,10 +404,11 @@ async function respondCreatedGraphSend(res, sendContext, extras = {}) {
     return res.status(503).json({ error: 'graph_deadline_insufficient' });
   }
 
-  const accessToken = await resolveMetaAccessToken(svc, instance.id);
-  if (!accessToken) {
+  const resolvedCredential = await resolveMetaAccessToken(svc, instance.id);
+  if (!resolvedCredential) {
     return res.status(500).json({ error: 'credential_unavailable' });
   }
+  const { accessToken, accessTokenEnc } = resolvedCredential;
 
   let orchestrated;
   try {
@@ -425,6 +429,16 @@ async function respondCreatedGraphSend(res, sendContext, extras = {}) {
     });
   } catch {
     return res.status(500).json({ error: 'internal_error' });
+  }
+
+  if (orchestrated?.error === 'credential_reauth_required') {
+    await revokeIfMetaAuthError(svc, {
+      companyId: auth.companyId,
+      instanceId: instance.id,
+      accessTokenEnc,
+      error: { code: 'send_failed', metaErrorCode: 190 },
+    });
+    return res.status(409).json(reauthBody());
   }
 
   return mapGraphOrchestratorHttp(res, orchestrated, {
@@ -814,7 +828,11 @@ export default async function handler(req, res) {
       return res.status(404).json({ error: 'instance_not_found' });
     }
     if (instance.status !== 'connected') {
-      return res.status(409).json({ error: 'instance_not_connected' });
+      return res.status(409).json(
+        instance.status === 'token_revoked'
+          ? { error: 'instance_not_connected', reconnect: 'embedded_signup' }
+          : { error: 'instance_not_connected' },
+      );
     }
 
     const loaded = await loadAuthorizedConversation(

@@ -46,10 +46,11 @@ function base64urlDecode(input) {
  * Valida e decodifica um signed_request da Meta.
  *
  * @param {string} signedRequest  — valor do campo signed_request (form body)
- * @param {string} appSecret      — INSTAGRAM_APP_SECRET
+ * @param {string} appSecret      — segredo do aplicativo que assinou o pedido
+ * @param {{ enforceMaxAge?: boolean }} [options]
  * @returns {{ user_id: string, algorithm: string, issued_at: number, expires?: number } | null}
  */
-export function parseSignedRequest(signedRequest, appSecret) {
+export function parseSignedRequest(signedRequest, appSecret, options = {}) {
   try {
     if (typeof signedRequest !== 'string' || !signedRequest.includes('.')) {
       return null;
@@ -96,7 +97,7 @@ export function parseSignedRequest(signedRequest, appSecret) {
     if (!isValid) return null;
 
     // ── 6. Validar issued_at (anti-replay: máximo 1 hora) ─────────────────
-    if (typeof payload.issued_at === 'number') {
+    if (options.enforceMaxAge !== false && typeof payload.issued_at === 'number') {
       const ageMs = Date.now() - payload.issued_at * 1000;
       if (ageMs > MAX_AGE_MS) return null;
     }

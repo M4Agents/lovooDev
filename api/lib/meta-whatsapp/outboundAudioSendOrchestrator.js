@@ -346,6 +346,13 @@ export async function orchestrateOutboundAudioSend(input = {}) {
     });
 
   if (!uploadDecision.mayContinueSend || !isValidGraphMediaId(uploadDecision.mediaId)) {
+    if (uploadDecision.metaErrorCode === 190) {
+      return locked({
+        claimed: true,
+        error: 'credential_reauth_required',
+        metaErrorCode: 190,
+      });
+    }
     return persistUnknown(deps, context);
   }
 
@@ -374,6 +381,13 @@ export async function orchestrateOutboundAudioSend(input = {}) {
     });
 
   if (!sendDecision.mayPersistWamid || !sendDecision.wamid) {
+    if (sendDecision.metaErrorCode === 190) {
+      return locked({
+        claimed: true,
+        error: 'credential_reauth_required',
+        metaErrorCode: 190,
+      });
+    }
     if (sendDecision.metaErrorCode === 131047) {
       const persisted = await persistUnknown(deps, context);
       if (persisted.error === 'persist_unknown_failed') return persisted;

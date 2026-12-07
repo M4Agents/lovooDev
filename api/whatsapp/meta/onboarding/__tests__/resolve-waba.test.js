@@ -95,6 +95,8 @@ const makePayload = (overrides = {}) => ({
     { w: FAKE_WABA_ID_2, p: FAKE_PHONE_ID_2, d: '+55 21 99999-9999', n: 'Empresa B' },
   ],
   enc: FAKE_CIPHERTEXT,
+  h: 'a'.repeat(64),
+  ist: 'confirmed',
   ...overrides,
 });
 
@@ -766,6 +768,16 @@ describe('POST /api/whatsapp/meta/onboarding/resolve-waba', () => {
       await handler(makeReq(), res);
       expect(res._status).toBe(400);
       expect(mockValidateMetaCaller).not.toHaveBeenCalled();
+    });
+
+    it('continuation sem digest não grava a conexão', async () => {
+      setupAuthOk();
+      setupDecryptOk({ h: undefined, ist: undefined });
+      setupGuardOk();
+      const res = makeRes();
+      await handler(makeReq(), res);
+      expect(res._status).toBe(422);
+      expect(mockSvc.rpc).not.toHaveBeenCalled();
     });
 
     it('validateMetaCaller usa payload.cid como companyId', async () => {

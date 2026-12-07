@@ -1626,7 +1626,7 @@ describe('sendTextMessage', () => {
     expect(JSON.stringify(err)).not.toContain('FAKE_FBTRACE_NOT_REAL');
   });
 
-  it('B231-14: sendTemplateMessage HTTP 400 com 131047 não anexa metaErrorCode', async () => {
+  it('B231-14: sendTemplateMessage HTTP 400 com 131047 anexa só o código numérico', async () => {
     fetch.mockResolvedValue(makeStreamErrorResponse({
       json: { error: { code: 131047, message: 'META_RAW_MESSAGE_SENTINEL' } },
     }));
@@ -1637,7 +1637,7 @@ describe('sendTextMessage', () => {
       { name: 'hello_world', language: { code: 'pt_BR' } },
     ).then(() => null, (e) => e);
     expect(err.code).toBe('send_template_failed');
-    expect(err.metaErrorCode).toBeUndefined();
+    expect(err.metaErrorCode).toBe(131047);
     expect(err.message).not.toContain('META_RAW_MESSAGE_SENTINEL');
   });
 

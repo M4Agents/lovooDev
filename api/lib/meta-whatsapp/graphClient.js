@@ -1668,7 +1668,17 @@ export async function sendTemplateMessage(token, phoneNumberId, to, template) {
   }
 
   if (!res.ok) {
-    throw makeError('send_template_failed', 'Meta send template failed');
+    const errObj = makeError('send_template_failed', 'Meta send template failed');
+    errObj.graphStatus = res.status;
+    const raw = await readSendErrorBodyLimited(res, GRAPH_SEND_ERROR_BODY_MAX_BYTES);
+    if (raw != null) {
+      try {
+        attachSafeSendMetaCodes(errObj, JSON.parse(raw));
+      } catch {
+        // JSON inválido — send_template_failed sem metaErrorCode.
+      }
+    }
+    throw errObj;
   }
 
   let responseData;

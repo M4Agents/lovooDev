@@ -84,6 +84,7 @@ import {
   resolveMetaConversationVisibility,
 } from '../../../lib/meta-whatsapp/metaConversationAccess.js';
 import { decryptMetaToken }                    from '../../../lib/meta-whatsapp/tokenCrypto.js';
+import { reauthBody, revokeIfMetaAuthError }   from '../../../lib/meta-whatsapp/revokeIfMetaAuthError.js';
 import { listMessageTemplates,
          sendTemplateMessage,
          uploadMedia }                         from '../../../lib/meta-whatsapp/graphClient.js';
@@ -352,6 +353,9 @@ export default async function handler(req, res) {
   }
 
   // ── 7. Verificar status connected ──────────────────────────────────────────
+  if (instance.status === 'token_revoked') {
+    return res.status(409).json({ error: 'instance_not_connected', reconnect: 'embedded_signup' });
+  }
   if (instance.status !== 'connected') {
     return res.status(409).json({ error: 'instance_not_connected' });
   }
@@ -654,6 +658,15 @@ export default async function handler(req, res) {
     const code = err?.code;
     if (code === 'send_template_timeout' || code === 'send_template_network_error') {
       return res.status(503).json({ error: 'provider_unavailable' });
+    }
+    if (code === 'send_template_failed' && err.metaErrorCode === 190) {
+      await revokeIfMetaAuthError(svc, {
+        companyId: auth.companyId,
+        instanceId: instance.id,
+        accessTokenEnc: credential.access_token_enc,
+        error: err,
+      });
+      return res.status(409).json(reauthBody());
     }
     if (code === 'send_template_failed' || code === 'send_template_invalid_response') {
       return res.status(502).json({ error: 'provider_error' });

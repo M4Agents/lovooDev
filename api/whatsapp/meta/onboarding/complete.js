@@ -44,6 +44,8 @@ import { randomUUID }                                  from 'crypto';
 import { getSupabaseAdmin }                           from '../../../lib/automation/supabaseAdmin.js';
 import { validateMetaCaller, META_CONNECT_ROLES }     from '../../../lib/meta-whatsapp/validateMetaCaller.js';
 import { exchangeCodeForToken, listWabaPhoneNumbers, discoverAuthorizedWabas } from '../../../lib/meta-whatsapp/graphClient.js';
+import { readBusinessTokenIdentity } from '../../../lib/meta-whatsapp/readBusinessTokenIdentity.js';
+import { hashMetaUserId } from '../../../lib/meta-whatsapp/metaUserHash.js';
 import { encryptMetaToken }                           from '../../../lib/meta-whatsapp/tokenCrypto.js';
 import { encryptSelectionPayload }                    from '../../../lib/meta-whatsapp/selectionTokenCrypto.js';
 import { connectOrReuseMetaWhatsAppConnection }       from '../../../lib/meta-whatsapp/connectOrReuseMetaWhatsAppConnection.js';
@@ -191,6 +193,7 @@ export function logPhase(correlationId, event, data = {}) {
   if ('wabaCount'          in data) allowed.wabaCount          = data.wabaCount;
   if ('phoneCount'         in data) allowed.phoneCount         = data.phoneCount;
   if ('wabaSource'         in data) allowed.wabaSource         = data.wabaSource;
+  if ('identityStatus'     in data) allowed.identityStatus     = data.identityStatus;
 
   console.log(JSON.stringify({
     event,
@@ -361,6 +364,25 @@ export default async function handler(req, res) {
     }
   }
 
+  let identity;
+  try {
+    identity = await readBusinessTokenIdentity(accessToken);
+  } catch (err) {
+    logPhase(_cid, 'meta_identity_result', { success: false, safeErrorCategory: safeErrorCategory(err) });
+    const mapped = mapGraphError(err);
+    return res.status(mapped.status).json({ error: mapped.code });
+  }
+  if (!identity.ok) {
+    logPhase(_cid, 'meta_identity_result', { success: false, safeErrorCategory: 'meta_identity_unavailable' });
+    return res.status(422).json({ error: 'meta_identity_unavailable' });
+  }
+  const metaUserHash = hashMetaUserId(identity.userId);
+  if (!metaUserHash) {
+    logPhase(_cid, 'meta_identity_result', { success: false, safeErrorCategory: 'meta_user_hash_unavailable' });
+    return res.status(500).json({ error: 'internal_error' });
+  }
+  logPhase(_cid, 'meta_identity_result', { success: true, identityStatus: identity.identityStatus });
+
   // ── 10. WABA resolution + phone listing ──────────────────────────────────
   //
   // CAMINHO NORMAL  (waba_id presente no body):
@@ -523,6 +545,8 @@ export default async function handler(req, res) {
             exp:  Date.now() + 10 * 60 * 1000,
             opts: _uniqueCandidates,
             enc:  _selEnc,
+            h:    metaUserHash,
+            ist:  identity.identityStatus,
           });
         } catch {
           logPhase(_cid, 'selection_token_result', { success: false, safeErrorCategory: 'crypto_error' });
@@ -608,6 +632,7 @@ export default async function handler(req, res) {
       displayName:        null,
       accessTokenEnc:     ciphertext,
       encryptionVersion:  1,
+      metaUserHash,
     });
   } catch (err) {
     const mapped = mapHelperError(err);
@@ -654,6 +679,7 @@ export default async function handler(req, res) {
   // Campos NUNCA retornados: accessToken, ciphertext, access_token_enc,
   //   company_id, connected_by (user.id), encryption_version, onboarding_id.
   return res.status(200).json({
+    identity_status: identity.identityStatus,
     instance: {
       id:              instance.instance_id,
       phone_number_id: instance.phone_number_id,

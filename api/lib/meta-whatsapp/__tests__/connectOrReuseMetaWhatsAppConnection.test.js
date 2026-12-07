@@ -149,6 +149,16 @@ describe('connectOrReuseMetaWhatsAppConnection', () => {
     ]);
   });
 
+  it('digest opcional entra no mesmo RPC e ausência não altera os dez campos', async () => {
+    const hash = 'b'.repeat(64);
+    const svc = makeSuccessSvc();
+    await connectOrReuseMetaWhatsAppConnection(svc, { ...validParams(), metaUserHash: hash });
+    expect(svc.rpc.mock.calls[0][1].p_meta_user_hash).toBe(hash);
+    const plain = makeSuccessSvc();
+    await connectOrReuseMetaWhatsAppConnection(plain, validParams());
+    expect(plain.rpc.mock.calls[0][1].p_meta_user_hash).toBeUndefined();
+  });
+
   it('sucesso: não devolve ciphertext nem identificadores internos extras', async () => {
     const svc = makeSuccessSvc({
       ...successRow(),
