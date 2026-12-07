@@ -38,6 +38,7 @@ vi.mock('../../../hooks/useMetaOnboarding', () => ({
 vi.mock('../../../services/metaWhatsAppApi', () => ({
   metaWhatsAppApi: {
     disconnectInstance: vi.fn(),
+    reconnectInstance: vi.fn(),
   },
 }))
 
@@ -502,5 +503,67 @@ describe('proteção contra POST duplicado', () => {
     })
     expect(mockRefresh).toHaveBeenCalledTimes(1)
     expect(screen.getByText(/Instância desconectada/)).toBeTruthy()
+  })
+})
+
+describe('reconexão da instância conectada', () => {
+  it('mostra Reconectar e Desconectar só quando connected e autorizado', () => {
+    render(<MetaWhatsAppPanel />)
+    expect(screen.getByRole('button', { name: /^Reconectar$/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Desconectar$/ })).toBeTruthy()
+    expect(screen.getByText('Conectado indica a conexão registrada. Não comprova a inscrição no webhook.')).toBeTruthy()
+  })
+
+  it('sem permissão não mostra Reconectar', () => {
+    setupListed('connected', false)
+    render(<MetaWhatsAppPanel />)
+    expect(screen.queryByRole('button', { name: /^Reconectar$/ })).toBeNull()
+  })
+
+  it('disconnected não mostra Reconectar', () => {
+    setupListed('disconnected')
+    render(<MetaWhatsAppPanel />)
+    expect(screen.queryByRole('button', { name: /^Reconectar$/ })).toBeNull()
+  })
+
+  it('sucesso só aparece depois da confirmação e usa a empresa da sessão', async () => {
+    let release: (value: { ok: true, instance_id: string, status: 'connected' }) => void = () => undefined
+    vi.mocked(metaWhatsAppApi.reconnectInstance).mockImplementation(
+      () => new Promise((resolve) => { release = resolve }),
+    )
+    const onboarding = makeOnboardingResult()
+    vi.mocked(useMetaOnboarding).mockReturnValue(onboarding)
+
+    render(<MetaWhatsAppPanel />)
+    const button = screen.getByRole('button', { name: /^Reconectar$/ })
+    fireEvent.click(button)
+    fireEvent.click(button)
+
+    expect(metaWhatsAppApi.reconnectInstance).toHaveBeenCalledTimes(1)
+    expect(metaWhatsAppApi.reconnectInstance).toHaveBeenCalledWith(COMPANY.id, INSTANCE_ID)
+    expect(screen.queryByText(/Inscrição no webhook confirmada/)).toBeNull()
+    expect(onboarding.triggerPopup).not.toHaveBeenCalled()
+    expect((screen.getByRole('button', { name: /Reconectando/ }) as HTMLButtonElement).disabled).toBe(true)
+
+    release({ ok: true, instance_id: INSTANCE_ID, status: 'connected' })
+    expect(await screen.findByText(/Inscrição no webhook confirmada/)).toBeTruthy()
+    expect(screen.getByText('Conectado')).toBeTruthy()
+    expect(mockRefresh).not.toHaveBeenCalled()
+  })
+
+  it('falha de inscrição não vira sucesso e permite nova tentativa', async () => {
+    vi.mocked(metaWhatsAppApi.reconnectInstance)
+      .mockRejectedValueOnce(new Error('waba_subscribe_unconfirmed'))
+      .mockResolvedValueOnce({ ok: true, instance_id: INSTANCE_ID, status: 'connected' })
+
+    render(<MetaWhatsAppPanel />)
+    fireEvent.click(screen.getByRole('button', { name: /^Reconectar$/ }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('inscrição no webhook não foi confirmada')
+    expect(screen.queryByText(/Inscrição no webhook confirmada/)).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /^Reconectar$/ }))
+    expect(await screen.findByText(/Inscrição no webhook confirmada/)).toBeTruthy()
+    expect(metaWhatsAppApi.reconnectInstance).toHaveBeenCalledTimes(2)
   })
 })

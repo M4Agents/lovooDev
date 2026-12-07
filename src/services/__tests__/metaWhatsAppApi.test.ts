@@ -381,3 +381,33 @@ describe('metaWhatsAppApi.disconnectInstance', () => {
     expect(serialized).not.toMatch(/EAAAN|access_token_enc|registration_pin/)
   })
 })
+
+describe('metaWhatsAppApi.reconnectInstance', () => {
+  const COMPANY_ID  = 'aaaa0000-0000-0000-0000-000000000001'
+  const INSTANCE_ID = 'cccc0000-0000-0000-0000-000000000003'
+
+  it('envia só company_id e instance_id ao endpoint existente', async () => {
+    const fetchSpy = mockFetch({
+      ok: true, instance_id: INSTANCE_ID, status: 'connected',
+    })
+    const result = await metaWhatsAppApi.reconnectInstance(COMPANY_ID, INSTANCE_ID)
+    expect(result).toEqual({ ok: true, instance_id: INSTANCE_ID, status: 'connected' })
+    const [url, init] = fetchSpy.mock.calls[0]
+    expect(url).toBe('/api/whatsapp/meta/instances/reconnect')
+    expect(JSON.parse((init as RequestInit).body as string)).toEqual({
+      company_id: COMPANY_ID,
+      instance_id: INSTANCE_ID,
+    })
+    expect(JSON.stringify(init)).not.toMatch(/access_token|registration_pin|waba_id/)
+  })
+
+  it('falha de inscrição e corpo inválido não são sucesso', async () => {
+    mockFetch({ error: 'waba_subscribe_unconfirmed' }, 502)
+    await expect(metaWhatsAppApi.reconnectInstance(COMPANY_ID, INSTANCE_ID))
+      .rejects.toThrow('waba_subscribe_unconfirmed')
+
+    mockFetch({ ok: true, instance_id: INSTANCE_ID, status: 'disconnected' })
+    await expect(metaWhatsAppApi.reconnectInstance(COMPANY_ID, INSTANCE_ID))
+      .rejects.toThrow('Resposta inválida do servidor')
+  })
+})

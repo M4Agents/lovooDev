@@ -62,6 +62,7 @@ import type {
   MetaTemplateParameterValues,
   MetaWabaSelectionOption,
   MetaDisconnectInstanceResponse,
+  MetaReconnectInstanceResponse,
   MetaWhatsAppInstance,
   MetaTemplateButton,
   MetaWhatsAppTemplate,
@@ -260,6 +261,51 @@ export const metaWhatsAppApi = {
     }
 
     return { ok: true, instance_id: data.instance_id, status: 'disconnected' }
+  },
+
+  /**
+   * Confirma a inscrição da WABA com a credencial já gravada.
+   *
+   * POST /api/whatsapp/meta/instances/reconnect
+   * body: { company_id, instance_id }
+   *
+   * Não abre Embedded Signup e não envia token, PIN ou identificadores da Meta.
+   * Sucesso só com o corpo público validado. Esse 200 confirma a inscrição;
+   * o status connected da listagem não a comprova.
+   */
+  async reconnectInstance(
+    companyId:  string,
+    instanceId: string,
+  ): Promise<MetaReconnectInstanceResponse> {
+    if (!companyId)  throw new Error('company_id é obrigatório')
+    if (!instanceId) throw new Error('instance_id é obrigatório')
+
+    const headers = await getAuthHeaders()
+    const res = await fetch('/api/whatsapp/meta/instances/reconnect', {
+      method:  'POST',
+      headers,
+      body:    JSON.stringify({
+        company_id:  companyId,
+        instance_id: instanceId,
+      }),
+    })
+
+    const data = await res.json().catch(() => ({}) as Record<string, unknown>) as MetaReconnectInstanceResponse & { error?: string }
+
+    if (!res.ok) {
+      throw new Error(data.error ?? 'Erro ao reconectar instância Meta WhatsApp')
+    }
+
+    if (
+      data.ok !== true ||
+      typeof data.instance_id !== 'string' ||
+      !data.instance_id ||
+      data.status !== 'connected'
+    ) {
+      throw new Error('Resposta inválida do servidor')
+    }
+
+    return { ok: true, instance_id: data.instance_id, status: 'connected' }
   },
 
   /**

@@ -1492,7 +1492,7 @@
       "confirmDescription": "This action will stop new outbound messages through Lovoo CRM official integration on this instance.",
       "confirmPreserve": "Message history will be kept and the number will remain linked to the company.",
       "confirmMeta": "Disconnecting in Lovoo does not revoke Meta authorization.",
-      "confirmReconnect": "Reconnection is not available in this version.",
+      "confirmReconnect": "Reconnection confirms the webhook subscription with the stored credential.",
       "cancel": "Cancel",
       "confirm": "Confirm disconnect",
       "confirming": "Disconnecting...",
@@ -1503,6 +1503,20 @@
       "errorNotFound": "Instance not found or unavailable.",
       "errorConflict": "The current instance state does not allow disconnect.",
       "errorGeneric": "Could not disconnect. Try again."
+    },
+    "reconnect": {
+      "action": "Reconnect",
+      "pending": "Reconnecting...",
+      "registeredHint": "Connected means the connection is registered. It does not prove the webhook subscription.",
+      "success": "Webhook subscription confirmed. The instance, number, and history stay the same.",
+      "subscriptionNotConfirmed": "The connection remains registered, but the webhook subscription was not confirmed. Try again.",
+      "errorUnavailable": "Meta did not confirm the subscription right now. Try again.",
+      "errorReauth": "The current credential cannot authorize the subscription. Reconnect does not open a new authorization.",
+      "errorForbidden": "You do not have permission to reconnect this instance.",
+      "errorNotFound": "Instance not found or unavailable.",
+      "errorConflict": "The current instance state does not allow this reconnect.",
+      "errorSession": "Invalid or expired session. Sign in again.",
+      "errorGeneric": "The subscription could not be confirmed. Try again."
     },
     "onboarding": {
       "preparing": "Preparing connection...",
