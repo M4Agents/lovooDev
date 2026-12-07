@@ -44,7 +44,9 @@
 import { getSupabaseAdmin }                         from '../../../lib/automation/supabaseAdmin.js';
 import { validateMetaCaller, META_CONNECT_ROLES }   from '../../../lib/meta-whatsapp/validateMetaCaller.js';
 import { decryptSelectionPayload }                  from '../../../lib/meta-whatsapp/selectionTokenCrypto.js';
+import { decryptMetaToken }                         from '../../../lib/meta-whatsapp/tokenCrypto.js';
 import { connectOrReuseMetaWhatsAppConnection }     from '../../../lib/meta-whatsapp/connectOrReuseMetaWhatsAppConnection.js';
+import { provisionMetaConnection }                  from '../../../lib/meta-whatsapp/provisionMetaConnection.js';
 
 // UUID v4 básico — mesma regex de complete.js / validateMetaCaller.js.
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -249,6 +251,28 @@ export default async function handler(req, res) {
   } catch (err) {
     const mapped = mapHelperError(err);
     return res.status(mapped.status).json({ error: mapped.code });
+  }
+
+  // A mesma conclusão do /complete: registro idempotente, inscrição confirmada
+  // e catálogo. Sem novo número, sem segunda instância e sem override do webhook.
+  let accessToken;
+  try {
+    accessToken = decryptMetaToken(payload.enc);
+  } catch {
+    return res.status(500).json({ error: 'internal_error' });
+  }
+  const provision = await provisionMetaConnection(svc, {
+    companyId: payload.cid,
+    instanceId: instance.instance_id,
+    accessToken,
+    wabaId: instance.waba_id,
+    phoneNumberId: instance.phone_number_id,
+    knownPhoneIds: [selected.p],
+  });
+  if (!provision.ok) {
+    return res.status(provision.status ?? 500).json({
+      error: provision.error ?? 'internal_error',
+    });
   }
 
   // ── M. Resposta sanitizada ─────────────────────────────────────────────────

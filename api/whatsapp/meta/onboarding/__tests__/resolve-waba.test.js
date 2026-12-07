@@ -54,6 +54,16 @@ vi.mock('../../../../lib/meta-whatsapp/selectionTokenCrypto.js', () => ({
   decryptSelectionPayload: (...args) => mockDecryptSelectionPayload(...args),
 }));
 
+const mockProvision = vi.fn();
+vi.mock('../../../../lib/meta-whatsapp/provisionMetaConnection.js', () => ({
+  provisionMetaConnection: (...args) => mockProvision(...args),
+}));
+
+const mockDecryptMetaToken = vi.fn(() => 'plain-token');
+vi.mock('../../../../lib/meta-whatsapp/tokenCrypto.js', () => ({
+  decryptMetaToken: (...args) => mockDecryptMetaToken(...args),
+}));
+
 import handler from '../resolve-waba.js';
 
 // =============================================================================
@@ -174,6 +184,8 @@ function setupHappyPath() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockProvision.mockResolvedValue({ ok: true });
+  mockDecryptMetaToken.mockReturnValue('plain-token');
 });
 
 // =============================================================================
@@ -477,6 +489,34 @@ describe('POST /api/whatsapp/meta/onboarding/resolve-waba', () => {
       expect(rpcParams.p_display_name).toBeNull();
       expect(rpcParams.p_access_token_enc).toBe(FAKE_CIPHERTEXT);
       expect(rpcParams.p_encryption_version).toBe(1);
+      expect(mockProvision).toHaveBeenCalledWith(mockSvc, {
+        companyId: FAKE_COMPANY_ID,
+        instanceId: FAKE_INSTANCE_ID,
+        accessToken: 'plain-token',
+        wabaId: FAKE_WABA_ID,
+        phoneNumberId: FAKE_PHONE_ID,
+        knownPhoneIds: [FAKE_PHONE_ID],
+      });
+      expect(JSON.stringify(res._body)).not.toContain('plain-token');
+    });
+
+    it('falha na inscrição não responde conexão operacional e permite nova tentativa', async () => {
+      setupHappyPath();
+      mockProvision
+        .mockResolvedValueOnce({ ok: false, status: 502, error: 'waba_subscribe_failed' })
+        .mockResolvedValueOnce({ ok: true });
+
+      const failed = makeRes();
+      await handler(makeReq({ body: { continuation_token: FAKE_TOKEN, selected_index: 0 } }), failed);
+      expect(failed._status).toBe(502);
+      expect(failed._body).toEqual({ error: 'waba_subscribe_failed' });
+      expect(mockSvc.rpc).toHaveBeenCalledTimes(1);
+
+      const recovered = makeRes();
+      await handler(makeReq({ body: { continuation_token: FAKE_TOKEN, selected_index: 0 } }), recovered);
+      expect(recovered._status).toBe(200);
+      expect(recovered._body.instance.id).toBe(FAKE_INSTANCE_ID);
+      expect(mockProvision).toHaveBeenCalledTimes(2);
     });
 
     it('index 1 → RPC usa opts[1]', async () => {

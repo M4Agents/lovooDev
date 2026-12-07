@@ -30,6 +30,11 @@ vi.mock('../../../../lib/meta-whatsapp/graphClient.js', () => ({
   listWabaPhoneNumbers: (...args) => mockListWabaPhoneNumbers(...args),
 }));
 
+const mockEnsureSubscribed = vi.fn();
+vi.mock('../../../../lib/meta-whatsapp/ensureWabaSubscribed.js', () => ({
+  ensureWabaSubscribed: (...args) => mockEnsureSubscribed(...args),
+}));
+
 import handler, { classifyReconnectState, mapGraphReconnectError } from '../reconnect.js';
 import { META_CONNECT_ROLES } from '../../../../lib/meta-whatsapp/validateMetaCaller.js';
 
@@ -146,6 +151,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockGetSupabaseAdmin.mockReset();
   mockGetSupabaseAdmin.mockImplementation(() => mockSvc);
+  mockEnsureSubscribed.mockResolvedValue({ ok: true });
 });
 
 describe('RC-01: método HTTP', () => {
@@ -278,6 +284,23 @@ describe('RC-04: isolamento', () => {
     expect(instChain.eq).toHaveBeenCalledWith('company_id', FAKE_OTHER_CO);
     expect(updateChain.eq).toHaveBeenCalledWith('company_id', FAKE_OTHER_CO);
     expect(updateChain.eq).not.toHaveBeenCalledWith('company_id', FAKE_COMPANY_ID);
+  });
+
+  it('falha na inscrição não promove disconnected para connected', async () => {
+    setupGuardOk();
+    setupGraphOk();
+    mockEnsureSubscribed.mockResolvedValue({ ok: false, status: 502, error: 'waba_subscribe_failed' });
+    const instChain = makeSelectChain({ ...DISCONNECTED });
+    const credChain = makeSelectChain({ access_token_enc: 'v1:cipher-fixture' });
+    mockSvc.from = vi.fn()
+      .mockReturnValueOnce(instChain)
+      .mockReturnValueOnce(credChain);
+    const res = makeRes();
+    await handler(makeReq(), res);
+    expect(res._status).toBe(502);
+    expect(res._body).toEqual({ error: 'waba_subscribe_failed' });
+    expect(mockSvc.from).toHaveBeenCalledTimes(2);
+    expect(mockEnsureSubscribed).toHaveBeenCalledWith(FAKE_PLAIN, FAKE_WABA_ID);
   });
 });
 

@@ -2290,3 +2290,57 @@ export async function subscribeWabaApp(accessToken, wabaId) {
   }
   return { ok: true };
 }
+
+/**
+ * Lista os apps inscritos na WABA. Não altera webhook nem envia override.
+ * @param {string} accessToken
+ * @param {string} wabaId
+ * @returns {Promise<string[]>}
+ */
+export async function listWabaSubscribedAppIds(accessToken, wabaId) {
+  if (typeof accessToken !== 'string' || accessToken.length === 0) {
+    throw makeError('subscribe_invalid_input', 'Meta subscribe: invalid input');
+  }
+  if (typeof wabaId !== 'string' || !META_ID_RE.test(wabaId)) {
+    throw makeError('subscribe_invalid_input', 'Meta subscribe: invalid input');
+  }
+
+  const { graphVersion } = getMetaServerConfig();
+  const url = new URL(`${GRAPH_BASE_URL}/${graphVersion}/${wabaId}/subscribed_apps`);
+
+  let res;
+  try {
+    res = await fetchWithTimeout(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw makeError('subscribe_timeout', 'Meta subscribe timed out');
+    }
+    throw makeError('subscribe_network_error', 'Meta subscribe network error');
+  }
+
+  if (!res.ok) {
+    const errObj = makeError('subscribe_failed', 'Meta subscribe failed');
+    errObj.graphStatus = res.status;
+    throw errObj;
+  }
+
+  let payload;
+  try {
+    payload = await res.json();
+  } catch {
+    throw makeError('subscribe_invalid_response', 'Meta subscribe invalid response');
+  }
+
+  const rows = Array.isArray(payload?.data) ? payload.data : [];
+  const ids = [];
+  for (const row of rows) {
+    const nested = row?.whatsapp_business_api_data?.id;
+    const direct = row?.id;
+    const value = nested ?? direct;
+    if (typeof value === 'string' || typeof value === 'number') ids.push(String(value));
+  }
+  return ids;
+}

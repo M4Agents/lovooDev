@@ -58,7 +58,7 @@ describe('histórico Meta imediato', () => {
 
     expect(await screen.findByText('mensagem-imediata')).toBeTruthy()
     expect(document.querySelector('[data-optimistic="sending"]')).toBeTruthy()
-    expect(document.querySelector('.animate-spin')).toBeTruthy()
+    expect(screen.getByLabelText('Aguardando envio')).toBeTruthy()
 
     settleMetaOptimistic(item.localId, { ok: true, wamid: 'wamid.lento' })
     releaseHistory([{

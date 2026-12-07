@@ -53,6 +53,7 @@ import { getSupabaseAdmin }                       from '../../../lib/automation/
 import { validateMetaCaller, META_CONNECT_ROLES } from '../../../lib/meta-whatsapp/validateMetaCaller.js';
 import { decryptMetaToken }                       from '../../../lib/meta-whatsapp/tokenCrypto.js';
 import { listWabaPhoneNumbers }                   from '../../../lib/meta-whatsapp/graphClient.js';
+import { ensureWabaSubscribed }                   from '../../../lib/meta-whatsapp/ensureWabaSubscribed.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -205,12 +206,21 @@ export default async function handler(req, res) {
       return res.status(404).json({ error: 'instance_not_found' });
     }
     if (current.status === 'connected' && identityMatches(current, instance)) {
+      const subscribed = await ensureWabaSubscribed(plainToken, instance.waba_id);
+      if (!subscribed.ok) {
+        return res.status(subscribed.status).json({ error: subscribed.error });
+      }
       return res.status(200).json(connectedBody(current.id));
     }
     if (current.status === 'error' || current.status === 'token_revoked') {
       return res.status(409).json({ error: 'credential_reauth_required' });
     }
     return res.status(409).json({ error: 'instance_state_conflict' });
+  }
+
+  const subscribed = await ensureWabaSubscribed(plainToken, instance.waba_id);
+  if (!subscribed.ok) {
+    return res.status(subscribed.status).json({ error: subscribed.error });
   }
 
   const { data: updatedRows, error: updateErr } = await svc
