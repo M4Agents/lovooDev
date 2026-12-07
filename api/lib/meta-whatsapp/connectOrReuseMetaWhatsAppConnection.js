@@ -19,6 +19,7 @@ const NUMERIC_ID_RE = /^[0-9]+$/;
 const CIPHERTEXT_RE = /^v[0-9]+:.+$/;
 const SMALLINT_MAX = 32767;
 const ALLOWED_PARAM_KEYS = new Set(HELPER_REQUIRED_PARAMS);
+const META_USER_HASH_RE = /^[0-9a-f]{64}$/;
 
 function throwMapped(sqlstate, message) {
   const mapped = resolveHelperPublicError(sqlstate, message);
@@ -41,7 +42,7 @@ function assertParams(params) {
     throwInternal('22023');
   }
 
-  const keys = Object.keys(params);
+  const keys = Object.keys(params).filter((key) => key !== 'metaUserHash');
   if (keys.length !== HELPER_REQUIRED_PARAMS.length) {
     throwInternal('22023');
   }
@@ -49,6 +50,12 @@ function assertParams(params) {
     if (!ALLOWED_PARAM_KEYS.has(key)) {
       throwInternal('22023');
     }
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(params, 'metaUserHash')
+    && (typeof params.metaUserHash !== 'string' || !META_USER_HASH_RE.test(params.metaUserHash))
+  ) {
+    throwInternal('22023');
   }
   for (const key of HELPER_REQUIRED_PARAMS) {
     if (!Object.prototype.hasOwnProperty.call(params, key)) {
@@ -133,6 +140,7 @@ export async function connectOrReuseMetaWhatsAppConnection(svc, params) {
       p_display_name: params.displayName,
       p_access_token_enc: params.accessTokenEnc,
       p_encryption_version: params.encryptionVersion,
+      ...(params.metaUserHash ? { p_meta_user_hash: params.metaUserHash } : {}),
     });
   } catch {
     throwInternal();

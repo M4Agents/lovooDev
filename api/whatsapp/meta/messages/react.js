@@ -1,6 +1,7 @@
 import { getSupabaseAdmin } from '../../../lib/automation/supabaseAdmin.js';
 import { validateMetaCaller, META_SEND_ROLES } from '../../../lib/meta-whatsapp/validateMetaCaller.js';
 import { decryptMetaToken } from '../../../lib/meta-whatsapp/tokenCrypto.js';
+import { reauthBody, revokeIfMetaAuthError } from '../../../lib/meta-whatsapp/revokeIfMetaAuthError.js';
 import { sendReactionMessage } from '../../../lib/meta-whatsapp/graphClient.js';
 import {
   UUID_RE,
@@ -64,7 +65,11 @@ export default async function handler(req, res) {
     if (instErr) return res.status(500).json({ error: 'internal_error' });
     if (!instance) return res.status(404).json({ error: 'instance_not_found' });
     if (instance.status !== 'connected') {
-      return res.status(409).json({ error: 'instance_not_connected' });
+      return res.status(409).json(
+        instance.status === 'token_revoked'
+          ? { error: 'instance_not_connected', reconnect: 'embedded_signup' }
+          : { error: 'instance_not_connected' },
+      );
     }
 
     const loaded = await loadAuthorizedConversation(
@@ -130,6 +135,15 @@ export default async function handler(req, res) {
         return res.status(503).json({ error: 'provider_unavailable' });
       }
       if (err?.metaErrorCode === 131009) return res.status(409).json({ error: 'reaction_not_delivered' });
+      if (err?.code === 'send_failed' && err?.metaErrorCode === 190) {
+        await revokeIfMetaAuthError(svc, {
+          companyId: auth.companyId,
+          instanceId: instance.id,
+          accessTokenEnc: credential.access_token_enc,
+          error: err,
+        });
+        return res.status(409).json(reauthBody());
+      }
       if (err?.code === 'send_failed' || err?.code === 'send_invalid_response') {
         return res.status(502).json({ error: 'provider_error' });
       }

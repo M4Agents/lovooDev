@@ -166,6 +166,16 @@ vi.mock('../../../../lib/meta-whatsapp/provisionMetaConnection.js', () => ({
   provisionMetaConnection: (...args) => mockProvisionMetaConnection(...args),
 }));
 
+const mockReadBusinessTokenIdentity = vi.fn();
+vi.mock('../../../../lib/meta-whatsapp/readBusinessTokenIdentity.js', () => ({
+  readBusinessTokenIdentity: (...args) => mockReadBusinessTokenIdentity(...args),
+}));
+
+const mockHashMetaUserId = vi.fn();
+vi.mock('../../../../lib/meta-whatsapp/metaUserHash.js', () => ({
+  hashMetaUserId: (...args) => mockHashMetaUserId(...args),
+}));
+
 // Import do handler APÓS os mocks
 import handler from '../complete.js';
 
@@ -342,6 +352,13 @@ function setupHappyPath() {
 beforeEach(() => {
   vi.clearAllMocks();
   mockProvisionMetaConnection.mockResolvedValue({ ok: true });
+  mockReadBusinessTokenIdentity.mockResolvedValue({
+    ok: true,
+    userId: '1234567890',
+    tokenType: 'USER',
+    identityStatus: 'confirmed',
+  });
+  mockHashMetaUserId.mockReturnValue('a'.repeat(64));
 });
 
 afterEach(() => {
@@ -365,6 +382,7 @@ describe('POST /api/whatsapp/meta/onboarding/complete', () => {
 
       expect(res._status).toBe(200);
       expect(res._body).toEqual({
+        identity_status: 'confirmed',
         instance: {
           id:              FAKE_INSTANCE_ID,
           phone_number_id: FAKE_PHONE_ID,
@@ -1262,7 +1280,9 @@ describe('POST /api/whatsapp/meta/onboarding/complete', () => {
         'p_display_name',
         'p_access_token_enc',
         'p_encryption_version',
+        'p_meta_user_hash',
       ]);
+      expect(rpcParams.p_meta_user_hash).toBe('a'.repeat(64));
     });
   });
 
@@ -1393,6 +1413,7 @@ describe('POST /api/whatsapp/meta/onboarding/complete', () => {
       await handler(makeReq(), res);
 
       expect(res._body).toEqual({
+        identity_status: 'confirmed',
         instance: {
           id:              FAKE_INSTANCE_ID,
           phone_number_id: FAKE_PHONE_ID,
@@ -1724,6 +1745,8 @@ describe('POST /api/whatsapp/meta/onboarding/complete', () => {
         expect(selPayload.uid).toBe(FAKE_USER_ID);
         expect(selPayload.cid).toBe(FAKE_COMPANY_ID);
         expect(selPayload.enc).toBe(FAKE_CIPHERTEXT);
+        expect(selPayload.h).toBe('a'.repeat(64));
+        expect(selPayload.ist).toBe('confirmed');
         expect(Array.isArray(selPayload.opts)).toBe(true);
         // RPC NÃO chamada — nenhuma instance criada
         expect(mockSvc.rpc).not.toHaveBeenCalled();
@@ -2432,6 +2455,7 @@ describe('POST /api/whatsapp/meta/onboarding/complete', () => {
 
         expect(res._status).toBe(200);
         expect(res._body).toEqual({
+          identity_status: 'confirmed',
           instance: {
             id:              FAKE_INSTANCE_ID,
             phone_number_id: FAKE_PHONE_ID,
@@ -2841,6 +2865,42 @@ describe('POST /api/whatsapp/meta/onboarding/complete', () => {
       expect(res._status).toBe(409);
       expect(res._body).toEqual({ error: 'authorization_stale' });
       expect(mockProvisionMetaConnection).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('identidade Meta', () => {
+    it('sem user_id não grava a conexão', async () => {
+      setupHappyPath();
+      mockReadBusinessTokenIdentity.mockResolvedValue({ ok: false });
+      const res = makeRes();
+      await handler(makeReq(), res);
+      expect(res._status).toBe(422);
+      expect(res._body).toEqual({ error: 'meta_identity_unavailable' });
+      expect(mockSvc.rpc).not.toHaveBeenCalled();
+    });
+
+    it('tipo diferente de USER grava o digest e marca identity_unconfirmed', async () => {
+      setupHappyPath();
+      mockReadBusinessTokenIdentity.mockResolvedValue({
+        ok: true,
+        userId: '1234567890',
+        tokenType: 'SYSTEM_USER',
+        identityStatus: 'unconfirmed',
+      });
+      const res = makeRes();
+      await handler(makeReq(), res);
+      expect(res._status).toBe(200);
+      expect(res._body.identity_status).toBe('unconfirmed');
+      expect(mockSvc.rpc.mock.calls[0][1].p_meta_user_hash).toBe('a'.repeat(64));
+    });
+
+    it('sem chave HMAC não grava a conexão', async () => {
+      setupHappyPath();
+      mockHashMetaUserId.mockReturnValue(null);
+      const res = makeRes();
+      await handler(makeReq(), res);
+      expect(res._status).toBe(500);
+      expect(mockSvc.rpc).not.toHaveBeenCalled();
     });
   });
 

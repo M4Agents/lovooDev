@@ -684,7 +684,7 @@ describe('POST /api/whatsapp/meta/messages/send', () => {
       const res = makeRes();
       await handler(makeReq(), res);
       expect(res._status).toBe(409);
-      expect(res._body).toEqual({ error: 'instance_not_connected' });
+      expect(res._body).toEqual({ error: 'instance_not_connected', reconnect: 'embedded_signup' });
     });
   });
 
@@ -1039,15 +1039,18 @@ describe('POST /api/whatsapp/meta/messages/send', () => {
       }
     });
 
-    it('B2.3-02: gate aberto + Graph 190 → 502 provider_error', async () => {
+    it('B2.3-02: gate aberto + Graph 190 → 409 e revoga só o ciphertext usado', async () => {
       setupPreGraph(() => mockSendTextMessage.mockRejectedValue(
         makeGraphError('send_failed', { metaErrorCode: 190 }),
       ));
       const res = makeRes();
       await handler(makeReq(), res);
-      expect(res._status).toBe(502);
-      expect(res._body).toEqual({ error: 'provider_error' });
+      expect(res._status).toBe(409);
+      expect(res._body).toEqual({ error: 'credential_reauth_required', reconnect: 'embedded_signup' });
       expect(mockSendTextMessage).toHaveBeenCalledTimes(1);
+      expect(mockSvc.rpc).toHaveBeenCalledWith('rpc_revoke_meta_credential_if_current', expect.objectContaining({
+        p_access_token_enc: FAKE_ENC_TOKEN,
+      }));
       expectNoPersistOrPreview();
     });
 

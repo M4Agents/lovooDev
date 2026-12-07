@@ -69,6 +69,7 @@ import {
   resolveMetaConversationVisibility,
 } from '../../../lib/meta-whatsapp/metaConversationAccess.js';
 import { decryptMetaToken }                     from '../../../lib/meta-whatsapp/tokenCrypto.js';
+import { reauthBody, revokeIfMetaAuthError }    from '../../../lib/meta-whatsapp/revokeIfMetaAuthError.js';
 import { sendTextMessage }                      from '../../../lib/meta-whatsapp/graphClient.js';
 import { updateConversationPreview }            from '../../../lib/meta-whatsapp/updateConversationPreview.js';
 import { reconcilePersistedOutboundStatus }     from '../../../lib/meta-whatsapp/outboundStatusTracking.js';
@@ -257,7 +258,11 @@ export default async function handler(req, res) {
   // Somente instâncias 'connected' podem enviar mensagens.
   // Conversation lookup e credential lookup NÃO ocorrem antes desta verificação.
   if (instance.status !== 'connected') {
-    return res.status(409).json({ error: 'instance_not_connected' });
+    return res.status(409).json(
+      instance.status === 'token_revoked'
+        ? { error: 'instance_not_connected', reconnect: 'embedded_signup' }
+        : { error: 'instance_not_connected' },
+    );
   }
 
   // ── 8. Lookup de conversa ──────────────────────────────────────────────────
@@ -411,6 +416,15 @@ export default async function handler(req, res) {
     if (code === 'send_failed' && err.metaErrorCode === 131047) {
       console.error('[meta/messages/send] graph_rejected meta_code=131047');
       return res.status(409).json({ error: 'customer_service_window_closed' });
+    }
+    if (code === 'send_failed' && err.metaErrorCode === 190) {
+      await revokeIfMetaAuthError(svc, {
+        companyId: auth.companyId,
+        instanceId: instance.id,
+        accessTokenEnc: credential.access_token_enc,
+        error: err,
+      });
+      return res.status(409).json(reauthBody());
     }
     if (code === 'send_failed' || code === 'send_invalid_response') {
       return res.status(502).json({ error: 'provider_error' });

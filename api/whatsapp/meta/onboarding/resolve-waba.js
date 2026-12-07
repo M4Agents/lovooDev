@@ -221,6 +221,12 @@ export default async function handler(req, res) {
     // mas validação defensiva explícita.
     return res.status(400).json({ error: 'invalid_continuation' });
   }
+  if (typeof payload.h !== 'string' || !/^[0-9a-f]{64}$/.test(payload.h)) {
+    return res.status(422).json({ error: 'meta_identity_unavailable' });
+  }
+  if (payload.ist !== 'confirmed' && payload.ist !== 'unconfirmed') {
+    return res.status(422).json({ error: 'meta_identity_unavailable' });
+  }
 
   // ── L. Persistência via helper (RPC dispatcher) ───────────────────────────
   // company_id = payload.cid (token AEAD). connected_by = JWT. oid = payload.oid.
@@ -238,6 +244,7 @@ export default async function handler(req, res) {
       displayName:        null,
       accessTokenEnc:     payload.enc,
       encryptionVersion:  encVersion,
+      metaUserHash:       payload.h,
     });
   } catch (err) {
     const mapped = mapHelperError(err);
@@ -248,6 +255,7 @@ export default async function handler(req, res) {
   // Shape idêntico ao de /complete — 6 campos públicos.
   // Campos NUNCA retornados: ciphertext, company_id, user_id, enc, waba/phone IDs internos.
   return res.status(200).json({
+    identity_status: payload.ist,
     instance: {
       id:              instance.instance_id,
       phone_number_id: instance.phone_number_id,
