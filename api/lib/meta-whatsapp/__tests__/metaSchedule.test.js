@@ -170,6 +170,16 @@ describe('agendamento Meta', () => {
     const svc = service(async () => ({ data: 1, error: null }))
     await cancelMetaScheduleOnReply(svc, { companyId: COMPANY, instanceId: INSTANCE, conversationId: CONVERSATION })
     expect(svc.calls[0].args.p_runtime).toBe('dev')
-    expect(readScheduleInput({ message_kind: 'text', scheduled_local_date: '2026-12-06', scheduled_local_time: '10:00' }).ok).toBe(false)
+    const leaked = readScheduleInput({
+      message_kind: 'text',
+      body: 'Olá',
+      template_language: 'pt_BR',
+      scheduled_local_date: '2026-12-20',
+      scheduled_local_time: '10:00',
+    })
+    expect(leaked.ok).toBe(true)
+    expect(leaked.value.template_language).toBeNull()
+    expect(leaked.value.template_name).toBeNull()
+    expect(readScheduleInput({ message_kind: 'text', scheduled_local_date: '2026-12-20', scheduled_local_time: '10:00' }).message).toBe('Digite a mensagem.')
   })
 })

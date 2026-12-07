@@ -1402,8 +1402,8 @@ export const metaWhatsAppApi = {
     const headers = await getAuthHeaders()
     const params = new URLSearchParams({ company_id: companyId, instance_id: instanceId, conversation_id: conversationId })
     const res = await fetch(`/api/whatsapp/meta/scheduled?${params}`, { headers })
-    const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; messages?: unknown[] }
-    if (!res.ok || data.ok !== true) throw new Error(data.error || 'invalid_request')
+    const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; message?: string; messages?: unknown[] }
+    if (!res.ok || data.ok !== true) throw new Error(data.message || 'Não foi possível consultar os agendamentos.')
     return data.messages || []
   },
 
@@ -1414,8 +1414,8 @@ export const metaWhatsAppApi = {
       headers,
       body: JSON.stringify(payload),
     })
-    const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; id?: string }
-    if (!res.ok || data.ok !== true) throw new Error(data.error || 'invalid_request')
+    const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; message?: string; id?: string }
+    if (!res.ok || data.ok !== true) throw new Error(data.message || 'Não foi possível criar o agendamento.')
     return data.id
   },
 
@@ -1426,8 +1426,8 @@ export const metaWhatsAppApi = {
       headers,
       body: JSON.stringify(payload),
     })
-    const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string }
-    if (!res.ok || data.ok !== true) throw new Error(data.error || 'conflict')
+    const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; message?: string }
+    if (!res.ok || data.ok !== true) throw new Error(data.message || 'Não foi possível atualizar o agendamento.')
   },
 
   async cancelScheduledMessage(id: string, payload: Record<string, unknown>) {
@@ -1437,7 +1437,7 @@ export const metaWhatsAppApi = {
       headers,
       body: JSON.stringify(payload),
     })
-    const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string }
-    if (!res.ok || data.ok !== true) throw new Error(data.error || 'conflict')
+    const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; message?: string }
+    if (!res.ok || data.ok !== true) throw new Error(data.message || 'Não foi possível cancelar o agendamento.')
   },
 }
