@@ -55,6 +55,7 @@ export interface ChatMessage {
   media_url?: string
   direction: 'inbound' | 'outbound'
   status: 'draft' | 'scheduled' | 'sent' | 'delivered' | 'read' | 'failed' | 'sending'
+  meta_delivery_status?: 'pending' | 'accepted' | 'sent' | 'delivered' | 'read' | 'failed'
   is_scheduled: boolean
   scheduled_for?: Date
   sent_by?: string

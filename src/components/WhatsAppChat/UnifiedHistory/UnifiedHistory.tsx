@@ -8,6 +8,7 @@ import { ChatArea, DateIndicator, MessageBubble, actualChatMessageType, safeVide
 import { MetaChatArea } from '../MetaChatArea/MetaChatArea'
 import { dragHasPayload, type ChatDropBridge } from '../chatDropBridge'
 import type { ChatConversation, ChatMessage } from '../../../types/whatsapp-chat'
+import { chatStatusForMeta, metaDeliveryState, preferMetaDelivery } from '../metaDeliveryStatus'
 import type { MetaChatConversation, MetaChatMessage } from '../../../types/meta-whatsapp'
 import {
   canQuoteOnDestination,
@@ -404,11 +405,20 @@ function combineHistory(current: UnifiedHistoryMessage, incoming: UnifiedHistory
   const status = current.chat && incoming.chat
     ? preferChatStatus(current.chat.status, incoming.chat.status)
     : incoming.chat?.status
+  const metaDelivery = preferMetaDelivery(
+    current.chat?.meta_delivery_status,
+    incoming.chat?.meta_delivery_status,
+  )
   return {
     ...incoming,
     mediaUrl,
     chat: incoming.chat
-      ? { ...incoming.chat, status: status ?? incoming.chat.status, media_url: mediaUrl || incoming.chat.media_url }
+      ? {
+          ...incoming.chat,
+          status: metaDelivery ? chatStatusForMeta(metaDelivery) : (status ?? incoming.chat.status),
+          meta_delivery_status: metaDelivery,
+          media_url: mediaUrl || incoming.chat.media_url,
+        }
       : current.chat,
   }
 }
@@ -466,6 +476,7 @@ function optimisticHistoryMessage(item: MetaOptimisticItem): UnifiedHistoryMessa
       media_url: item.previewUrl || undefined,
       direction: 'outbound',
       status: item.phase === 'failed' ? 'failed' : 'sending',
+      meta_delivery_status: item.phase === 'failed' ? 'failed' : 'pending',
       is_scheduled: false,
       timestamp: stamp,
       created_at: stamp,
@@ -783,13 +794,10 @@ function metaToChatMessage(row: MetaChatMessage, companyId: string): ChatMessage
       ? row.message_type
       : null
   const messageType = mediaType ?? 'text'
-  const status = row.delivery_status === 'read'
-    ? 'read'
-    : row.delivery_status === 'delivered'
-      ? 'delivered'
-      : row.delivery_status === 'failed'
-        ? 'failed'
-        : 'sent'
+  const metaDelivery = row.direction === 'outbound'
+    ? metaDeliveryState(row.delivery_status)
+    : undefined
+  const status = metaDelivery ? chatStatusForMeta(metaDelivery) : 'sent'
   const at = row.provider_timestamp || row.created_at
   return {
     id: row.id,
@@ -801,6 +809,7 @@ function metaToChatMessage(row: MetaChatMessage, companyId: string): ChatMessage
     media_url: row.media?.url || undefined,
     direction: row.direction,
     status,
+    meta_delivery_status: metaDelivery,
     is_scheduled: false,
     timestamp: new Date(at),
     created_at: new Date(row.created_at),
