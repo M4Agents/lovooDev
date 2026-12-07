@@ -27,8 +27,9 @@
 //   - api/lib/meta-whatsapp/config.js (getMetaServerConfig)
 //
 // NÃO presente neste módulo:
-//   META_SYSTEM_USER_TOKEN | appsecret_proof
-//   subscribed_apps | persistência | criptografia
+//   META_SYSTEM_USER_TOKEN | appsecret_proof | persistência | criptografia
+// subscribed_apps inscreve o app no webhook já configurado.
+// Não envia override_callback_uri.
 // =============================================================================
 
 import { getMetaServerConfig } from './config.js';
@@ -2150,4 +2151,132 @@ export async function downloadMediaBytes(token, url, { maxBytes }) {
 
     return new Blob(chunks);
   }
+}
+
+// =============================================================================
+// readPhoneNumberStatus
+// =============================================================================
+
+/**
+ * Lê somente o status do número. Não registra, não altera PIN e não envia mensagem.
+ *
+ * @param {string} accessToken
+ * @param {string} phoneNumberId
+ * @returns {Promise<{ status: string }>}
+ */
+export async function readPhoneNumberStatus(accessToken, phoneNumberId) {
+  if (typeof accessToken !== 'string' || accessToken.length === 0) {
+    throw makeError('phone_status_invalid_input', 'Meta phone status: invalid input');
+  }
+  if (typeof phoneNumberId !== 'string' || !META_ID_RE.test(phoneNumberId)) {
+    throw makeError('phone_status_invalid_input', 'Meta phone status: invalid input');
+  }
+
+  const { graphVersion } = getMetaServerConfig();
+  const url = new URL(`${GRAPH_BASE_URL}/${graphVersion}/${phoneNumberId}`);
+  url.searchParams.set('fields', 'status');
+
+  let res;
+  try {
+    res = await fetchWithTimeout(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw makeError('phone_status_timeout', 'Meta phone status timed out');
+    }
+    throw makeError('phone_status_network_error', 'Meta phone status network error');
+  }
+
+  if (!res.ok) {
+    const errObj = makeError('phone_status_failed', 'Meta phone status failed');
+    errObj.graphStatus = res.status;
+    try {
+      const errPayload = await res.json();
+      const code = errPayload?.error?.code;
+      const subcode = errPayload?.error?.error_subcode;
+      if (typeof code === 'number') errObj.metaErrorCode = code;
+      if (typeof subcode === 'number') errObj.metaSubcode = subcode;
+    } catch {
+      // sem body JSON
+    }
+    throw errObj;
+  }
+
+  let payload;
+  try {
+    payload = await res.json();
+  } catch {
+    throw makeError('phone_status_invalid_response', 'Meta phone status invalid response');
+  }
+
+  const status = payload?.status;
+  if (typeof status !== 'string' || status.length === 0 || status.length > 32) {
+    throw makeError('phone_status_invalid_response', 'Meta phone status invalid response');
+  }
+  return { status };
+}
+
+// =============================================================================
+// subscribeWabaApp
+// =============================================================================
+
+/**
+ * Inscreve o app na WABA. A Meta trata a chamada repetida como sucesso.
+ * Não envia override_callback_uri: o webhook continua o do app.
+ *
+ * @param {string} accessToken
+ * @param {string} wabaId
+ * @returns {Promise<{ ok: true }>}
+ */
+export async function subscribeWabaApp(accessToken, wabaId) {
+  if (typeof accessToken !== 'string' || accessToken.length === 0) {
+    throw makeError('subscribe_invalid_input', 'Meta subscribe: invalid input');
+  }
+  if (typeof wabaId !== 'string' || !META_ID_RE.test(wabaId)) {
+    throw makeError('subscribe_invalid_input', 'Meta subscribe: invalid input');
+  }
+
+  const { graphVersion } = getMetaServerConfig();
+  const url = new URL(`${GRAPH_BASE_URL}/${graphVersion}/${wabaId}/subscribed_apps`);
+
+  let res;
+  try {
+    res = await fetchWithTimeout(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw makeError('subscribe_timeout', 'Meta subscribe timed out');
+    }
+    throw makeError('subscribe_network_error', 'Meta subscribe network error');
+  }
+
+  if (!res.ok) {
+    const errObj = makeError('subscribe_failed', 'Meta subscribe failed');
+    errObj.graphStatus = res.status;
+    try {
+      const errPayload = await res.json();
+      const code = errPayload?.error?.code;
+      const subcode = errPayload?.error?.error_subcode;
+      if (typeof code === 'number') errObj.metaErrorCode = code;
+      if (typeof subcode === 'number') errObj.metaSubcode = subcode;
+    } catch {
+      // sem body JSON
+    }
+    throw errObj;
+  }
+
+  let payload;
+  try {
+    payload = await res.json();
+  } catch {
+    throw makeError('subscribe_invalid_response', 'Meta subscribe invalid response');
+  }
+  if (payload?.success !== true) {
+    throw makeError('subscribe_invalid_response', 'Meta subscribe invalid response');
+  }
+  return { ok: true };
 }

@@ -1,13 +1,13 @@
 // Registro de um phone_number_id já persistido na Meta Cloud API.
-// Única implementação usada por POST /instances/register e pelo onboarding/complete.
+// Única implementação usada por POST /instances/register e pelo onboarding.
 //
 // Ordem obrigatória:
 //   1. Instância da empresa autorizada, não excluída
 //   2. Credencial com access_token_enc
 //   3. registration_pin_enc preenchido → already_registered, sem Graph
-//   4. Decrypt do token, PIN CSPRNG, cifra do PIN
-//   5. registerPhoneNumber
-//   6. UPDATE do PIN somente onde registration_pin_enc IS NULL
+//   4. Decrypt do token e leitura do status
+//   5. Número operacional → sucesso sem /register e sem novo PIN
+//   6. PENDING ou UNVERIFIED → PIN CSPRNG, registerPhoneNumber, UPDATE do PIN
 //
 // PIN e token não vêm do chamador, não são logados e não voltam na resposta.
 // phone_number_id vem somente da linha da instância.
@@ -17,7 +17,16 @@ import {
   generateMetaRegistrationPin,
   encryptMetaRegistrationPin,
 } from './pinCrypto.js';
-import { registerPhoneNumber } from './graphClient.js';
+import { registerPhoneNumber, readPhoneNumberStatus } from './graphClient.js';
+
+const OPERATIONAL_STATUSES = new Set([
+  'CONNECTED',
+  'FLAGGED',
+  'RESTRICTED',
+  'RATE_LIMITED',
+]);
+
+const REGISTRABLE_STATUSES = new Set(['PENDING', 'UNVERIFIED']);
 
 function fail(status, error) {
   return { ok: false, status, error };
@@ -45,7 +54,6 @@ export async function registerStoredMetaPhone(svc, { companyId, instanceId }) {
     return fail(500, 'credential_unavailable');
   }
 
-  // Número já registrado: não chamar a Graph de novo.
   if (credential.registration_pin_enc !== null) {
     return fail(409, 'already_registered');
   }
@@ -55,6 +63,24 @@ export async function registerStoredMetaPhone(svc, { companyId, instanceId }) {
     plainToken = decryptMetaToken(credential.access_token_enc);
   } catch {
     return fail(500, 'credential_unavailable');
+  }
+
+  let phoneStatus;
+  try {
+    phoneStatus = await readPhoneNumberStatus(plainToken, instance.phone_number_id);
+  } catch (err) {
+    const code = err?.code;
+    if (code === 'phone_status_timeout' || code === 'phone_status_network_error') {
+      return fail(503, 'provider_unavailable');
+    }
+    return fail(502, 'registration_failed');
+  }
+
+  if (OPERATIONAL_STATUSES.has(phoneStatus.status)) {
+    return { ok: true };
+  }
+  if (!REGISTRABLE_STATUSES.has(phoneStatus.status)) {
+    return fail(409, 'registration_state_blocked');
   }
 
   const pin = generateMetaRegistrationPin();

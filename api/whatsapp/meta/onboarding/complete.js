@@ -18,8 +18,8 @@
 //  12. Token encryption (AES-256-GCM via encryptMetaToken)
 //  13. Persistência via connectOrReuseMetaWhatsAppConnection
 //      (RPC dispatcher; sem fallback para rpc_create_meta_whatsapp_connection)
-//  14. Registro do número (registerStoredMetaPhone), só após a credencial
-//      PIN já existente é sucesso idempotente; falha não conclui o onboarding
+//  14. Provisão: registro só de número pendente, inscrição da WABA e
+//      leitura inicial de templates. Falha não apaga a instância.
 //  15. Resposta sanitizada
 //
 // Segurança:
@@ -47,7 +47,7 @@ import { exchangeCodeForToken, listWabaPhoneNumbers, discoverAuthorizedWabas } f
 import { encryptMetaToken }                           from '../../../lib/meta-whatsapp/tokenCrypto.js';
 import { encryptSelectionPayload }                    from '../../../lib/meta-whatsapp/selectionTokenCrypto.js';
 import { connectOrReuseMetaWhatsAppConnection }       from '../../../lib/meta-whatsapp/connectOrReuseMetaWhatsAppConnection.js';
-import { registerStoredMetaPhone }                    from '../../../lib/meta-whatsapp/registerStoredMetaPhone.js';
+import { provisionMetaConnection }                    from '../../../lib/meta-whatsapp/provisionMetaConnection.js';
 
 // UUID v4 básico — mesma regex de validateMetaCaller.js.
 // Rejeita inputs obviamente inválidos antes de qualquer query no banco.
@@ -625,35 +625,34 @@ export default async function handler(req, res) {
   }
   logPhase(_cid, 'connection_rpc_result', { success: true, durationMs: Date.now() - _rpcT });
 
-  // ── 14. Registro na Meta, depois da credencial persistida ─────────────────
-  // Instância já reutilizada pelo RPC. PIN existente não dispara a Graph.
-  // Qualquer outra falha impede a resposta 200.
-  const _regT = Date.now();
-  const registration = await registerStoredMetaPhone(svc, {
+  // ── 14. Registro, inscrição da WABA e leitura inicial ─────────────────────
+  // A instância e a credencial já existem. Esta etapa não cria outra linha
+  // e não reescreve histórico. PIN existente ou número operacional não chama
+  // /register. A inscrição não envia override do webhook.
+  const _provT = Date.now();
+  const provision = await provisionMetaConnection(svc, {
     companyId,
     instanceId: instance.instance_id,
+    accessToken,
+    wabaId: instance.waba_id,
+    phoneNumberId: instance.phone_number_id,
+    knownPhoneIds: phones.map((phone) => phone.id),
   });
-  const registrationOk = registration.ok === true
-    || registration.error === 'already_registered';
-  if (!registrationOk) {
-    logPhase(_cid, 'phone_register_result', {
+  if (!provision.ok) {
+    logPhase(_cid, 'provision_result', {
       success: false,
-      safeErrorCategory: registration.error ?? 'internal_error',
-      durationMs: Date.now() - _regT,
+      safeErrorCategory: provision.error ?? 'internal_error',
+      durationMs: Date.now() - _provT,
     });
-    return res.status(registration.status ?? 500).json({
-      error: registration.error ?? 'internal_error',
+    return res.status(provision.status ?? 500).json({
+      error: provision.error ?? 'internal_error',
     });
   }
-  logPhase(_cid, 'phone_register_result', {
-    success: true,
-    durationMs: Date.now() - _regT,
-  });
+  logPhase(_cid, 'provision_result', { success: true, durationMs: Date.now() - _provT });
 
   // ── 15. Resposta sanitizada ───────────────────────────────────────────────
   // Campos NUNCA retornados: accessToken, ciphertext, access_token_enc,
-  //   company_id, connected_by (user.id), encryption_version, onboarding_id,
-  //   PIN e registration_pin_enc.
+  //   company_id, connected_by (user.id), encryption_version, onboarding_id.
   return res.status(200).json({
     instance: {
       id:              instance.instance_id,

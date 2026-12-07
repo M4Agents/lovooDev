@@ -161,10 +161,9 @@ vi.mock('../../../../lib/meta-whatsapp/selectionTokenCrypto.js', () => ({
   encryptSelectionPayload: (...args) => mockEncryptSelectionPayload(...args),
 }));
 
-// Mock: registro do número — implementação real coberta em register.test.js
-const mockRegisterStoredMetaPhone = vi.fn();
-vi.mock('../../../../lib/meta-whatsapp/registerStoredMetaPhone.js', () => ({
-  registerStoredMetaPhone: (...args) => mockRegisterStoredMetaPhone(...args),
+const mockProvisionMetaConnection = vi.fn();
+vi.mock('../../../../lib/meta-whatsapp/provisionMetaConnection.js', () => ({
+  provisionMetaConnection: (...args) => mockProvisionMetaConnection(...args),
 }));
 
 // Import do handler APÓS os mocks
@@ -333,6 +332,7 @@ function setupHappyPath() {
   setupGraphOk();
   setupEncryptOk();
   setupRpcOk();
+  mockProvisionMetaConnection.mockResolvedValue({ ok: true });
 }
 
 // =============================================================================
@@ -341,7 +341,7 @@ function setupHappyPath() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockRegisterStoredMetaPhone.mockResolvedValue({ ok: true });
+  mockProvisionMetaConnection.mockResolvedValue({ ok: true });
 });
 
 afterEach(() => {
@@ -2789,80 +2789,46 @@ describe('POST /api/whatsapp/meta/onboarding/complete', () => {
 
   }); // end INSTR describe
 
-  describe('REG: registro do número após a credencial', () => {
-    it('chama o registro depois do RPC, com a empresa e a instância persistidas', async () => {
+  describe('PROV: provisão depois da credencial', () => {
+    it('roda depois do RPC com a instância persistida e os números já listados', async () => {
       setupHappyPath();
       const res = makeRes();
       await handler(makeReq(), res);
 
       expect(res._status).toBe(200);
-      expect(mockRegisterStoredMetaPhone).toHaveBeenCalledTimes(1);
-      expect(mockRegisterStoredMetaPhone).toHaveBeenCalledWith(mockSvc, {
+      expect(mockProvisionMetaConnection).toHaveBeenCalledTimes(1);
+      expect(mockProvisionMetaConnection).toHaveBeenCalledWith(mockSvc, {
         companyId: FAKE_COMPANY_ID,
         instanceId: FAKE_INSTANCE_ID,
+        accessToken: FAKE_ACCESS_TOKEN,
+        wabaId: FAKE_WABA_ID,
+        phoneNumberId: FAKE_PHONE_ID,
+        knownPhoneIds: [FAKE_PHONE_ID],
       });
-      expect(mockRegisterStoredMetaPhone.mock.invocationCallOrder[0])
+      expect(mockProvisionMetaConnection.mock.invocationCallOrder[0])
         .toBeGreaterThan(mockSvc.rpc.mock.invocationCallOrder[0]);
+      expect(JSON.stringify(res._body)).not.toContain(FAKE_ACCESS_TOKEN);
     });
 
-    it('falha de registro não conclui o onboarding', async () => {
+    it('falha da provisão não conclui e não cria outra instância', async () => {
       setupHappyPath();
-      mockRegisterStoredMetaPhone.mockResolvedValue({
+      mockProvisionMetaConnection.mockResolvedValue({
         ok: false,
         status: 502,
-        error: 'registration_failed',
+        error: 'waba_subscribe_failed',
       });
 
       const res = makeRes();
       await handler(makeReq(), res);
 
       expect(res._status).toBe(502);
-      expect(res._body).toEqual({ error: 'registration_failed' });
-    });
-
-    it('número já registrado conclui sem nova chamada tratada como erro', async () => {
-      setupHappyPath();
-      mockRegisterStoredMetaPhone.mockResolvedValue({
-        ok: false,
-        status: 409,
-        error: 'already_registered',
-      });
-
-      const res = makeRes();
-      await handler(makeReq(), res);
-
-      expect(res._status).toBe(200);
-      expect(res._body.instance.id).toBe(FAKE_INSTANCE_ID);
-    });
-  });
-
-  describe('RENEW: Embedded Signup substitui a credencial da instância existente', () => {
-    it('grava só o ciphertext na mesma empresa e instância, sem PIN nem histórico', async () => {
-      setupHappyPath();
-      mockRegisterStoredMetaPhone.mockResolvedValue({
-        ok: false,
-        status: 409,
-        error: 'already_registered',
-      });
-
-      const res = makeRes();
-      await handler(makeReq(), res);
-
-      expect(res._status).toBe(200);
-      expect(res._body.instance.id).toBe(FAKE_INSTANCE_ID);
+      expect(res._body).toEqual({ error: 'waba_subscribe_failed' });
       expect(mockSvc.rpc).toHaveBeenCalledOnce();
-      const [rpcName, rpcParams] = mockSvc.rpc.mock.calls[0];
-      expect(rpcName).toBe('rpc_connect_or_reuse_meta_whatsapp_connection');
-      expect(rpcParams.p_company_id).toBe(FAKE_COMPANY_ID);
-      expect(rpcParams.p_phone_number_id).toBe(FAKE_PHONE_ID);
-      expect(rpcParams.p_access_token_enc).toBe(FAKE_CIPHERTEXT);
-      expect(rpcParams.p_access_token_enc).not.toBe(FAKE_ACCESS_TOKEN);
-      expect(rpcParams).not.toHaveProperty('p_registration_pin_enc');
       expect(mockSvc.from.mock.calls.map(([table]) => table))
         .toEqual(['meta_whatsapp_onboarding']);
     });
 
-    it('falha da RPC não conclui e não chama o registro', async () => {
+    it('falha da RPC não inicia registro, inscrição nem sincronização', async () => {
       setupHappyPath();
       mockSvc.rpc.mockResolvedValue({
         data: null,
@@ -2874,28 +2840,7 @@ describe('POST /api/whatsapp/meta/onboarding/complete', () => {
 
       expect(res._status).toBe(409);
       expect(res._body).toEqual({ error: 'authorization_stale' });
-      expect(mockSvc.rpc).toHaveBeenCalledOnce();
-      expect(mockRegisterStoredMetaPhone).not.toHaveBeenCalled();
-      expect(mockSvc.from.mock.calls.map(([table]) => table))
-        .toEqual(['meta_whatsapp_onboarding']);
-    });
-
-    it('falha depois da credencial não dispara outro write na instância', async () => {
-      setupHappyPath();
-      mockRegisterStoredMetaPhone.mockResolvedValue({
-        ok: false,
-        status: 502,
-        error: 'registration_failed',
-      });
-
-      const res = makeRes();
-      await handler(makeReq(), res);
-
-      expect(res._status).toBe(502);
-      expect(res._body).toEqual({ error: 'registration_failed' });
-      expect(mockSvc.rpc).toHaveBeenCalledOnce();
-      expect(mockSvc.from.mock.calls.map(([table]) => table))
-        .toEqual(['meta_whatsapp_onboarding']);
+      expect(mockProvisionMetaConnection).not.toHaveBeenCalled();
     });
   });
 
