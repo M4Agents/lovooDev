@@ -1581,7 +1581,7 @@
       "confirmDescription": "Esta ação interromperá novos envios pela integração oficial do Lovoo CRM nesta instância.",
       "confirmPreserve": "O histórico de mensagens será preservado e o número continuará vinculado à empresa.",
       "confirmMeta": "A desconexão no Lovoo não revoga a autorização na Meta.",
-      "confirmReconnect": "A reconexão ainda não está disponível nesta versão.",
+      "confirmReconnect": "A reconexão confirma a inscrição no webhook com a credencial já gravada.",
       "cancel": "Cancelar",
       "confirm": "Confirmar desconexão",
       "confirming": "Desconectando...",
@@ -1592,6 +1592,20 @@
       "errorNotFound": "Instância não encontrada ou indisponível.",
       "errorConflict": "O estado atual da instância não permite desconexão.",
       "errorGeneric": "Não foi possível desconectar. Tente novamente."
+    },
+    "reconnect": {
+      "action": "Reconectar",
+      "pending": "Reconectando...",
+      "registeredHint": "Conectado indica a conexão registrada. Não comprova a inscrição no webhook.",
+      "success": "Inscrição no webhook confirmada. A instância, o número e o histórico permanecem os mesmos.",
+      "subscriptionNotConfirmed": "A conexão continua registrada, mas a inscrição no webhook não foi confirmada. Tente novamente.",
+      "errorUnavailable": "A Meta não confirmou a inscrição agora. Tente novamente.",
+      "errorReauth": "A credencial atual não autoriza a inscrição. A reconexão não abre uma nova autorização.",
+      "errorForbidden": "Você não tem permissão para reconectar esta instância.",
+      "errorNotFound": "Instância não encontrada ou indisponível.",
+      "errorConflict": "O estado atual da instância não permite esta reconexão.",
+      "errorSession": "Sessão inválida ou expirada. Entre novamente.",
+      "errorGeneric": "Não foi possível confirmar a inscrição. Tente novamente."
     },
     "onboarding": {
       "preparing": "Preparando conexão...",

@@ -49,6 +49,15 @@ export interface MetaDisconnectInstanceResponse {
   status:      'disconnected'
 }
 
+// 200 deste endpoint significa inscrição confirmada na WABA.
+// O status connected da lista não comprova essa inscrição.
+
+export interface MetaReconnectInstanceResponse {
+  ok:          true
+  instance_id: string
+  status:      'connected'
+}
+
 // ── POST /api/whatsapp/meta/onboarding/start ─────────────────────────────────
 // Resposta inclui App ID, Config ID, state e expires_at (TTL da sessão).
 // App secret nunca aparece aqui.

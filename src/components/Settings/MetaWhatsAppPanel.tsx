@@ -76,11 +76,15 @@ function StatusBadge({ status }: StatusBadgeProps) {
 function InstanceCard({
   instance,
   canDisconnect,
+  reconnecting,
   onRequestDisconnect,
+  onReconnect,
 }: {
   instance: MetaWhatsAppInstance
   canDisconnect: boolean
+  reconnecting: boolean
   onRequestDisconnect: (instance: MetaWhatsAppInstance) => void
+  onReconnect: (instance: MetaWhatsAppInstance) => void
 }) {
   const { t } = useTranslation('settings.app')
   const displayName = instance.display_name ?? instance.verified_name ?? '—'
@@ -100,6 +104,9 @@ function InstanceCard({
               {instance.phone_number}
             </p>
           )}
+          {showDisconnect && (
+            <p className="text-xs text-slate-500 mt-1">{t('metaWhatsApp.reconnect.registeredHint')}</p>
+          )}
         </div>
       </div>
       <div className="flex items-center gap-2 shrink-0">
@@ -107,8 +114,25 @@ function InstanceCard({
         {showDisconnect && (
           <button
             type="button"
+            onClick={() => onReconnect(instance)}
+            disabled={reconnecting}
+            aria-busy={reconnecting}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            {reconnecting ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                {t('metaWhatsApp.reconnect.pending')}
+              </>
+            ) : t('metaWhatsApp.reconnect.action')}
+          </button>
+        )}
+        {showDisconnect && (
+          <button
+            type="button"
             onClick={() => onRequestDisconnect(instance)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-600 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors"
+            disabled={reconnecting}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-600 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
           >
             <Unlink className="w-3.5 h-3.5" />
             {t('metaWhatsApp.disconnect.action')}
@@ -147,6 +171,40 @@ function mapDisconnectError(message: string, translate: (key: string) => string)
     return translate('disconnect.errorForbidden')
   }
   return translate('disconnect.errorGeneric')
+}
+
+function mapReconnectError(message: string, translate: (key: string) => string): string {
+  if (
+    message === 'waba_subscribe_failed' ||
+    message === 'waba_subscribe_unconfirmed'
+  ) {
+    return translate('reconnect.subscriptionNotConfirmed')
+  }
+  if (message === 'provider_unavailable' || message === 'provider_error') {
+    return translate('reconnect.errorUnavailable')
+  }
+  if (message === 'credential_reauth_required' || message === 'credential_unavailable') {
+    return translate('reconnect.errorReauth')
+  }
+  if (
+    message === 'Autenticação necessária' ||
+    message === 'Sessão inválida ou expirada' ||
+    message === 'unauthorized'
+  ) {
+    return translate('reconnect.errorSession')
+  }
+  if (
+    message === 'Permissão insuficiente para esta operação' ||
+    message === 'Partner sem assignment ativo para esta empresa' ||
+    message === 'Meta WhatsApp não habilitado para esta empresa' ||
+    message === 'Acesso negado a esta empresa' ||
+    message === 'Empresa não encontrada ou sem acesso'
+  ) {
+    return translate('reconnect.errorForbidden')
+  }
+  if (message === 'instance_not_found') return translate('reconnect.errorNotFound')
+  if (message === 'instance_state_conflict') return translate('reconnect.errorConflict')
+  return translate('reconnect.errorGeneric')
 }
 
 function shouldRefreshAfterDisconnectError(message: string): boolean {
@@ -241,24 +299,57 @@ export function MetaWhatsAppPanel() {
   const [disconnecting, setDisconnecting]     = useState(false)
   const [disconnectError, setDisconnectError] = useState<string | null>(null)
   const [disconnectSuccess, setDisconnectSuccess] = useState<string | null>(null)
+  const [reconnectingId, setReconnectingId]       = useState<string | null>(null)
+  const [reconnectError, setReconnectError]       = useState<string | null>(null)
+  const [reconnectSuccess, setReconnectSuccess]   = useState<string | null>(null)
 
   // Geração do contexto de desconexão. Incrementa a cada troca de empresa
   // para que callbacks assíncronos da empresa anterior não atualizem a UI.
   const disconnectGenerationRef = useRef(0)
   // Guard síncrono: o estado `disconnecting` só bloqueia no próximo render.
   const disconnectInFlightRef   = useRef(false)
+  const reconnectInFlightRef    = useRef(false)
 
   useEffect(() => {
     disconnectGenerationRef.current += 1
     disconnectInFlightRef.current = false
+    reconnectInFlightRef.current = false
     setPendingInstance(null)
     setDisconnecting(false)
     setDisconnectError(null)
     setDisconnectSuccess(null)
+    setReconnectingId(null)
+    setReconnectError(null)
+    setReconnectSuccess(null)
   }, [company?.id])
 
+  const requestReconnect = async (instance: MetaWhatsAppInstance) => {
+    if (!company?.id || reconnectInFlightRef.current || disconnectInFlightRef.current) return
+
+    reconnectInFlightRef.current = true
+    const startedGeneration = disconnectGenerationRef.current
+    const startedCompanyId = company.id
+    setReconnectingId(instance.id)
+    setReconnectError(null)
+    setReconnectSuccess(null)
+    try {
+      await metaWhatsAppApi.reconnectInstance(startedCompanyId, instance.id)
+      if (disconnectGenerationRef.current !== startedGeneration) return
+      setReconnectSuccess(mw('reconnect.success'))
+    } catch (err: unknown) {
+      if (disconnectGenerationRef.current !== startedGeneration) return
+      const message = err instanceof Error ? err.message : 'internal_error'
+      setReconnectError(mapReconnectError(message, mw))
+    } finally {
+      if (disconnectGenerationRef.current === startedGeneration) {
+        reconnectInFlightRef.current = false
+        setReconnectingId(null)
+      }
+    }
+  }
+
   const requestDisconnect = (instance: MetaWhatsAppInstance) => {
-    if (disconnecting || disconnectInFlightRef.current) return
+    if (disconnecting || disconnectInFlightRef.current || reconnectInFlightRef.current) return
     setDisconnectError(null)
     setDisconnectSuccess(null)
     setPendingInstance(instance)
@@ -517,6 +608,18 @@ export function MetaWhatsAppPanel() {
         </p>
       )}
 
+      {reconnectSuccess && (
+        <p className="text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2" role="status">
+          {reconnectSuccess}
+        </p>
+      )}
+
+      {reconnectError && (
+        <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2" role="alert">
+          {reconnectError}
+        </p>
+      )}
+
       {/* Lista */}
       <div className="space-y-2">
         {instances.map((instance) => (
@@ -524,7 +627,9 @@ export function MetaWhatsAppPanel() {
             key={instance.id}
             instance={instance}
             canDisconnect={canConnectMetaWhatsApp}
+            reconnecting={reconnectingId === instance.id}
             onRequestDisconnect={requestDisconnect}
+            onReconnect={(item) => { void requestReconnect(item) }}
           />
         ))}
       </div>
