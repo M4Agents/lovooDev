@@ -53,8 +53,10 @@ vi.mock('../../../../lib/meta-whatsapp/pinCrypto.js', () => ({
 }));
 
 const mockRegisterPhoneNumber = vi.fn();
+const mockReadPhoneNumberStatus = vi.fn().mockResolvedValue({ status: 'PENDING' });
 vi.mock('../../../../lib/meta-whatsapp/graphClient.js', () => ({
   registerPhoneNumber: (...args) => mockRegisterPhoneNumber(...args),
+  readPhoneNumberStatus: (...args) => mockReadPhoneNumberStatus(...args),
 }));
 
 import handler from '../register.js';
@@ -177,6 +179,7 @@ function makeGraphError(code, extras = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockReadPhoneNumberStatus.mockResolvedValue({ status: 'PENDING' });
 });
 
 // =============================================================================
@@ -443,6 +446,7 @@ it('RG-20: registration_pin_enc já preenchido → 409 already_registered + ZERO
   expect(res._status).toBe(409);
   expect(res._body.error).toBe('already_registered');
   expect(mockRegisterPhoneNumber).not.toHaveBeenCalled();
+  expect(mockReadPhoneNumberStatus).not.toHaveBeenCalled();
 });
 
 // =============================================================================
@@ -697,5 +701,52 @@ describe('Segurança e partial failure', () => {
     await handler(req, res);
     expect(consoleSpy).not.toHaveBeenCalled();
     consoleSpy.mockRestore();
+  });
+});
+
+describe('Número sem PIN e sem chamada destrutiva', () => {
+  it('CONNECTED não chama /register nem grava PIN', async () => {
+    setupHappyPath();
+    mockReadPhoneNumberStatus.mockResolvedValue({ status: 'CONNECTED' });
+    const res = makeRes();
+    await handler(makeReq(), res);
+    expect(res._status).toBe(200);
+    expect(res._body).toEqual({ ok: true });
+    expect(mockRegisterPhoneNumber).not.toHaveBeenCalled();
+    expect(mockSvc.from).toHaveBeenCalledTimes(2);
+  });
+
+  it('timeout da leitura não registra', async () => {
+    setupHappyPath();
+    mockReadPhoneNumberStatus.mockRejectedValue(makeGraphError('phone_status_timeout'));
+    const res = makeRes();
+    await handler(makeReq(), res);
+    expect(res._status).toBe(503);
+    expect(res._body).toEqual({ error: 'provider_unavailable' });
+    expect(mockRegisterPhoneNumber).not.toHaveBeenCalled();
+  });
+
+  it('UNVERIFIED registra uma vez', async () => {
+    setupHappyPath();
+    mockReadPhoneNumberStatus.mockResolvedValue({ status: 'UNVERIFIED' });
+    const res = makeRes();
+    await handler(makeReq(), res);
+    expect(res._status).toBe(200);
+    expect(mockRegisterPhoneNumber).toHaveBeenCalledTimes(1);
+    expect(mockRegisterPhoneNumber).toHaveBeenCalledWith(
+      FAKE_PLAIN_TOKEN,
+      FAKE_PHONE_ID,
+      FAKE_PIN,
+    );
+  });
+
+  it('status bloqueado não chama /register', async () => {
+    setupHappyPath();
+    mockReadPhoneNumberStatus.mockResolvedValue({ status: 'BANNED' });
+    const res = makeRes();
+    await handler(makeReq(), res);
+    expect(res._status).toBe(409);
+    expect(res._body).toEqual({ error: 'registration_state_blocked' });
+    expect(mockRegisterPhoneNumber).not.toHaveBeenCalled();
   });
 });

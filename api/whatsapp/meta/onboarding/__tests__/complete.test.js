@@ -161,6 +161,11 @@ vi.mock('../../../../lib/meta-whatsapp/selectionTokenCrypto.js', () => ({
   encryptSelectionPayload: (...args) => mockEncryptSelectionPayload(...args),
 }));
 
+const mockProvisionMetaConnection = vi.fn();
+vi.mock('../../../../lib/meta-whatsapp/provisionMetaConnection.js', () => ({
+  provisionMetaConnection: (...args) => mockProvisionMetaConnection(...args),
+}));
+
 // Import do handler APÓS os mocks
 import handler from '../complete.js';
 
@@ -327,6 +332,7 @@ function setupHappyPath() {
   setupGraphOk();
   setupEncryptOk();
   setupRpcOk();
+  mockProvisionMetaConnection.mockResolvedValue({ ok: true });
 }
 
 // =============================================================================
@@ -335,6 +341,7 @@ function setupHappyPath() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockProvisionMetaConnection.mockResolvedValue({ ok: true });
 });
 
 afterEach(() => {
@@ -2781,5 +2788,60 @@ describe('POST /api/whatsapp/meta/onboarding/complete', () => {
     });
 
   }); // end INSTR describe
+
+  describe('PROV: provisão depois da credencial', () => {
+    it('roda depois do RPC com a instância persistida e os números já listados', async () => {
+      setupHappyPath();
+      const res = makeRes();
+      await handler(makeReq(), res);
+
+      expect(res._status).toBe(200);
+      expect(mockProvisionMetaConnection).toHaveBeenCalledTimes(1);
+      expect(mockProvisionMetaConnection).toHaveBeenCalledWith(mockSvc, {
+        companyId: FAKE_COMPANY_ID,
+        instanceId: FAKE_INSTANCE_ID,
+        accessToken: FAKE_ACCESS_TOKEN,
+        wabaId: FAKE_WABA_ID,
+        phoneNumberId: FAKE_PHONE_ID,
+        knownPhoneIds: [FAKE_PHONE_ID],
+      });
+      expect(mockProvisionMetaConnection.mock.invocationCallOrder[0])
+        .toBeGreaterThan(mockSvc.rpc.mock.invocationCallOrder[0]);
+      expect(JSON.stringify(res._body)).not.toContain(FAKE_ACCESS_TOKEN);
+    });
+
+    it('falha da provisão não conclui e não cria outra instância', async () => {
+      setupHappyPath();
+      mockProvisionMetaConnection.mockResolvedValue({
+        ok: false,
+        status: 502,
+        error: 'waba_subscribe_failed',
+      });
+
+      const res = makeRes();
+      await handler(makeReq(), res);
+
+      expect(res._status).toBe(502);
+      expect(res._body).toEqual({ error: 'waba_subscribe_failed' });
+      expect(mockSvc.rpc).toHaveBeenCalledOnce();
+      expect(mockSvc.from.mock.calls.map(([table]) => table))
+        .toEqual(['meta_whatsapp_onboarding']);
+    });
+
+    it('falha da RPC não inicia registro, inscrição nem sincronização', async () => {
+      setupHappyPath();
+      mockSvc.rpc.mockResolvedValue({
+        data: null,
+        error: { code: 'P0003', message: 'authorization_stale' },
+      });
+
+      const res = makeRes();
+      await handler(makeReq(), res);
+
+      expect(res._status).toBe(409);
+      expect(res._body).toEqual({ error: 'authorization_stale' });
+      expect(mockProvisionMetaConnection).not.toHaveBeenCalled();
+    });
+  });
 
 }); // end outer describe
