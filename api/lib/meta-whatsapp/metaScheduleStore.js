@@ -82,33 +82,6 @@ export async function createMetaSchedule(svc, auth, input) {
     occurrence_at: row.scheduled_for,
   })
   if (error) return { ok: false, status: 400, error: 'invalid_request', message: 'Não foi possível criar o agendamento.' }
-
-  const preview = row.body || row.template_name || 'Mídia'
-  const { data: history, error: historyError } = await svc.from('meta_messages').insert({
-    company_id: auth.companyId,
-    conversation_id: conversation.conversation.id,
-    instance_id: input.instanceId,
-    meta_message_id: `sched.${id}`,
-    direction: 'outbound',
-    message_type: row.message_kind,
-    body: preview,
-    provider_timestamp: new Date().toISOString(),
-    scheduled_message_id: id,
-    ...(row.template_name ? { template_name: row.template_name, template_language: row.template_language } : {}),
-  }).select('id').single()
-  if (historyError || !history?.id) {
-    await svc.rpc('cancel_meta_scheduled_message', {
-      p_company_id: auth.companyId,
-      p_id: id,
-      p_runtime: runtime,
-      p_reason: 'Não foi possível mostrar o agendamento no chat.',
-    })
-    return { ok: false, status: 500, error: 'internal_error' }
-  }
-  const { error: linkError } = await svc.from('meta_scheduled_messages').update({
-    history_message_id: history.id,
-  }).eq('id', id).eq('company_id', auth.companyId).eq('runtime', runtime)
-  if (linkError) return { ok: false, status: 500, error: 'internal_error' }
   return { ok: true, id }
 }
 

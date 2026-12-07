@@ -163,6 +163,51 @@ describe('agendamento Meta', () => {
     }), readyTables)
     expect(await processMetaScheduledRow(uncertain, row())).toBe('uncertain')
     expect(uncertain.calls.some((call) => call.name === 'settle_meta_scheduled_message' && call.args.p_outcome === 'uncertain')).toBe(true)
+    expect(uncertain.calls.some((call) => call.table === 'meta_messages')).toBe(false)
+  })
+
+  it('publica no chat somente o envio confirmado, sem duplicar', async () => {
+    const { processMetaScheduledRow } = await import('../metaScheduleDispatch.js')
+    const { createMetaSchedule } = await import('../metaScheduleStore.js')
+    const writes = []
+    const svc = {
+      rpc: async (name) => ({ data: name === 'authorize_meta_scheduled_submission' ? 'authorized' : 'sent', error: null }),
+      from(table) {
+        const builder = {
+          select: () => builder,
+          eq: () => builder,
+          insert(body) { writes.push({ table, body }); return builder },
+          update(body) { writes.push({ table, body }); return builder },
+          maybeSingle: async () => ({ data: table === 'meta_messages' ? null : readyTables[table]?.data ?? null, error: null }),
+          then: (resolve, reject) => Promise.resolve({ data: { id: 'hist-1' }, error: null }).then(resolve, reject),
+        }
+        return builder
+      },
+    }
+    sendTextMessage.mockResolvedValueOnce({ messageId: 'wamid.confirmado' })
+    expect(await processMetaScheduledRow(svc, row())).toBe('sent')
+    const chatInserts = writes.filter((item) => item.table === 'meta_messages' && item.body.direction === 'outbound')
+    expect(chatInserts).toHaveLength(1)
+    expect(chatInserts[0].body.meta_message_id).toBe('wamid.confirmado')
+    expect(chatInserts[0].body.provider_timestamp).toEqual(expect.any(String))
+
+    const createdTables = []
+    const created = await createMetaSchedule({
+      from(table) {
+        createdTables.push(table)
+        const builder = {
+          insert: () => builder,
+          then: (resolve, reject) => Promise.resolve({ error: null }).then(resolve, reject),
+        }
+        return builder
+      },
+    }, { companyId: COMPANY, userId: USER }, {
+      conversationId: CONVERSATION,
+      instanceId: INSTANCE,
+      value: row(),
+    })
+    expect(created.ok).toBe(true)
+    expect(createdTables).not.toContain('meta_messages')
   })
 
   it('cancela por resposta apenas no runtime do ambiente', async () => {
