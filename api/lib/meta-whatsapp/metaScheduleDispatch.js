@@ -177,11 +177,42 @@ async function settle(svc, row, outcome, graphId, failureCode, reason) {
 }
 
 async function promoteHistory(svc, row, messageId) {
-  if (!row.history_message_id) return
-  await svc.from('meta_messages').update({
-    meta_message_id: messageId,
-    provider_timestamp: new Date().toISOString(),
-  }).eq('id', row.history_message_id).eq('company_id', row.company_id).eq('instance_id', row.instance_id)
+  const sentAt = new Date().toISOString()
+  const preview = String(row.body || row.template_name || 'Mídia')
+  let historyId = row.history_message_id
+  if (!historyId) {
+    const { data: existing } = await svc.from('meta_messages').select('id')
+      .eq('company_id', row.company_id)
+      .eq('instance_id', row.instance_id)
+      .eq('conversation_id', row.conversation_id)
+      .eq('scheduled_message_id', row.id)
+      .maybeSingle()
+    historyId = existing?.id
+  }
+  if (historyId) {
+    await svc.from('meta_messages').update({
+      meta_message_id: messageId,
+      provider_timestamp: sentAt,
+    }).eq('id', historyId).eq('company_id', row.company_id).eq('instance_id', row.instance_id).eq('conversation_id', row.conversation_id)
+  } else {
+    const { data: history } = await svc.from('meta_messages').insert({
+      company_id: row.company_id,
+      conversation_id: row.conversation_id,
+      instance_id: row.instance_id,
+      meta_message_id: messageId,
+      direction: 'outbound',
+      message_type: row.message_kind,
+      body: preview,
+      provider_timestamp: sentAt,
+      scheduled_message_id: row.id,
+      ...(row.template_name ? { template_name: row.template_name, template_language: row.template_language } : {}),
+    }).select('id').maybeSingle()
+    historyId = history?.id || null
+    if (historyId) {
+      await svc.from('meta_scheduled_messages').update({ history_message_id: historyId })
+        .eq('id', row.id).eq('company_id', row.company_id).eq('runtime', row.runtime)
+    }
+  }
   await svc.from('meta_whatsapp_messages').insert({
     company_id: row.company_id,
     instance_id: row.instance_id,
@@ -194,7 +225,7 @@ async function promoteHistory(svc, row, messageId) {
       companyId: row.company_id,
       instanceId: row.instance_id,
       conversationId: row.conversation_id,
-      providerTimestamp: new Date().toISOString(),
+      providerTimestamp: sentAt,
       preview: String(row.body || row.template_name || 'Mídia').slice(0, 100),
     })
   } catch {
@@ -231,21 +262,6 @@ async function enqueueNext(svc, row) {
     cancel_scope: row.cancel_scope,
   })
   if (error) return
-  const { data: history } = await svc.from('meta_messages').insert({
-    company_id: row.company_id,
-    conversation_id: row.conversation_id,
-    instance_id: row.instance_id,
-    meta_message_id: `sched.${id}`,
-    direction: 'outbound',
-    message_type: row.message_kind,
-    body: row.body || row.template_name || 'Mídia',
-    provider_timestamp: new Date().toISOString(),
-    scheduled_message_id: id,
-  }).select('id').single()
-  if (history?.id) {
-    await svc.from('meta_scheduled_messages').update({ history_message_id: history.id })
-      .eq('id', id).eq('company_id', row.company_id).eq('runtime', row.runtime)
-  }
 }
 
 export async function processMetaScheduledRow(svc, row) {
