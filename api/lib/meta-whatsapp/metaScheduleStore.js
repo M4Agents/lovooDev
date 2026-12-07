@@ -21,22 +21,31 @@ export function readScheduleInput(body) {
   const recurringType = body?.recurring_type || 'none'
   const cancelScope = body?.cancel_scope || 'next_only'
   const mediaKind = kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'document'
-  const textOk = kind !== 'text' || (typeof body?.body === 'string' && body.body.trim().length > 0)
-  const templateOk = kind !== 'template' || (body?.template_name && body?.template_language)
-  const mediaOk = !mediaKind || body?.media_asset_id
-  if (!KINDS.has(kind) || !RECURRING.has(recurringType) || !SCOPES.has(cancelScope) || !scheduledFor || !textOk || !templateOk || !mediaOk) {
-    return { ok: false, error: 'invalid_request' }
+  const textBody = typeof body?.body === 'string' ? body.body.trim() : ''
+  if (!KINDS.has(kind) || !RECURRING.has(recurringType) || !SCOPES.has(cancelScope) || !scheduledFor) {
+    return { ok: false, error: 'invalid_request', message: 'Informe data, hora e fuso válidos.' }
   }
-  if (scheduledFor.getTime() < Date.now() - 60_000) return { ok: false, error: 'invalid_request' }
+  if (scheduledFor.getTime() < Date.now() - 60_000) {
+    return { ok: false, error: 'invalid_request', message: 'Escolha uma data e hora futuras.' }
+  }
+  if (kind === 'text' && textBody.length === 0) {
+    return { ok: false, error: 'invalid_request', message: 'Digite a mensagem.' }
+  }
+  if (kind === 'template' && (!body?.template_name || !body?.template_language)) {
+    return { ok: false, error: 'invalid_request', message: 'Selecione um template.' }
+  }
+  if (mediaKind && !body?.media_asset_id) {
+    return { ok: false, error: 'invalid_request', message: 'Selecione um arquivo da biblioteca.' }
+  }
   return {
     ok: true,
     value: {
       message_kind: kind,
-      body: clean(body?.body, 4096),
-      media_asset_id: body?.media_asset_id || null,
-      template_name: body?.template_name || null,
-      template_language: body?.template_language || null,
-      template_components: body?.template_components ?? null,
+      body: kind === 'template' ? null : clean(textBody, kind === 'text' ? 4096 : 1024),
+      media_asset_id: mediaKind ? body.media_asset_id : null,
+      template_name: kind === 'template' ? body.template_name : null,
+      template_language: kind === 'template' ? body.template_language : null,
+      template_components: kind === 'template' ? (body?.template_components ?? null) : null,
       timezone,
       scheduled_local_date: date,
       scheduled_local_time: time,
@@ -72,7 +81,7 @@ export async function createMetaSchedule(svc, auth, input) {
     ...row,
     occurrence_at: row.scheduled_for,
   })
-  if (error) return { ok: false, status: 400, error: 'invalid_request' }
+  if (error) return { ok: false, status: 400, error: 'invalid_request', message: 'Não foi possível criar o agendamento.' }
 
   const preview = row.body || row.template_name || 'Mídia'
   const { data: history, error: historyError } = await svc.from('meta_messages').insert({
