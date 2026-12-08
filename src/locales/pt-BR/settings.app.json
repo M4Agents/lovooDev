@@ -1607,6 +1607,15 @@
       "errorSession": "Sessão inválida ou expirada. Entre novamente.",
       "errorGeneric": "Não foi possível confirmar a inscrição. Tente novamente."
     },
+    "diagnose": {
+      "action": "Diagnosticar",
+      "pending": "Diagnosticando...",
+      "result": "Diagnóstico da Demo",
+      "errorSession": "Sessão inválida ou expirada. Entre novamente.",
+      "errorForbidden": "Você não tem permissão para diagnosticar esta instância.",
+      "errorNotFound": "Instância não encontrada ou indisponível.",
+      "errorGeneric": "Não foi possível ler o diagnóstico. Tente novamente."
+    },
     "onboarding": {
       "preparing": "Preparando conexão...",
       "completing": "Finalizando..."

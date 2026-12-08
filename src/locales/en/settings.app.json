@@ -1518,6 +1518,15 @@
       "errorSession": "Invalid or expired session. Sign in again.",
       "errorGeneric": "The subscription could not be confirmed. Try again."
     },
+    "diagnose": {
+      "action": "Diagnose",
+      "pending": "Diagnosing...",
+      "result": "Demo diagnosis",
+      "errorSession": "Invalid or expired session. Sign in again.",
+      "errorForbidden": "You do not have permission to diagnose this instance.",
+      "errorNotFound": "Instance not found or unavailable.",
+      "errorGeneric": "The diagnosis could not be read. Try again."
+    },
     "onboarding": {
       "preparing": "Preparing connection...",
       "completing": "Finalizing..."
