@@ -1518,6 +1518,15 @@
       "errorSession": "Sesión inválida o expirada. Inicie sesión de nuevo.",
       "errorGeneric": "No fue posible confirmar la suscripción. Inténtelo de nuevo."
     },
+    "diagnose": {
+      "action": "Diagnosticar",
+      "pending": "Diagnosticando...",
+      "result": "Diagnóstico de la Demo",
+      "errorSession": "Sesión inválida o expirada. Inicie sesión de nuevo.",
+      "errorForbidden": "No tiene permiso para diagnosticar esta instancia.",
+      "errorNotFound": "Instancia no encontrada o no disponible.",
+      "errorGeneric": "No fue posible leer el diagnóstico. Inténtelo de nuevo."
+    },
     "onboarding": {
       "preparing": "Preparando conexión...",
       "completing": "Finalizando..."

@@ -39,6 +39,7 @@ vi.mock('../../../services/metaWhatsAppApi', () => ({
   metaWhatsAppApi: {
     disconnectInstance: vi.fn(),
     reconnectInstance: vi.fn(),
+    diagnoseDemoInstance: vi.fn(),
   },
 }))
 
@@ -565,5 +566,83 @@ describe('reconexão da instância conectada', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Reconectar$/ }))
     expect(await screen.findByText(/Inscrição no webhook confirmada/)).toBeTruthy()
     expect(metaWhatsAppApi.reconnectInstance).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('diagnóstico da Demo', () => {
+  const DEMO_ID = '263551e2-63c1-4bdc-a9c6-5a7a9ce2d056'
+
+  it('só oferece o botão na instância Demo e mostra o relatório', async () => {
+    render(<MetaWhatsAppPanel />)
+    expect(screen.queryByRole('button', { name: /^Diagnosticar$/ })).toBeNull()
+    cleanup()
+
+    const demo = makeInstance('connected')
+    demo.id = DEMO_ID
+    mockListed({ id: '1eaf81e2-01d5-43bb-94de-6938e35ba411' }, demo, mockRefresh)
+    vi.mocked(metaWhatsAppApi.diagnoseDemoInstance).mockResolvedValue({
+      ok: true,
+      subscribed_apps: {
+        available: true,
+        error: null,
+        graph_status: null,
+        meta_error_code: null,
+        meta_subcode: null,
+        configured_app_subscribed: true,
+        override_callback_uri_present: false,
+        app_ids: ['111'],
+      },
+      app_webhook: {
+        available: true,
+        error: null,
+        graph_status: null,
+        meta_error_code: null,
+        meta_subcode: null,
+        messages_subscribed: true,
+        matches_prod_webhook: true,
+      },
+      effective_callback: {
+        source: 'app_subscription',
+        matches_prod_webhook: true,
+        host: 'app.lovoocrm.com',
+        path: '/api/whatsapp/meta/webhook',
+      },
+      waba: {
+        available: true,
+        error: null,
+        graph_status: null,
+        meta_error_code: null,
+        meta_subcode: null,
+        account_mode: null,
+      },
+      phone: {
+        available: true,
+        error: null,
+        graph_status: null,
+        meta_error_code: null,
+        meta_subcode: null,
+        platform_type: 'CLOUD_API',
+        account_mode: 'LIVE',
+      },
+      credential: {
+        available: true,
+        error: null,
+        graph_status: null,
+        meta_error_code: null,
+        meta_subcode: null,
+        type: 'USER',
+        scopes: ['whatsapp_business_messaging'],
+      },
+    })
+
+    render(<MetaWhatsAppPanel />)
+    fireEvent.click(screen.getByRole('button', { name: /^Diagnosticar$/ }))
+
+    expect(await screen.findByText(/platform_type: CLOUD_API/)).toBeTruthy()
+    expect(screen.getByText(/phone.account_mode: LIVE/)).toBeTruthy()
+    expect(metaWhatsAppApi.diagnoseDemoInstance).toHaveBeenCalledWith(
+      '1eaf81e2-01d5-43bb-94de-6938e35ba411',
+      DEMO_ID,
+    )
   })
 })

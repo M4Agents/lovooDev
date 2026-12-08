@@ -62,6 +62,7 @@ import type {
   MetaTemplateParameterValues,
   MetaWabaSelectionOption,
   MetaDisconnectInstanceResponse,
+  MetaDemoDiagnosis,
   MetaReconnectInstanceResponse,
   MetaWhatsAppInstance,
   MetaTemplateButton,
@@ -306,6 +307,37 @@ export const metaWhatsAppApi = {
     }
 
     return { ok: true, instance_id: data.instance_id, status: 'connected' }
+  },
+
+  /**
+   * Lê subscribed_apps, o webhook do app e os metadados do número da Demo.
+   * Não envia escrita à Graph e não devolve a credencial.
+   */
+  async diagnoseDemoInstance(
+    companyId: string,
+    instanceId: string,
+  ): Promise<MetaDemoDiagnosis> {
+    if (!companyId) throw new Error('company_id é obrigatório')
+    if (!instanceId) throw new Error('instance_id é obrigatório')
+
+    const headers = await getAuthHeaders()
+    const res = await fetch('/api/whatsapp/meta/instances/diagnose', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        company_id: companyId,
+        instance_id: instanceId,
+      }),
+    })
+
+    const data = await res.json().catch(() => ({}) as Record<string, unknown>) as MetaDemoDiagnosis & { error?: string }
+    if (!res.ok) {
+      throw new Error(data.error ?? 'Erro ao diagnosticar instância Meta WhatsApp')
+    }
+    if (data.ok !== true || !data.subscribed_apps || !data.phone || !data.credential) {
+      throw new Error('Resposta inválida do servidor')
+    }
+    return data
   },
 
   /**

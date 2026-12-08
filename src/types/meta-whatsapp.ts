@@ -58,6 +58,81 @@ export interface MetaReconnectInstanceResponse {
   status:      'connected'
 }
 
+export interface MetaDemoFieldReport {
+  available: boolean
+  error: string | null
+  graph_status: number | null
+  meta_error_code: number | null
+  meta_subcode: number | null
+}
+
+export interface MetaDemoScopeTarget {
+  present: boolean
+  target_mode: string
+  waba_included: boolean | null
+}
+
+export interface MetaDemoDiagnosis {
+  ok: true
+  subscribed_apps: MetaDemoFieldReport & {
+    app_ids?: string[]
+    configured_app_subscribed?: boolean | null
+    override_callback_uri_present?: boolean | null
+    override_matches_prod_webhook?: boolean | null
+    override_host?: string | null
+    override_path?: string | null
+    other_override_present?: boolean
+  }
+  app_webhook: MetaDemoFieldReport & {
+    active?: boolean | null
+    fields?: string[]
+    messages_subscribed?: boolean
+    matches_prod_webhook?: boolean | null
+    host?: string | null
+    path?: string | null
+  }
+  effective_callback: {
+    source: string
+    matches_prod_webhook: boolean | null
+    host: string | null
+    path: string | null
+  }
+  waba: MetaDemoFieldReport & {
+    unavailable_fields?: string[]
+    account_mode?: string | null
+    business_verification_status?: string | null
+    ownership_type?: string | null
+    account_review_status?: string | null
+  }
+  phone: MetaDemoFieldReport & {
+    unavailable_fields?: string[]
+    account_mode?: string | null
+    platform_type?: string | null
+    code_verification_status?: string | null
+    name_status?: string | null
+    quality_rating?: string | null
+    status?: string | null
+    messaging_limit_tier?: string | null
+    throughput_level?: string | null
+    is_official_business_account?: boolean | null
+    is_pin_enabled?: boolean | null
+    is_on_biz_app?: boolean | null
+    webhook_override_present?: boolean | null
+    webhook_override_matches_prod?: boolean | null
+    webhook_host?: string | null
+    webhook_path?: string | null
+  }
+  credential: MetaDemoFieldReport & {
+    type?: string | null
+    is_valid?: boolean | null
+    expires_at?: number | null
+    scopes?: string[]
+    app_id_matches?: boolean | null
+    management?: MetaDemoScopeTarget
+    messaging?: MetaDemoScopeTarget
+  }
+}
+
 // ── POST /api/whatsapp/meta/onboarding/start ─────────────────────────────────
 // Resposta inclui App ID, Config ID, state e expires_at (TTL da sessão).
 // App secret nunca aparece aqui.

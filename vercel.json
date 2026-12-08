@@ -10,6 +10,7 @@
     "api/whatsapp/meta/messages/send-audio.js": { "maxDuration": 60 },
     "api/whatsapp/meta/onboarding/complete.js": { "maxDuration": 60 },
     "api/whatsapp/meta/instances/register.js": { "maxDuration": 60 },
+    "api/whatsapp/meta/instances/diagnose.js": { "maxDuration": 30 },
     "api/whatsapp/meta/instances/set-pin.js": { "maxDuration": 60 },
     "api/webhook/uazapi/[company_id].js": { "maxDuration": 60 },
     "api/uazapi-webhook-final.js": { "maxDuration": 60 },
