@@ -59,6 +59,7 @@ vi.mock('../executionLock.js', () => ({
 import handler                                   from '../../../uazapi-webhook-final.js'
 import { getSupabaseAdmin }                       from '../supabaseAdmin.js'
 import { resumeFromNode, resumeClaimedExecution } from '../executor.js'
+import { dispatchMessageReceivedTrigger }         from '../dispatchMessageReceivedTrigger.js'
 import { createClient }                           from '@supabase/supabase-js'
 import { acquireLock, releaseLock }               from '../executionLock.js'
 
@@ -170,6 +171,12 @@ function makeAdminMock({ rpcOverrides = {}, fromOverrides = {} } = {}) {
     const defaults = {
       create_lead_from_whatsapp_safe:  { success: true, lead_id: LEAD_ID, created: false },
       handle_inbound_for_contact_cycle: null,
+      process_webhook_message_safe: {
+        success:         true,
+        message_id:      'saved-msg-id',
+        contact_id:      'contact-id',
+        conversation_id: 'conv-id',
+      },
     }
     if (rpcName in defaults) return Promise.resolve({ data: defaults[rpcName], error: null })
     return Promise.resolve({ data: null, error: null })
@@ -204,12 +211,6 @@ function makeAnonMock({ rpcOverrides = {}, fromOverrides = {} } = {}) {
         instance_id:  INSTANCE_ID,
         company_id:   COMPANY_ID,
         company_name: 'Test Company',
-      },
-      process_webhook_message_safe: {
-        success:         true,
-        message_id:      'saved-msg-id',
-        contact_id:      'contact-id',
-        conversation_id: 'conv-id',
       },
       auto_cancel_scheduled_messages_on_reply: { cancelled_count: 0 },
       find_paused_awaiting_input_execution:    { found: false },
@@ -288,6 +289,7 @@ beforeEach(() => {
   // Defaults reutilizáveis
   resumeFromNode.mockResolvedValue({})
   resumeClaimedExecution.mockResolvedValue({})
+  dispatchMessageReceivedTrigger.mockResolvedValue({})
 
   // Defaults para executionLock (lock sempre adquirido por padrão)
   acquireLock.mockResolvedValue({ acquired: true, lockId: 'webhook-lock-id' })
@@ -1693,5 +1695,173 @@ describe('Grupo 14 — Nova RPC claim_delay_response_lead_v1', () => {
 
     // Executor chamado exatamente uma vez — sem re-execução após falha de finalização
     expect(resumeCount).toBe(1)
+  })
+})
+
+// =============================================================================
+// SEC-01A — cliente da RPC process_webhook_message_safe
+// =============================================================================
+
+const ADMIN_RPCS_ALREADY_PRESENT = new Set([
+  'create_lead_from_whatsapp_safe',
+  'create_lead_from_whatsapp_safe_v9',
+  'sync_lead_responsible_to_conversations',
+  'handle_inbound_for_contact_cycle',
+  'find_paused_awaiting_execution_v2',
+  'claim_delay_response_lead_v1',
+])
+
+function rpcNames(mock) {
+  return mock.rpc.mock.calls.map(([name]) => name)
+}
+
+function webhookRpcCall(mock) {
+  return mock.rpc.mock.calls.find(([name]) => name === 'process_webhook_message_safe')
+}
+
+describe('SEC-01A — process_webhook_message_safe no cliente administrativo', () => {
+  it('recebida: usa o cliente administrativo, ignora empresa do payload e preserva o HTTP 200', async () => {
+    const payload = makeTextPayload({
+      company_id: 'empresa-injetada-no-payload',
+      instance_id: 'instancia-injetada-no-payload',
+    })
+    const { anonMock, adminMock, res } = await runHandler(payload)
+
+    expect(res._status).toBe(200)
+    expect(res._body).toEqual({
+      success: true,
+      message_id: 'saved-msg-id',
+      message: 'Mensagem processada!',
+    })
+
+    const adminCall = webhookRpcCall(adminMock)
+    expect(adminCall).toBeDefined()
+    expect(webhookRpcCall(anonMock)).toBeUndefined()
+    expect(adminCall[1]).toEqual({
+      p_company_id: COMPANY_ID,
+      p_instance_id: INSTANCE_ID,
+      p_phone_number: '5511888888888',
+      p_sender_name: 'Test Lead',
+      p_content: 'olá, quero saber mais',
+      p_message_type: 'text',
+      p_media_url: null,
+      p_direction: 'inbound',
+      p_uazapi_message_id: MSG_ID,
+      p_profile_picture_url: null,
+      p_reply_to_uazapi_message_id: null,
+    })
+
+    expect(rpcNames(anonMock)).toEqual([
+      'get_instance_for_webhook',
+      'auto_cancel_scheduled_messages_on_reply',
+      'find_paused_awaiting_input_execution',
+    ])
+    const transferred = rpcNames(adminMock).filter((name) =>
+      name !== 'process_webhook_message_safe' && !ADMIN_RPCS_ALREADY_PRESENT.has(name)
+    )
+    expect(transferred).toEqual([])
+    expect(rpcNames(adminMock).filter((name) => name === 'process_webhook_message_safe')).toHaveLength(1)
+  })
+
+  it('enviada pelo aparelho: a mesma RPC segue no cliente administrativo com direction outbound', async () => {
+    const { anonMock, adminMock, res } = await runHandler(makeTextPayload({
+      message: { fromMe: true, wasSentByApi: false, deviceSent: true },
+    }))
+
+    expect(res._status).toBe(200)
+    expect(res._body.success).toBe(true)
+    expect(res._body.message_id).toBe('saved-msg-id')
+    expect(webhookRpcCall(anonMock)).toBeUndefined()
+    expect(webhookRpcCall(adminMock)[1]).toMatchObject({
+      p_company_id: COMPANY_ID,
+      p_instance_id: INSTANCE_ID,
+      p_direction: 'outbound',
+      p_phone_number: '5511888888888',
+      p_uazapi_message_id: MSG_ID,
+    })
+  })
+
+  it('duplicada: encerra antes da RPC e mantém HTTP 200', async () => {
+    const { anonMock, adminMock, res } = await runHandler(makeTextPayload(), {
+      adminOverrides: {
+        fromOverrides: { chat_messages: { id: 'existing-id' } },
+      },
+    })
+
+    expect(res._status).toBe(200)
+    expect(res._body.success).toBe(true)
+    expect(webhookRpcCall(adminMock)).toBeUndefined()
+    expect(webhookRpcCall(anonMock)).toBeUndefined()
+  })
+
+  it('falha da RPC: HTTP permanece 200 e o corpo expõe o erro funcional', async () => {
+    const { res } = await runHandler(makeTextPayload(), {
+      adminOverrides: {
+        rpcOverrides: {
+          process_webhook_message_safe: { __error: { message: 'rpc down' } },
+        },
+      },
+    })
+
+    expect(res._status).toBe(200)
+    expect(res._body).toEqual({ success: false, error: 'rpc down' })
+  })
+
+  it('retorno success=false: HTTP permanece 200 e repassa o erro da função', async () => {
+    const { res } = await runHandler(makeTextPayload(), {
+      adminOverrides: {
+        rpcOverrides: {
+          process_webhook_message_safe: { success: false, error: 'invalid_request' },
+        },
+      },
+    })
+
+    expect(res._status).toBe(200)
+    expect(res._body).toEqual({ success: false, error: 'invalid_request' })
+  })
+
+  it('falha ao inicializar o cliente administrativo: HTTP 200 e nenhuma execução da RPC', async () => {
+    const anonMock = makeAnonMock()
+    createClient.mockReturnValue(anonMock)
+    getSupabaseAdmin.mockImplementation(() => {
+      throw new Error('admin unavailable')
+    })
+
+    const { req, res } = makeReqRes(makeTextPayload())
+    await handler(req, res)
+
+    expect(res._status).toBe(200)
+    expect(res._body).toEqual({ success: false, error: 'admin unavailable' })
+    expect(webhookRpcCall(anonMock)).toBeUndefined()
+    expect(rpcNames(anonMock)).toContain('get_instance_for_webhook')
+  })
+
+  it('rota legada [company_id]: a mesma RPC usa o cliente administrativo e o company_id resolvido', async () => {
+    const { default: companyRouteHandler } = await import('../../../webhook/uazapi/[company_id].js')
+    const anonMock = makeAnonMock()
+    const adminMock = makeAdminMock()
+    createClient.mockReturnValue(anonMock)
+    getSupabaseAdmin.mockReturnValue(adminMock)
+
+    const { req, res } = makeReqRes(makeTextPayload({
+      company_id: 'empresa-injetada-no-payload',
+      instance_id: 'instancia-injetada-no-payload',
+    }))
+    await companyRouteHandler(req, res)
+
+    expect(res._status).toBe(200)
+    expect(webhookRpcCall(anonMock)).toBeUndefined()
+    const call = webhookRpcCall(adminMock)
+    expect(call).toBeDefined()
+    expect(call[1]).toMatchObject({
+      p_company_id: COMPANY_ID,
+      p_instance_id: INSTANCE_ID,
+      p_direction: 'inbound',
+      p_phone_number: '5511888888888',
+      p_uazapi_message_id: MSG_ID,
+    })
+    expect(res._body.success).toBe(true)
+    expect(res._body.message_id).toBe('saved-msg-id')
+    expect(res._body.version).toBe('v2.0-cache-bust')
   })
 })

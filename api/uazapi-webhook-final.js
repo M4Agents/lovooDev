@@ -826,7 +826,7 @@ async function processMessage(payload) {
     // ── [/AUDIO TRANSCRIPTION] ───────────────────────────────────────────────
 
     // Restante do código...
-    const { data: webhookResult, error: webhookError } = await supabase
+    const { data: webhookResult, error: webhookError } = await getSupabaseAdmin()
       .rpc('process_webhook_message_safe', {
         p_company_id:                 company.id,
         p_instance_id:                instance.id,
