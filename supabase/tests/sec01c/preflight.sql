@@ -4,7 +4,7 @@
 -- A coluna ok deve ser verdadeira em todas as linhas.
 
 WITH fn AS (
-  SELECT p.oid, p.prosrc, p.proconfig, p.prosecdef, p.prokind, p.provolatile,
+  SELECT p.oid, p.prosrc, p.proacl, p.proconfig, p.prosecdef, p.prokind, p.provolatile,
          p.proisstrict, p.proretset, p.proleakproof, r.rolname AS owner, l.lanname AS language
   FROM pg_proc AS p
   JOIN pg_namespace AS n ON n.oid = p.pronamespace
