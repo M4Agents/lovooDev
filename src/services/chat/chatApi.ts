@@ -477,14 +477,10 @@ export class ChatApi {
 
       // PASSO 2: Enviar via Uazapi
       if (waitForSend) {
-        await this.sendViaUazapiAsync(messageId, companyId, false)
+        await this.sendViaUazapiAsync(messageId, companyId)
       } else {
-        this.sendViaUazapiAsync(messageId, companyId, true).catch(error => {
-          console.error('❌ Erro no envio DIRETO via WhatsApp:', {
-            message: error.message,
-            stack: error.stack,
-            messageId
-          })
+        this.sendViaUazapiAsync(messageId, companyId).catch(() => {
+          console.error('Falha no envio da mensagem')
         })
       }
 
@@ -500,260 +496,51 @@ export class ChatApi {
   }
 
   /**
-   * FUNÇÃO ISOLADA: Envio via Uazapi de forma assíncrona
-   * HÍBRIDO: Suporta envio DIRETO (chat manual) e via ENDPOINT (automação)
-   * @param messageId - ID da mensagem
-   * @param companyId - ID da empresa
-   * @param useDirectSend - true = envio direto (chat manual), false = via endpoint (automação)
+   * Envia a mensagem já persistida pelo backend autenticado.
+   * O navegador não consulta a credencial do provedor nem chama a Uazapi.
    */
   private static async sendViaUazapiAsync(
-    messageId: string, 
-    companyId: string,
-    useDirectSend: boolean = true
+    messageId: string,
+    companyId: string
   ): Promise<void> {
     try {
-      if (useDirectSend) {
-        // =====================================================
-        // ETAPA 1: Buscar mensagem com RETRY (resolve replication lag)
-        // =====================================================
-        let messageData = null;
-        let attempts = 0;
-        const maxAttempts = 3;
-        
-        while (!messageData && attempts < maxAttempts) {
-          attempts++;
-          const { data, error } = await supabase
-            .from('chat_messages')
-            .select(`
-              id,
-              content,
-              message_type,
-              media_url,
-              conversation_id,
-              instance_id,
-              reply_to_message_id
-            `)
-            .eq('id', messageId)
-            .eq('company_id', companyId)
-            .single();
-          
-          if (!error && data) {
-            messageData = data;
-            break;
-          }
-          
-          if (attempts < maxAttempts) {
-            await new Promise(resolve => setTimeout(resolve, 50 * attempts));
-          }
-        }
-        
-        if (!messageData) {
-          console.error('❌ Mensagem não encontrada após 3 tentativas');
-          throw new Error('Mensagem não encontrada após múltiplas tentativas');
-        }
-        
-        const { data: conversationData, error: convError } = await supabase
-          .from('chat_conversations')
-          .select('contact_phone, instance_id')
-          .eq('id', messageData.conversation_id)
-          .eq('company_id', companyId)
-          .single();
-        
-        if (convError || !conversationData) {
-          console.error('❌ Conversa não encontrada:', {
-            error: convError,
-            errorMessage: convError?.message,
-            errorCode: convError?.code,
-            conversationId: messageData.conversation_id,
-            companyId: companyId
-          });
-          throw new Error('Conversa não encontrada');
-        }
-        
-        const phone = (conversationData as any).contact_phone;
-        const instanceId = (conversationData as any).instance_id;
-        
-        if (!instanceId) {
-          console.error('❌ Conversa sem instância associada');
-          throw new Error('Conversa não tem instância associada');
-        }
-        
-        const { data: instance, error: instanceError } = await supabase
-          .from('whatsapp_life_instances')
-          .select('provider_token, status, deleted_at')
-          .eq('id', instanceId)
-          .single();
-        
-        if (instanceError || !instance) {
-          console.error('❌ Instância não encontrada:', {
-            error: instanceError,
-            errorMessage: instanceError?.message,
-            errorCode: instanceError?.code,
-            instanceId: instanceId
-          });
-          throw new Error('Instância não encontrada');
-        }
-        
-        // Verificar se instância está ativa
-        if (instance.deleted_at !== null) {
-          console.error('❌ Instância foi deletada (soft delete):', instance.deleted_at);
-          throw new Error('Instância não está mais ativa');
-        }
-        
-        if (instance.status !== 'connected') {
-          console.error('❌ Instância não está conectada:', instance.status);
-          throw new Error(`Instância não está conectada (status: ${instance.status})`);
-        }
-        
-        const token = instance.provider_token;
-        
-        if (!token) {
-          console.error('❌ Token não encontrado na instância');
-          throw new Error('Token da instância não encontrado');
-        }
-
-        // Buscar uazapi_message_id da mensagem original para reply (se existir)
-        // Filtra por company_id — isolamento multi-tenant obrigatório
-        let replyUazapiId: string | null = null;
-        if ((messageData as any).reply_to_message_id) {
-          try {
-            const { data: replyMsg, error: replyErr } = await supabase
-              .from('chat_messages')
-              .select('uazapi_message_id')
-              .eq('id', (messageData as any).reply_to_message_id)
-              .eq('company_id', companyId)  // isolamento multi-tenant
-              .maybeSingle();               // não lança erro se não encontrar
-            if (replyErr) {
-              console.warn('[chatApi] Erro ao buscar uazapi_message_id para reply (non-fatal):', replyErr.message);
-            } else {
-              replyUazapiId = replyMsg?.uazapi_message_id || null;
-            }
-          } catch (replyLookupErr: any) {
-            console.warn('[chatApi] Exceção ao buscar reply uazapi_message_id (non-fatal):', replyLookupErr?.message);
-          }
-        }
-
-        // 2. Preparar payload para Uazapi
-        const endpoint = messageData.message_type === 'text'
-          ? 'https://lovoo.uazapi.com/send/text'
-          : 'https://lovoo.uazapi.com/send/media';
-
-        const payload = messageData.message_type === 'text'
-          ? {
-              number: phone,
-              text: messageData.content,
-              delay: 1000,
-              linkPreview: true,
-              ...(replyUazapiId ? { replyid: replyUazapiId } : {})
-            }
-          : {
-              number: phone,
-              type: messageData.message_type,
-              file: messageData.media_url,
-              text: messageData.content || '',
-              delay: 1000,
-              ...(replyUazapiId ? { replyid: replyUazapiId } : {})
-            };
-
-        const response = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'token': token
-          },
-          body: JSON.stringify(payload)
-        });
-
-        const result = await response.json();
-
-        // 4. Atualizar status no banco
-        if (response.ok) {
-          await supabase
-            .from('chat_messages')
-            .update({ 
-              status: 'sent',
-              uazapi_message_id: result.messageid || result.messageId,
-              updated_at: new Date().toISOString()
-            })
-            .eq('id', messageId);
-          
-        } else {
-          console.error('❌ Uazapi rejeitou mensagem:', result);
-          await supabase
-            .from('chat_messages')
-            .update({ 
-              status: 'failed',
-              updated_at: new Date().toISOString()
-            })
-            .eq('id', messageId);
-
-          // Reportar restrição ao backend (sem gravar diretamente no Supabase pelo frontend)
-          if (result?.error_key === 'WHATSAPP_REACHOUT_TIMELOCK' && instanceId) {
-            try {
-              const { data: { session } } = await supabase.auth.getSession()
-              if (session?.access_token) {
-                fetch('/api/uazapi-report-restriction', {
-                  method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${session.access_token}`,
-                  },
-                  body: JSON.stringify({
-                    company_id:   companyId,
-                    instance_id:  instanceId,
-                    error_payload: result,
-                  }),
-                }).catch(err => console.error('❌ Falha ao reportar restrição ao backend:', err.message))
-              }
-            } catch (reportErr: any) {
-              console.error('❌ Erro ao obter sessão para reportar restrição:', reportErr?.message)
-            }
-          }
-
-          throw new Error(result.error || 'Falha no envio');
-        }
-        
-        return;
-      }
-
-      const payload = {
-        message_id: messageId,
-        company_id: companyId
+      const { data: sessionData } = await supabase.auth.getSession()
+      const accessToken = sessionData?.session?.access_token
+      if (!accessToken) {
+        throw new Error('unauthenticated')
       }
 
       const response = await fetch('/api/uazapi-send-message', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({
+          message_id: messageId,
+          company_id: companyId,
+        }),
       })
 
-      const result = await response.json()
-
-      if (!response.ok || !result.success) {
-        console.error('❌ Endpoint falhou:', result);
-        throw new Error(result.error || 'Falha no envio via endpoint')
+      const result = await response.json().catch(() => null)
+      if (!response.ok || !result?.success) {
+        throw new Error(typeof result?.error === 'string' ? result.error : 'provider_request_failed')
       }
-
     } catch (error) {
-      console.error('💥 [sendViaUazapiAsync] Erro no envio:', {
-        message: error.message,
-        messageId,
-        companyId
-      });
-      
-      try {
-        await supabase
-          .from('chat_messages')
-          .update({ status: 'failed', updated_at: new Date().toISOString() })
-          .eq('id', messageId)
-          .eq('company_id', companyId)
-      } catch (updateError) {
-        console.error('❌ Erro ao atualizar status:', updateError);
-      }
-      
-      throw error;
+      await this.markOutboundFailed(messageId, companyId)
+      throw error
+    }
+  }
+
+  private static async markOutboundFailed(messageId: string, companyId: string): Promise<void> {
+    try {
+      await supabase
+        .from('chat_messages')
+        .update({ status: 'failed', updated_at: new Date().toISOString() })
+        .eq('id', messageId)
+        .eq('company_id', companyId)
+    } catch {
+      console.error('Falha ao atualizar o status da mensagem')
     }
   }
 
