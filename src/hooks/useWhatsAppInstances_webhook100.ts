@@ -13,6 +13,33 @@ import {
   WHATSAPP_LIFE_CONSTANTS 
 } from '../types/whatsapp-life';
 
+const INSTANCE_COLUMNS = [
+  'id',
+  'company_id',
+  'instance_name',
+  'phone_number',
+  'profile_name',
+  'profile_picture_url',
+  'status',
+  'provider_type',
+  'provider_instance_id',
+  'qr_code',
+  'qr_expires_at',
+  'connected_at',
+  'last_activity_at',
+  'created_at',
+  'updated_at',
+  'deleted_at',
+  'assigned_user_id',
+  'available_to_all',
+  'default_funnel_id',
+  'default_stage_id',
+  'lead_funnel_override_enabled',
+  'restriction_key',
+  'restriction_since',
+  'restriction_checked_at',
+].join(', ')
+
 // =====================================================
 // HOOK PRINCIPAL (WEBHOOK 100%)
 // =====================================================
@@ -37,7 +64,7 @@ export const useWhatsAppInstancesWebhook100 = (companyId?: string): UseInstances
 
       const { data, error } = await supabase
         .from('whatsapp_life_instances')
-        .select('*')
+        .select(INSTANCE_COLUMNS)
         .eq('company_id', companyId)
         .is('deleted_at', null)
         .order('created_at', { ascending: false });

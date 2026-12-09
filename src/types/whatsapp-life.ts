@@ -23,7 +23,6 @@ export interface WhatsAppLifeInstance {
   // Dados técnicos (não expostos ao frontend)
   provider_type: 'uazapi';
   provider_instance_id?: string;
-  provider_token?: string;
   qr_code?: string;
   qr_expires_at?: string;
   
