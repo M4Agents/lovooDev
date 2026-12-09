@@ -1,0 +1,23 @@
+-- SEC-01C casos funcionais. NÃO EXECUTADO.
+-- Não rodar no Supabase compartilhado. Não envia mensagens e não chama a RPC de produção.
+-- Cada caso abaixo depende de um banco descartável, com a função já substituída pela migration.
+-- O retorno de falha é sempre {"success":false,"error":"invalid_request"}.
+--
+-- 1. Empresa, instância e telefone válidos: o fluxo anterior persiste a mensagem.
+-- 2. p_company_id nulo: retorno genérico e nenhuma escrita.
+-- 3. p_instance_id nulo: retorno genérico e nenhuma escrita.
+-- 4. p_phone_number nulo: retorno genérico e nenhuma escrita.
+-- 5. p_phone_number vazio: retorno genérico e nenhuma escrita.
+-- 6. p_phone_number só com espaços: btrim rejeita, sem escrita.
+-- 7. Instância inexistente: o mesmo retorno, sem indicar ausência.
+-- 8. Instância de outra empresa: o mesmo retorno, sem indicar o vínculo.
+-- 9. Instância com deleted_at preenchido: o mesmo retorno.
+-- 10. Instância válida com status diferente de connected: o fluxo anterior segue.
+-- 11. Provedor já registrado, empresa e instância válidas: a deduplicação atual responde sucesso e não insere outra mensagem.
+-- 12. Provedor já registrado, mas vínculo inválido: a validação ocorre antes do UPDATE de chat_conversations. Não há atualização nem nova mensagem.
+-- 13. Inbound válido: direction recebida segue o caminho anterior.
+-- 14. Outbound válido: direction recebida segue o caminho anterior.
+-- 15. ACL: EXECUTE permanece só com postgres e service_role.
+-- 16. Fase 1: trg_sync_lead_name_from_conversation permanece SECURITY INVOKER, com o mesmo MD5.
+-- 17. Falha de validação: sem INSERT em chat_messages, chat_contacts, chat_conversations ou leads, e sem o UPDATE da deduplicação.
+-- 18. O texto do erro não contém o id da instância, a empresa nem a distinção entre inexistente, excluída e outra empresa.
