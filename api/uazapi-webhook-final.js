@@ -37,7 +37,7 @@ import { resumeFromNode, resumeClaimedExecution } from './lib/automation/executo
 import { acquireLock, releaseLock }               from './lib/automation/executionLock.js';
 import { getSupabaseAdmin }               from './lib/automation/supabaseAdmin.js';
 import { handleLeadReentry }              from './lib/leads/handleLeadReentry.js';
-import { fetchContactNameFromUazapi, isValidContactName } from './lib/webhook/contactNameResolver.js';
+import { fetchContactNameFromUazapi, isValidContactName, resolveInboundSenderName } from './lib/webhook/contactNameResolver.js';
 import { brMobilePhoneLookupValues } from './lib/phone/canonicalizeBrMobile.js';
 import {
   classifyKnownWebhookError,
@@ -506,30 +506,55 @@ async function processMessage(payload) {
 
     const _existingName    = existingLead?.name;
     const _placeholderVisto = _existingName;   // guardado para trava de concorrência
+    const acceptStoredName = (name) => (
+      name && !_isPlaceholderName(name) && isValidContactName(name) ? name : null
+    );
 
-    // Resolução final: cadastro real → payload válido → consulta uazapi → placeholder
-    let senderName;
-    let _nameOrigin = 'placeholder';
+    let storedContactName = null;
+    let storedConversationName = null;
+    if (phoneLookup.length > 0 && company?.id) {
+      const { data: contactRow, error: contactNameError } = await supabase
+        .from('chat_contacts')
+        .select('name')
+        .eq('company_id', company.id)
+        .in('phone_number', phoneLookup)
+        .limit(1)
+        .maybeSingle();
+      if (!contactNameError) storedContactName = contactRow?.name ?? null;
 
-    if (_existingName && !_isPlaceholderName(_existingName)) {
-      // Lead com nome real já cadastrado — preservar sem chamar a API
-      senderName    = _existingName;
-      _nameOrigin   = 'lead_existente';
-    } else if (_whatsAppName) {
-      // Payload tem nome válido (já filtrado para placeholders acima)
-      senderName    = _whatsAppName;
-      _nameOrigin   = 'payload';
-    } else {
-      // Todas as fontes locais são placeholder — consulta uazapi (await, timeout 2s)
+      if (instance?.id) {
+        const { data: conversationRow, error: conversationNameError } = await supabase
+          .from('chat_conversations')
+          .select('contact_name')
+          .eq('company_id', company.id)
+          .eq('instance_id', instance.id)
+          .in('contact_phone', phoneLookup)
+          .limit(1)
+          .maybeSingle();
+        if (!conversationNameError) storedConversationName = conversationRow?.contact_name ?? null;
+      }
+    }
+
+    // Lead, contato, conversa e payload antes de qualquer consulta ao provedor.
+    let resolvedName = resolveInboundSenderName({
+      leadName: acceptStoredName(_existingName),
+      contactName: acceptStoredName(storedContactName),
+      conversationName: acceptStoredName(storedConversationName),
+      payloadName: _whatsAppName,
+    });
+
+    if (!resolvedName.name) {
       const _apiName = await fetchContactNameFromUazapi({
         token:        payload.token,
         instanceName,
         phoneNumber,
         baseUrl:      payload.BaseUrl,
       });
-      senderName  = _apiName ?? _existingName ?? '.';
-      _nameOrigin = _apiName ? 'api_uazapi' : 'placeholder';
+      resolvedName = resolveInboundSenderName({ providerName: _apiName });
     }
+
+    const senderName = resolvedName.name;
+    const _nameOrigin = resolvedName.origin;
 
     // #region agent log
     // #endregion

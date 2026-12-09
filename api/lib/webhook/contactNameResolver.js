@@ -49,6 +49,34 @@ export function pickResolvedContactName(...candidates) {
 }
 
 /**
+ * Precedência: lead, contato, conversa, payload e provedor.
+ * Sem nome real, devolve null. Não fabrica "." nem outro nome.
+ */
+export function resolveInboundSenderName({
+  leadName = null,
+  contactName = null,
+  conversationName = null,
+  payloadName = null,
+  providerName = null,
+} = {}) {
+  const sources = [
+    ['lead_existente', leadName],
+    ['contato_existente', contactName],
+    ['conversa_existente', conversationName],
+    ['payload', payloadName],
+    ['api_uazapi', providerName],
+  ];
+
+  for (const [origin, raw] of sources) {
+    const name = pickResolvedContactName(raw);
+    // Exclusão local. O helper global continua tratando este rótulo como texto com letra.
+    if (name && name !== 'Lead sem nome') return { name, origin };
+  }
+
+  return { name: null, origin: 'placeholder' };
+}
+
+/**
  * Consulta oficial POST /chat/details depois que o chat já existe no servidor.
  * Docs: https://docs.uazapi.com/reference/getChatDetails.md
  * Header: token. Não loga nome, telefone, token nem o body.
