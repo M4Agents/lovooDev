@@ -28,6 +28,8 @@ function message(overrides = {}) {
     status: 'sending',
     direction: 'outbound',
     reply_to_message_id: null,
+    updated_at: '2026-12-09T14:00:00.000Z',
+    uazapi_message_id: null,
     ...overrides,
   }
 }
@@ -45,10 +47,16 @@ function conversation(overrides = {}) {
   }
 }
 
-function createSvc({ user = { id: USER }, authError = null, queues = {} } = {}) {
+function createSvc({ user = { id: USER }, authError = null, queues = {}, claimRows = [{ id: MESSAGE }] } = {}) {
   const calls = []
   const pending = Object.fromEntries(Object.entries(queues).map(([table, rows]) => [table, [...rows]]))
+  let claimed = false
   function take(seen) {
+    if (seen.table === 'chat_messages' && seen.op === 'update' && !claimed) {
+      claimed = true
+      calls.push(seen)
+      return { data: claimRows, error: null }
+    }
     calls.push(seen)
     let entry = pending[seen.table]?.shift()
       ?? { data: null, error: seen.op === 'update' ? null : { message: 'unscripted' } }
@@ -314,4 +322,93 @@ describe('envio autenticado de WhatsApp', () => {
     expect(JSON.stringify(unavailable)).not.toContain(TOKEN)
   })
 
+  it('recusa mensagem inbound, já enviada ou de outra empresa sem consultar a credencial', async () => {
+    const fetchImpl = vi.fn()
+    const inbound = createSvc({
+      queues: {
+        company_users: [{ data: { role: 'admin' }, error: null }, { data: { role: 'admin' }, error: null }],
+        chat_messages: [{ data: message({ direction: 'inbound' }), error: null }],
+      },
+    })
+    const sent = createSvc({
+      queues: {
+        company_users: [{ data: { role: 'admin' }, error: null }, { data: { role: 'admin' }, error: null }],
+        chat_messages: [{ data: message({ status: 'sent', uazapi_message_id: 'wamid.already' }), error: null }],
+      },
+    })
+    const otherCompany = createSvc({
+      queues: {
+        company_users: [{ data: { role: 'admin' }, error: null }, { data: { role: 'admin' }, error: null }],
+        chat_messages: [{ data: null, error: null }],
+      },
+    })
+
+    expect((await send(inbound, {}, fetchImpl)).body.error).toBe('not_found')
+    expect((await send(sent, {}, fetchImpl)).body.error).toBe('not_found')
+    expect((await send(otherCompany, {}, fetchImpl)).body.error).toBe('not_found')
+    expect(tokenReads(inbound)).toHaveLength(0)
+    expect(tokenReads(sent)).toHaveLength(0)
+    expect(tokenReads(otherCompany)).toHaveLength(0)
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('não chama o provedor quando outra chamada já reservou a mensagem', async () => {
+    const fetchImpl = vi.fn()
+    const svc = createSvc({ queues: directMembership('admin'), claimRows: [] })
+    const result = await send(svc, {}, fetchImpl)
+
+    expect(result).toEqual({ status: 404, body: { success: false, error: 'not_found' } })
+    expect(tokenReads(svc)).toHaveLength(0)
+    expect(fetchImpl).not.toHaveBeenCalled()
+    const claim = svc.calls.find((call) => call.table === 'chat_messages' && call.op === 'update')
+    expect(claim.filters).toContainEqual(['updated_at', '2026-12-09T14:00:00.000Z'])
+  })
+
+  it('não segue redirect e descarta identificador externo inseguro', async () => {
+    const redirected = vi.fn().mockResolvedValue({ status: 302, ok: false, json: async () => ({ token: TOKEN }) })
+    const redirectResult = await send(createSvc({ queues: directMembership('admin') }), {}, redirected)
+    expect(redirected.mock.calls[0][1].redirect).toBe('manual')
+    expect(redirectResult.body.error).toBe('provider_request_failed')
+    expect(JSON.stringify(redirectResult)).not.toContain(TOKEN)
+
+    const unsafe = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ messageid: { token: TOKEN }, number: '5511999999999' }),
+    })
+    const saved = await send(createSvc({ queues: directMembership('seller') }), {}, unsafe)
+    expect(saved.body).toEqual({ success: true, message_id: MESSAGE, uazapi_message_id: null })
+    expect(unsafe.mock.calls[0][0]).toBe('https://lovoo.uazapi.com/send/text')
+    expect(JSON.stringify(saved)).not.toContain(TOKEN)
+  })
+
+  it('não repete o envio quando a persistência falha depois da aceitação', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ messageid: 'wamid.synthetic', token: TOKEN }),
+    })
+    const svc = createSvc({ queues: directMembership('manager') })
+    const originalFrom = svc.from.bind(svc)
+    let updates = 0
+    svc.from = (table) => {
+      const builder = originalFrom(table)
+      if (table !== 'chat_messages') return builder
+      const update = builder.update.bind(builder)
+      builder.update = () => {
+        updates += 1
+        const next = update()
+        if (updates === 2) {
+          next.then = (resolve, reject) => Promise.resolve({ data: null, error: { message: TOKEN } }).then(resolve, reject)
+        }
+        return next
+      }
+      return builder
+    }
+
+    const result = await send(svc, {}, fetchImpl)
+    expect(result.body).toEqual({ success: false, error: 'unexpected_error' })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(result)).not.toContain(TOKEN)
+  })
 })

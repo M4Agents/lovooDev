@@ -6,7 +6,7 @@ import { isRestrictionError, recordRestriction } from '../uazapi/restrictions.js
 import { isPlaceholderName } from '../webhook/contactNameResolver.js'
 import { refreshPlaceholderLeadNameAfterSend } from '../webhook/leadNameRefresh.js'
 import { logWebhook, runWithWebhookContext } from '../webhook/safeLog.js'
-import { UAZAPI_BASE, buildUazapiRequest, formatPhoneForUazapi } from './sendPayload.js'
+import { UAZAPI_BASE, buildUazapiRequest, formatPhoneForUazapi, providerMessageId } from './sendPayload.js'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const SENDABLE_STATUS = new Set(['draft', 'sending'])
@@ -38,6 +38,20 @@ async function readMaybeSingle(buildQuery) {
   }
 }
 
+async function claimSend(svc, message) {
+  const { data, error } = await svc
+    .from('chat_messages')
+    .update({ status: 'sending', updated_at: new Date().toISOString() })
+    .eq('id', message.id)
+    .eq('company_id', message.company_id)
+    .eq('direction', 'outbound')
+    .eq('updated_at', message.updated_at)
+    .in('status', ['draft', 'sending'])
+    .is('uazapi_message_id', null)
+    .select('id')
+  return !error && Array.isArray(data) && data.length === 1 && data[0]?.id === message.id
+}
+
 async function markStatus(svc, messageId, companyId, status, uazapiMessageId) {
   const patch = {
     status,
@@ -64,7 +78,7 @@ function logSend(level, fields) {
 async function loadSendableMessage(svc, messageId, companyId) {
   const message = await readMaybeSingle(() => svc
     .from('chat_messages')
-    .select('id, company_id, conversation_id, instance_id, message_type, content, media_url, status, direction, reply_to_message_id')
+    .select('id, company_id, conversation_id, instance_id, message_type, content, media_url, status, direction, reply_to_message_id, updated_at, uazapi_message_id')
     .eq('id', messageId)
     .eq('company_id', companyId))
   if (!message.ok) return fail(503, 'admin_unavailable')
@@ -75,6 +89,8 @@ async function loadSendableMessage(svc, messageId, companyId) {
     || row.company_id !== companyId
     || row.direction !== 'outbound'
     || !SENDABLE_STATUS.has(row.status)
+    || row.uazapi_message_id != null
+    || typeof row.updated_at !== 'string'
     || !isUuid(row.conversation_id)
   ) {
     return fail(404, 'not_found')
@@ -161,6 +177,9 @@ export async function executeWhatsAppSend(req, deps = {}) {
     return fail(422, 'instance_unavailable')
   }
 
+  const claimed = await claimSend(svc, message)
+  if (!claimed) return fail(404, 'not_found')
+
   const credential = await readMaybeSingle(() => svc
     .from('whatsapp_life_instances')
     .select('provider_token')
@@ -184,9 +203,6 @@ export async function executeWhatsAppSend(req, deps = {}) {
     replyId = typeof reply.data?.uazapi_message_id === 'string' ? reply.data.uazapi_message_id : null
   }
 
-  const markedSending = await markStatus(svc, messageId, companyId, 'sending')
-  if (!markedSending) return fail(503, 'admin_unavailable')
-
   const phone = formatPhoneForUazapi(conversation.data.contact_phone)
   const { endpoint, payload } = buildUazapiRequest(message, phone, replyId)
 
@@ -200,8 +216,12 @@ export async function executeWhatsAppSend(req, deps = {}) {
         token: credential.data.provider_token,
       },
       body: JSON.stringify(payload),
+      redirect: 'manual',
       signal: AbortSignal.timeout(UAZAPI_TIMEOUT_MS),
     })
+    if (providerResponse.status >= 300 && providerResponse.status < 400) {
+      throw new Error('redirect')
+    }
     providerBody = await providerResponse.json()
   } catch {
     await markStatus(svc, messageId, companyId, 'failed')
@@ -226,7 +246,7 @@ export async function executeWhatsAppSend(req, deps = {}) {
     return fail(502, 'provider_request_failed')
   }
 
-  const uazapiMessageId = providerBody.messageid || providerBody.messageId || null
+  const uazapiMessageId = providerMessageId(providerBody)
   const saved = await markStatus(svc, messageId, companyId, 'sent', uazapiMessageId)
   if (!saved) {
     logSend('error', { result: 'error', errorCategory: 'rpc_failure', httpStatus: 500 })

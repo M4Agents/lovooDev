@@ -16,6 +16,15 @@ function fileNameFromMediaUrl(url) {
   }
 }
 
+export function providerMessageId(body) {
+  const value = body?.messageid ?? body?.messageId
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (trimmed.length < 1 || trimmed.length > 200) return null
+  if (/[\s\u0000-\u001f]/.test(trimmed)) return null
+  return trimmed
+}
+
 export function buildUazapiRequest(message, phone, replyId) {
   const text = message.message_type === 'text'
   return {
