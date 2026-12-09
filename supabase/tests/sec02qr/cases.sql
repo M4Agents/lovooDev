@@ -1,0 +1,37 @@
+-- DO NOT EXECUTE no Supabase compartilhado.
+-- Casos sintéticos da SEC-02.3B.2. Não usam registros reais.
+-- Esperado depois da migration, sem executá-la aqui.
+--
+-- 1. auth.uid() nulo -> success false, error Acesso negado, sem leitura de QR e sem UPDATE.
+-- 2. Membership inativa -> Instância não encontrada, sem UPDATE.
+-- 3. Usuário sem membership e sem papel de pai -> Instância não encontrada, sem UPDATE.
+-- 4. Instância inexistente -> Instância não encontrada, sem UPDATE.
+-- 5. Instância de outra empresa, sem membership naquela empresa -> Instância não encontrada.
+-- 6. deleted_at preenchido -> Instância não encontrada, sem UPDATE e sem devolver QR.
+-- 7. Um papel ativo fora da matriz, sem papel de pai -> Permissão insuficiente, sem UPDATE.
+-- 8. admin ativo -> autorizado.
+-- 9. manager ativo -> autorizado.
+-- 10. seller com membership ativa na empresa da instância -> autorizado para a
+--     renovação do QR simulado. Decisão de produto aprovada. Não autoriza exclusão,
+--     alteração de credencial nem acesso a outra empresa.
+-- 11. partner ativo, sem super_admin/system_admin na mãe -> Permissão insuficiente, sem UPDATE.
+-- 12. super_admin ativo na empresa -> autorizado.
+-- 13. system_admin ativo na empresa -> autorizado.
+-- 14. Sem papel na filha e exatamente um super_admin ou system_admin ativo na mãe -> autorizado.
+-- 15. Sem papel na filha e admin da mãe -> Instância não encontrada, sem UPDATE.
+-- 16. Dois papéis ativos na empresa -> Permissão insuficiente, sem consultar a mãe e sem UPDATE.
+-- 17. companies.user_id igual ao usuário, sem membership ativa -> Instância não encontrada.
+-- 18. Membership admin ativa e companies.user_id diferente -> autorizado.
+-- 19. QR ainda não expirado e status diferente de connected -> devolve o QR persistido e não grava status.
+-- 20. QR expirado e status diferente de connected -> grava o mesmo literal simulado, expiração de 5 minutos e status qr_pending.
+-- 21. status connected e QR expirado -> Instância já está conectada, sem UPDATE e sem devolver QR.
+-- 25. status connected e QR válido -> Instância já está conectada, sem UPDATE e sem devolver QR.
+-- 26. status muda para connected entre a leitura e o UPDATE -> nenhuma escrita e resposta Instância já está conectada.
+-- 27. deleted_at preenchido entre a leitura e o UPDATE -> Instância não encontrada, sem UPDATE.
+-- 28. membership revogada entre a autorização e o UPDATE -> nenhuma escrita.
+-- 29. seller com membership ativa que não é companies.user_id -> autorizado.
+-- 30. seller sem membership ativa -> Instância não encontrada, sem UPDATE.
+-- 31. seller ativo em outra empresa, sem membership na empresa da instância e sem papel de pai -> Instância não encontrada, sem UPDATE.
+-- 22. Requisição negada não altera qr_code, qr_expires_at, status nem updated_at.
+-- 23. O jsonb de retorno não contém provider_token.
+-- 24. Empresa da instância inexistente, mesmo com membership ativa -> Instância não encontrada, sem UPDATE.
