@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 
 const root = new URL('.', import.meta.url)
-const migration = readFileSync(new URL('../../migrations/20261209140000_validate_whatsapp_message_tenant.sql', root), 'utf8')
-const rollback = readFileSync(new URL('../../rollback/20261209140000_validate_whatsapp_message_tenant.DO_NOT_APPLY.sql', root), 'utf8')
+const migration = readFileSync(new URL('../../migrations/20261209134159_validate_whatsapp_message_tenant.sql', root), 'utf8')
+const rollback = readFileSync(new URL('../../rollback/20261209134159_validate_whatsapp_message_tenant.DO_NOT_APPLY.sql', root), 'utf8')
 const finalHandler = readFileSync(new URL('../../../api/uazapi-webhook-final.js', root), 'utf8')
 const companyHandler = readFileSync(new URL('../../../api/webhook/uazapi/[company_id].js', root), 'utf8')
 
