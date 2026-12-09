@@ -32,7 +32,9 @@ enable_confirmations = false
 verify_jwt = true
 
 [functions.whatsapp-life-get-qrcode]
-verify_jwt = false
+# A função implantada permanece com verify_jwt ligado.
+# Este arquivo local não pode desligar a verificação do gateway.
+verify_jwt = true
 
 [edge-runtime]
 policy = "per_worker"
