@@ -8,11 +8,48 @@ import { dispatchMessageReceivedTrigger } from '../../lib/automation/dispatchMes
 import { getSupabaseAdmin } from '../../lib/automation/supabaseAdmin.js';
 import { handleLeadReentry } from '../../lib/leads/handleLeadReentry.js';
 import { brMobilePhoneLookupValues } from '../../lib/phone/canonicalizeBrMobile.js';
+import {
+  classifyKnownWebhookError,
+  logWebhook,
+  normalizeDirection,
+  normalizeEventType,
+  runWithWebhookContext,
+  silenceWebhookLog,
+  webhookElapsedMs,
+} from '../../lib/webhook/safeLog.js';
 
-export default async function handler(req, res) {
-  console.error('🚀 WEBHOOK UAZAPI v2.0 - CACHE BUST ATIVO');
-  console.error('⏰ TIMESTAMP:', new Date().toISOString());
-  console.error('🔄 CACHE BUST ID:', '20251206-074647');
+function requireAdmin() {
+  try {
+    return getSupabaseAdmin();
+  } catch (error) {
+    logWebhook('error', {
+      stage: 'rpc',
+      result: 'error',
+      errorCategory: 'admin_client_unavailable',
+    });
+    throw error;
+  }
+}
+
+function categoryForHandlerResult(error) {
+  if (typeof error === 'string' && error.startsWith('Instância não encontrada:')) {
+    return 'instance_not_found';
+  }
+  if (typeof error === 'string' && error.startsWith('[supabaseAdmin] Variáveis ausentes:')) {
+    return 'admin_client_unavailable';
+  }
+  return classifyKnownWebhookError(error);
+}
+
+export default function handler(req, res) {
+  return runWithWebhookContext(() => handleWebhook(req, res));
+}
+
+async function handleWebhook(req, res) {
+  logWebhook('info', {
+    stage: 'request',
+    eventType: normalizeEventType(req.body?.EventType),
+  });
 
   // CORS headers
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -26,18 +63,28 @@ export default async function handler(req, res) {
   }
   
   if (req.method !== 'POST') {
+    logWebhook('warn', {
+      stage: 'request',
+      result: 'error',
+      errorCategory: 'invalid_request',
+      httpStatus: 405,
+      durationMs: webhookElapsedMs(),
+    });
     res.status(405).json({ success: false, error: 'Use POST' });
     return;
   }
   
   try {
-    console.error('📥 PAYLOAD RECEBIDO:', JSON.stringify(req.body, null, 2));
-    console.error('📨 MESSAGE COMPLETO:', JSON.stringify(req.body?.message, null, 2));
-    
     const result = await processMessage(req.body);
     
     if (result.success) {
-      console.error('✅ SUCESSO COM CACHE BUST:', result.message_id);
+      logWebhook('info', {
+        stage: 'handler',
+        result: 'success',
+        httpStatus: 200,
+        durationMs: webhookElapsedMs(),
+        deduplicated: result.reason === 'duplicate_message',
+      });
       res.status(200).json({ 
         success: true, 
         message_id: result.message_id,
@@ -46,12 +93,24 @@ export default async function handler(req, res) {
         version: 'v2.0-cache-bust'
       });
     } else {
-      console.log('⚠️ FILTRADO:', result.error);
+      logWebhook('warn', {
+        stage: 'handler',
+        result: 'filtered',
+        errorCategory: categoryForHandlerResult(result.error),
+        httpStatus: 200,
+        durationMs: webhookElapsedMs(),
+      });
       res.status(200).json({ success: false, error: result.error });
     }
     
   } catch (error) {
-    console.error('❌ ERRO:', error);
+    logWebhook('error', {
+      stage: 'handler',
+      result: 'error',
+      errorCategory: categoryForHandlerResult(error?.message),
+      httpStatus: 200,
+      durationMs: webhookElapsedMs(),
+    });
     res.status(200).json({ success: false, error: error.message });
   }
 }
@@ -130,14 +189,14 @@ async function fetchContactNameFromUazapi({ token, instanceName, phoneNumber }) 
     );
 
     if (!res.ok) {
-      console.warn('[fetchContactName] HTTP', res.status);
+      silenceWebhookLog('[fetchContactName] HTTP', res.status);
       return null;
     }
 
     const data = await res.json();
 
     // Diagnóstico de estrutura — remover após validação em dev com contato conhecido
-    console.log('[fetchContactName] campos em data.data:', Object.keys(data?.data || {}));
+    silenceWebhookLog('[fetchContactName] campos em data.data:', Object.keys(data?.data || {}));
 
     const candidate = data?.data?.name ?? data?.name ?? null;
 
@@ -146,7 +205,7 @@ async function fetchContactNameFromUazapi({ token, instanceName, phoneNumber }) 
 
   } catch (err) {
     const reason = err.name === 'AbortError' ? 'timeout_2s' : err.message;
-    console.warn('[fetchContactName] falhou:', reason);
+    silenceWebhookLog('[fetchContactName] falhou:', reason);
     return null;
   } finally {
     clearTimeout(tid);
@@ -169,7 +228,7 @@ async function processMessage(payload) {
       }
     );
     
-    console.log('🔑 SUPABASE CONECTADO - WEBHOOK NOVO BASEADO NO ANTIGO');
+    silenceWebhookLog('🔑 SUPABASE CONECTADO - WEBHOOK NOVO BASEADO NO ANTIGO');
     
     // Validações
     if (payload.EventType !== 'messages') {
@@ -224,8 +283,8 @@ async function processMessage(payload) {
     const rawMediaType = (message.mediaType || '').toLowerCase();
 
     // LOGS DETALHADOS DA DETECÇÃO DE MÍDIA
-    console.error('🔍 ANÁLISE DETALHADA DA DETECÇÃO:');
-    console.error('📊 VARIÁVEIS BÁSICAS:', {
+    silenceWebhookLog('🔍 ANÁLISE DETALHADA DA DETECÇÃO:');
+    silenceWebhookLog('📊 VARIÁVEIS BÁSICAS:', {
       rawType: rawType,
       rawMediaType: rawMediaType,
       rawMessageType: rawMessageType
@@ -240,7 +299,7 @@ async function processMessage(payload) {
     const condition2 = (rawMessageType.includes('message') && rawMessageType !== 'conversation' && rawMessageType !== 'extendedtextmessage');
     const condition3 = (message.content && typeof message.content === 'object' && (message.content.URL || message.content.url));
     
-    console.error('🎯 CONDIÇÕES DE DETECÇÃO:', {
+    silenceWebhookLog('🎯 CONDIÇÕES DE DETECÇÃO:', {
       'condition1 (rawType === media && rawMediaType)': condition1,
       'condition2 (messageType includes message)': condition2,
       'condition3 (message.content object with URL)': condition3
@@ -248,7 +307,7 @@ async function processMessage(payload) {
     
     const isMediaMessage = condition1 || condition2 || condition3;
     
-    console.error('🎯 RESULTADO DETECÇÃO:', { isTextMessage, isMediaMessage });
+    silenceWebhookLog('🎯 RESULTADO DETECÇÃO:', { isTextMessage, isMediaMessage });
 
     if (!isTextMessage && !isMediaMessage) {
       return { success: false, error: 'Tipo não suportado' };
@@ -303,19 +362,19 @@ async function processMessage(payload) {
     let detectedMediaFileSizeBytes = null;
     
     if (isMediaMessage) {
-      console.error('🎥 PROCESSAMENTO DE MÍDIA INICIADO:', { rawMessageType, rawType, rawMediaType });
+      silenceWebhookLog('🎥 PROCESSAMENTO DE MÍDIA INICIADO:', { rawMessageType, rawType, rawMediaType });
       
       const originalUrl = (message.content && typeof message.content === 'object' && (message.content.URL || message.content.url)) || null;
       
-      console.error('🔗 URL DE MÍDIA ENCONTRADA:', originalUrl ? originalUrl.substring(0, 100) + '...' : 'NENHUMA URL');
+      silenceWebhookLog('🔗 URL DE MÍDIA ENCONTRADA:', originalUrl ? originalUrl.substring(0, 100) + '...' : 'NENHUMA URL');
       
       if (originalUrl) {
-        console.error('🎬 PROCESSANDO MÍDIA ANTES DO RPC:', { mediaUrl: originalUrl.substring(0, 80) + '...' });
+        silenceWebhookLog('🎬 PROCESSANDO MÍDIA ANTES DO RPC:', { mediaUrl: originalUrl.substring(0, 80) + '...' });
         
         // MIGRAÇÃO PARA AWS S3 - MESMO PADRÃO DO ENVIO
         if (message && message.id && originalUrl.includes('whatsapp.net')) {
           try {
-            console.error('🔓 DESCRIPTOGRAFANDO URL VIA UAZAPI:', message.id);
+            silenceWebhookLog('🔓 DESCRIPTOGRAFANDO URL VIA UAZAPI:', message.id);
             const uazapiResponse = await fetch('https://lovoo.uazapi.com/message/download', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -325,15 +384,15 @@ async function processMessage(payload) {
             if (uazapiResponse.ok) {
               const uazapiData = await uazapiResponse.json();
               if (uazapiData.fileURL) {
-                console.error('✅ URL DESCRIPTOGRAFADA OBTIDA VIA UAZAPI');
+                silenceWebhookLog('✅ URL DESCRIPTOGRAFADA OBTIDA VIA UAZAPI');
                 
                 // MIGRAÇÃO AWS S3: Download e upload para S3
-                console.error('🚀 AWS S3: Fazendo download da mídia descriptografada...');
+                silenceWebhookLog('🚀 AWS S3: Fazendo download da mídia descriptografada...');
                 const mediaResponse = await fetch(uazapiData.fileURL);
                 if (mediaResponse.ok) {
                   const mediaBuffer = Buffer.from(await mediaResponse.arrayBuffer());
                   detectedMediaFileSizeBytes = mediaBuffer.length;
-                  console.error('📦 AWS S3: Mídia baixada, tamanho:', mediaBuffer.length, 'bytes');
+                  silenceWebhookLog('📦 AWS S3: Mídia baixada, tamanho:', mediaBuffer.length, 'bytes');
                   
                   // Detectar formato e gerar nome do arquivo
                   const { S3Storage } = await import('../../../src/services/aws/s3Storage');
@@ -341,10 +400,10 @@ async function processMessage(payload) {
                   const extension = contentType.split('/')[1] || 'bin';
                   const fileName = `whatsapp_${Date.now()}_${message.id.substring(0, 8)}.${extension}`;
                   
-                  console.error('🔬 AWS S3: Formato detectado:', { contentType, extension, fileName });
+                  silenceWebhookLog('🔬 AWS S3: Formato detectado:', { contentType, extension, fileName });
                   
                   // Upload para AWS S3
-                  console.error('☁️ AWS S3: Fazendo upload para S3...');
+                  silenceWebhookLog('☁️ AWS S3: Fazendo upload para S3...');
                   const s3Result = await S3Storage.uploadToS3({
                     companyId: company.id,
                     buffer: mediaBuffer,
@@ -355,10 +414,10 @@ async function processMessage(payload) {
                   });
                   
                   if (s3Result.success) {
-                    console.error('✅ AWS S3: Upload concluído com sucesso!');
+                    silenceWebhookLog('✅ AWS S3: Upload concluído com sucesso!');
                     
                     // Gerar signed URL permanente
-                    console.error('🔗 AWS S3: Gerando signed URL...');
+                    silenceWebhookLog('🔗 AWS S3: Gerando signed URL...');
                     const signedUrlResult = await S3Storage.generateSignedUrl(
                       company.id, 
                       s3Result.data.s3Key,
@@ -367,44 +426,44 @@ async function processMessage(payload) {
                     
                     if (signedUrlResult.success) {
                       finalMediaUrl = signedUrlResult.data;
-                      console.error('🎯 AWS S3: URL permanente gerada:', finalMediaUrl.substring(0, 100) + '...');
+                      silenceWebhookLog('🎯 AWS S3: URL permanente gerada:', finalMediaUrl.substring(0, 100) + '...');
                     } else {
-                      console.error('❌ AWS S3: Erro ao gerar signed URL:', signedUrlResult.error);
+                      silenceWebhookLog('❌ AWS S3: Erro ao gerar signed URL:', signedUrlResult.error);
                       finalMediaUrl = await processMediaMessageRobust(message, supabase, originalUrl, rawMediaType);
                     }
                   } else {
-                    console.error('❌ AWS S3: Erro no upload:', s3Result.error);
+                    silenceWebhookLog('❌ AWS S3: Erro no upload:', s3Result.error);
                     finalMediaUrl = await processMediaMessageRobust(message, supabase, originalUrl, rawMediaType);
                   }
                 } else {
-                  console.error('❌ AWS S3: Erro ao baixar mídia descriptografada');
+                  silenceWebhookLog('❌ AWS S3: Erro ao baixar mídia descriptografada');
                   finalMediaUrl = await processMediaMessageRobust(message, supabase, originalUrl, rawMediaType);
                 }
               } else {
-                console.error('⚠️ UAZAPI NÃO RETORNOU fileURL - usando fallback Supabase');
+                silenceWebhookLog('⚠️ UAZAPI NÃO RETORNOU fileURL - usando fallback Supabase');
                 finalMediaUrl = await processMediaMessageRobust(message, supabase, originalUrl, rawMediaType);
               }
             } else {
-              console.error('⚠️ ERRO NA DESCRIPTOGRAFIA UAZAPI - usando fallback Supabase');
+              silenceWebhookLog('⚠️ ERRO NA DESCRIPTOGRAFIA UAZAPI - usando fallback Supabase');
               finalMediaUrl = await processMediaMessageRobust(message, supabase, originalUrl, rawMediaType);
             }
           } catch (decryptError) {
-            console.error('❌ ERRO NA DESCRIPTOGRAFIA/AWS S3:', decryptError);
-            console.error('🔄 FALLBACK: usando processamento Supabase');
+            silenceWebhookLog('❌ ERRO NA DESCRIPTOGRAFIA/AWS S3:', decryptError);
+            silenceWebhookLog('🔄 FALLBACK: usando processamento Supabase');
             finalMediaUrl = await processMediaMessageRobust(message, supabase, originalUrl, rawMediaType);
           }
         } else {
-          console.error('🚀 USANDO FALLBACK SUPABASE STORAGE...');
+          silenceWebhookLog('🚀 USANDO FALLBACK SUPABASE STORAGE...');
           finalMediaUrl = await processMediaMessageRobust(message, supabase, originalUrl, rawMediaType);
         }
         
-        console.error('✅ MÍDIA PROCESSADA - URL FINAL:', finalMediaUrl ? 'SUCESSO' : 'FALHOU');
+        silenceWebhookLog('✅ MÍDIA PROCESSADA - URL FINAL:', finalMediaUrl ? 'SUCESSO' : 'FALHOU');
       } else {
-        console.error('❌ NENHUMA URL DE MÍDIA ENCONTRADA');
+        silenceWebhookLog('❌ NENHUMA URL DE MÍDIA ENCONTRADA');
         finalMediaUrl = null;
       }
     } else {
-      console.error('⚠️ MENSAGEM NÃO É MÍDIA - PULANDO PROCESSAMENTO');
+      silenceWebhookLog('⚠️ MENSAGEM NÃO É MÍDIA - PULANDO PROCESSAMENTO');
     }
     
     // Usar URL processada para o RPC
@@ -412,7 +471,7 @@ async function processMessage(payload) {
     const messageId = message.id;
     const replyToId = extractReplyId(message);
     // Log de diagnóstico de reply — sanitizado (sem conteúdo da mensagem)
-    console.log('[WEBHOOK][REPLY-DIAG] campos candidatos presentes:', {
+    silenceWebhookLog('[WEBHOOK][REPLY-DIAG] campos candidatos presentes:', {
       quotedMsgId:           message.quotedMsgId             ? 'present' : 'absent',
       contextInfoStanzaId:   message.contextInfo?.stanzaId   ? 'present' : 'absent',
       contextInfoQuotedId:   message.contextInfo?.quotedMessage?.key?.id ? 'present' : 'absent',
@@ -423,7 +482,7 @@ async function processMessage(payload) {
     const timestamp = message.messageTimestamp;
     const instanceName = payload.instanceName;
     
-    console.error('📞 DADOS:', { phoneNumber, tempSenderName, instanceName });
+    silenceWebhookLog('📞 DADOS:', { phoneNumber, tempSenderName, instanceName });
     
     // Buscar instância via RPC segura
     const { data: instanceData, error: instanceError } = await supabase.rpc(
@@ -432,6 +491,11 @@ async function processMessage(payload) {
     );
 
     if (instanceError || instanceData?.found !== true) {
+      logWebhook('warn', {
+        stage: 'instance_lookup',
+        result: 'error',
+        errorCategory: 'instance_not_found',
+      });
       return { success: false, error: 'Instância não encontrada: ' + instanceName };
     }
 
@@ -445,13 +509,13 @@ async function processMessage(payload) {
     };
 
     const company = instance.companies;
-    console.log('🏢 EMPRESA:', company.name);
+    silenceWebhookLog('🏢 EMPRESA:', company.name);
     
     // [IDEMPOTÊNCIA] Early-exit antes de RPC, lead creation e automações
     // OBS: media processing já ocorreu antes deste ponto neste arquivo
     if (messageId && company?.id) {
       try {
-        const supabaseAdmin = getSupabaseAdmin()
+        const supabaseAdmin = requireAdmin()
 
         const { data: existingMsg } = await supabaseAdmin
           .from('chat_messages')
@@ -461,15 +525,17 @@ async function processMessage(payload) {
           .maybeSingle()
 
         if (existingMsg) {
-          console.log('[WEBHOOK][IDEMPOTENCY] Duplicata detectada — early-exit:', {
-            messageId,
-            company_id: company.id
-          })
+          logWebhook('info', {
+            stage: 'rpc',
+            result: 'success',
+            direction: normalizeDirection(direction),
+            deduplicated: true,
+          });
 
           return { success: true, skipped: true, reason: 'duplicate_message' }
         }
       } catch (err) {
-        console.error('[WEBHOOK][IDEMPOTENCY] Erro no check — seguindo fluxo normal:', err)
+        silenceWebhookLog('[WEBHOOK][IDEMPOTENCY] Erro no check — seguindo fluxo normal:', err)
       }
     }
 
@@ -512,7 +578,7 @@ async function processMessage(payload) {
       senderName = (apiName && !isPlaceholderName(apiName)) ? apiName : tempSenderName;
     }
 
-    console.log('[webhook] nome resolvido:', {
+    silenceWebhookLog('[webhook] nome resolvido:', {
       origem:        existingLead?.name && !isPlaceholderName(existingLead.name) ? 'lead_existente'
                    : (senderName !== tempSenderName                              ? 'api_uazapi'
                                                                                  : 'payload'),
@@ -520,12 +586,12 @@ async function processMessage(payload) {
     });
     
     // USAR FUNÇÃO SECURITY DEFINER PARA PROCESSAR MENSAGEM COMPLETA
-    console.log('🔄 USANDO FUNÇÃO SECURITY DEFINER PARA PROCESSAMENTO SEGURO');
-    console.error('📎 MÍDIA URL FINAL PARA RPC:', mediaUrl ? mediaUrl.substring(0, 100) + '...' : 'NULL');
+    silenceWebhookLog('🔄 USANDO FUNÇÃO SECURITY DEFINER PARA PROCESSAMENTO SEGURO');
+    silenceWebhookLog('📎 MÍDIA URL FINAL PARA RPC:', mediaUrl ? mediaUrl.substring(0, 100) + '...' : 'NULL');
 
     // #endregion
     
-    const { data: webhookResult, error: webhookError } = await getSupabaseAdmin()
+    const { data: webhookResult, error: webhookError } = await requireAdmin()
       .rpc('process_webhook_message_safe', {
         p_company_id:                 company.id,
         p_instance_id:                instance.id,
@@ -541,16 +607,37 @@ async function processMessage(payload) {
       });
     
     if (webhookError) {
-      console.error('❌ ERRO NA FUNÇÃO SECURITY DEFINER:', webhookError);
+      logWebhook('error', {
+        stage: 'rpc',
+        result: 'error',
+        errorCategory: 'rpc_failure',
+        direction: normalizeDirection(direction),
+        hasMedia: Boolean(isMediaMessage),
+        messageCategory: isMediaMessage ? 'media' : 'text',
+      });
       return { success: false, error: webhookError.message };
     }
     
     if (!webhookResult || !webhookResult.success) {
-      console.error('❌ FUNÇÃO SECURITY DEFINER RETORNOU ERRO:', webhookResult);
+      logWebhook('warn', {
+        stage: 'rpc',
+        result: 'error',
+        errorCategory: webhookResult?.error === 'invalid_request' ? 'invalid_request' : 'rpc_failure',
+        direction: normalizeDirection(direction),
+        hasMedia: Boolean(isMediaMessage),
+        messageCategory: isMediaMessage ? 'media' : 'text',
+      });
       return { success: false, error: webhookResult?.error || 'Erro desconhecido na função segura' };
     }
     
-    console.log('✅ FUNÇÃO SECURITY DEFINER EXECUTADA COM SUCESSO:', webhookResult);
+    logWebhook('info', {
+      stage: 'rpc',
+      result: 'success',
+      direction: normalizeDirection(direction),
+      hasMedia: Boolean(isMediaMessage),
+      messageCategory: isMediaMessage ? 'media' : 'text',
+      deduplicated: false,
+    });
     
     const contactId = webhookResult.contact_id;
     const conversationId = webhookResult.conversation_id;
@@ -571,7 +658,7 @@ async function processMessage(payload) {
           .eq('id', savedMessageId)
           .then(({ error: updateErr }) => {
             if (updateErr) {
-              console.warn('[WEBHOOK] Falha ao registrar media_file_size (non-fatal):', updateErr.message)
+              silenceWebhookLog('[WEBHOOK] Falha ao registrar media_file_size (non-fatal):', updateErr.message)
             }
           })
           .catch(() => {}) // erros silenciados — contabilização é best-effort
@@ -588,13 +675,13 @@ async function processMessage(payload) {
       const hasWhatsAppCdnPreview = isWhatsAppCdnPhoto(imagePreview);
 
       if (hasWhatsAppCdnPreview) {
-        console.log('📸 imagePreview detectado — verificando necessidade de sync:', phoneNumber);
+        silenceWebhookLog('📸 imagePreview detectado — verificando necessidade de sync:', phoneNumber);
 
         // Throttle: só prossegue se a foto precisar ser atualizada
         shouldSyncPhoto(supabase, company.id, phoneNumber, isNewContact)
           .then(async (needsSync) => {
             if (!needsSync) {
-              console.log('📸 Sync ignorado pelo throttle:', phoneNumber);
+              silenceWebhookLog('📸 Sync ignorado pelo throttle:', phoneNumber);
               return;
             }
 
@@ -607,7 +694,7 @@ async function processMessage(payload) {
 
             // Só atualiza banco se obteve URL estável do Storage
             if (!stableUrl) {
-              console.log('📸 Download falhou — banco não atualizado:', phoneNumber);
+              silenceWebhookLog('📸 Download falhou — banco não atualizado:', phoneNumber);
               return;
             }
 
@@ -622,13 +709,13 @@ async function processMessage(payload) {
               .eq('phone_number', phoneNumber);
 
             if (photoUpdateError) {
-              console.error('❌ Erro ao atualizar foto do contato:', photoUpdateError.message);
+              silenceWebhookLog('❌ Erro ao atualizar foto do contato:', photoUpdateError.message);
             } else {
-              console.log('📸 ✅ Foto salva no Storage permanente:', phoneNumber);
+              silenceWebhookLog('📸 ✅ Foto salva no Storage permanente:', phoneNumber);
             }
           })
           .catch((syncError) => {
-            console.error('❌ Erro no sync de foto (fire-and-forget):', syncError.message);
+            silenceWebhookLog('❌ Erro no sync de foto (fire-and-forget):', syncError.message);
           });
       } else {
         // Sem imagePreview fresco no payload — verificar se URL atual no banco é CDN e migrar
@@ -646,11 +733,11 @@ async function processMessage(payload) {
 
             const existingCdnUrl = contactRow?.profile_picture_url;
             if (!existingCdnUrl || !isWhatsAppCdnPhoto(existingCdnUrl)) {
-              console.log('📸 URL no banco não é CDN ou ausente — nada a migrar:', phoneNumber);
+              silenceWebhookLog('📸 URL no banco não é CDN ou ausente — nada a migrar:', phoneNumber);
               return;
             }
 
-            console.log('📸 URL CDN no banco detectada sem imagePreview — tentando migrar:', phoneNumber);
+            silenceWebhookLog('📸 URL CDN no banco detectada sem imagePreview — tentando migrar:', phoneNumber);
 
             const stableUrl = await downloadAndStoreContactAvatar({
               supabase,
@@ -660,7 +747,7 @@ async function processMessage(payload) {
             });
 
             if (!stableUrl) {
-              console.log('📸 Download da URL do banco falhou (pode ter expirado):', phoneNumber);
+              silenceWebhookLog('📸 Download da URL do banco falhou (pode ter expirado):', phoneNumber);
               return;
             }
 
@@ -675,21 +762,21 @@ async function processMessage(payload) {
               .eq('phone_number', phoneNumber);
 
             if (photoUpdateError) {
-              console.error('❌ Erro ao atualizar foto (fallback sem imagePreview):', photoUpdateError.message);
+              silenceWebhookLog('❌ Erro ao atualizar foto (fallback sem imagePreview):', photoUpdateError.message);
             } else {
-              console.log('📸 ✅ Foto migrada via URL do banco (sem imagePreview):', phoneNumber);
+              silenceWebhookLog('📸 ✅ Foto migrada via URL do banco (sem imagePreview):', phoneNumber);
             }
           })
           .catch((syncError) => {
-            console.error('❌ Erro no sync de foto (fallback sem imagePreview):', syncError.message);
+            silenceWebhookLog('❌ Erro no sync de foto (fallback sem imagePreview):', syncError.message);
           });
       }
     } catch (syncInitError) {
-      console.error('❌ ERRO AO INICIAR SYNC DE FOTO:', syncInitError.message);
+      silenceWebhookLog('❌ ERRO AO INICIAR SYNC DE FOTO:', syncInitError.message);
       // Não interrompe o fluxo principal
     }
     
-    console.log('✅ MENSAGEM PROCESSADA VIA FUNÇÃO SEGURA:', savedMessageId);
+    silenceWebhookLog('✅ MENSAGEM PROCESSADA VIA FUNÇÃO SEGURA:', savedMessageId);
 
     // Download automático da mídia inbound via Uazapi (message/download)
     if (isMediaMessage && mediaUrl) {
@@ -703,7 +790,7 @@ async function processMessage(payload) {
           mediaType: rawMediaType, // Passar tipo de mídia correto
         });
       } catch (mediaError) {
-        console.error('⚠️ Erro ao processar mídia inbound (message/download):', mediaError);
+        silenceWebhookLog('⚠️ Erro ao processar mídia inbound (message/download):', mediaError);
         // Não falha o webhook
       }
     }
@@ -712,8 +799,8 @@ async function processMessage(payload) {
     let leadId = null;
     if (direction === 'inbound' || source === 'device') {
       try {
-        console.log('🔍 CRIANDO/VERIFICANDO LEAD VIA create_lead_from_whatsapp_safe...');
-        console.log('📍 Empresa:', company.id, '-', company.name, '| Direção:', direction, '| Source:', source);
+        silenceWebhookLog('🔍 CRIANDO/VERIFICANDO LEAD VIA create_lead_from_whatsapp_safe...');
+        silenceWebhookLog('📍 Empresa:', company.id, '-', company.name, '| Direção:', direction, '| Source:', source);
 
         // Para outbound device: usar payload.chat?.name (nome do contato na agenda)
         // Para inbound: usar senderName (pushName do WhatsApp)
@@ -731,21 +818,21 @@ async function processMessage(payload) {
           });
 
         if (leadError) {
-          console.error('⚠️ ERRO AO CRIAR LEAD (create_lead_from_whatsapp_safe):', leadError.message);
+          silenceWebhookLog('⚠️ ERRO AO CRIAR LEAD (create_lead_from_whatsapp_safe):', leadError.message);
           // NÃO FALHA - sistema continua funcionando
         } else if (rpcResult && rpcResult.success) {
           leadId = rpcResult.lead_id;
           const wasCreated = rpcResult.created;
-          console.log(wasCreated ? '🆕 NOVO LEAD CRIADO:' : '👤 LEAD JÁ EXISTIA:', leadId);
+          silenceWebhookLog(wasCreated ? '🆕 NOVO LEAD CRIADO:' : '👤 LEAD JÁ EXISTIA:', leadId);
           if (wasCreated && rpcResult.opportunity_id) {
-            console.log('✅ OPORTUNIDADE CRIADA:', rpcResult.opportunity_id);
+            silenceWebhookLog('✅ OPORTUNIDADE CRIADA:', rpcResult.opportunity_id);
           }
           // Disparar automação apenas para leads recém-criados (fire-and-forget)
           if (wasCreated && leadId) {
             dispatchLeadCreatedTrigger({ companyId: company.id, leadId, source: 'whatsapp' })
-              .catch(err => console.error('[webhook/uazapi] automation trigger failed:', err));
+              .catch(err => silenceWebhookLog('[webhook/uazapi] automation trigger failed:', err));
             scheduleAdvancedWebhooks({
-              supabase: getSupabaseAdmin(),
+              supabase: requireAdmin(),
               companyId: company.id,
               leadId,
               event: 'lead_created',
@@ -753,7 +840,7 @@ async function processMessage(payload) {
           }
           // Registrar reentrada quando lead já existia — await garante execução completa
           if (!wasCreated && leadId) {
-            const supabaseAdmin = getSupabaseAdmin();
+            const supabaseAdmin = requireAdmin();
             try {
               await handleLeadReentry({
                 newLeadId: leadId,
@@ -766,7 +853,7 @@ async function processMessage(payload) {
                 supabase: supabaseAdmin,
               });
             } catch (err) {
-              console.error('[webhook/uazapi] handleLeadReentry failed:', err);
+              silenceWebhookLog('[webhook/uazapi] handleLeadReentry failed:', err);
             }
 
             // Corrigir nome do lead existente se ainda for placeholder
@@ -782,11 +869,11 @@ async function processMessage(payload) {
                 .select('id');
 
               if (nameUpdateError) {
-                console.warn('[webhook] falha ao corrigir nome do lead existente:', nameUpdateError.message);
+                silenceWebhookLog('[webhook] falha ao corrigir nome do lead existente:', nameUpdateError.message);
               } else if (!updated || updated.length === 0) {
-                console.log('[webhook] atualização condicional não aplicada');
+                silenceWebhookLog('[webhook] atualização condicional não aplicada');
               } else {
-                console.log('[webhook] nome do lead existente corrigido');
+                silenceWebhookLog('[webhook] nome do lead existente corrigido');
               }
             }
           }
@@ -799,16 +886,16 @@ async function processMessage(payload) {
               .eq('id', conversationId)
               .is('lead_id', null);
             if (linkError) {
-              console.error('⚠️ ERRO AO VINCULAR LEAD NA CONVERSA:', linkError.message);
+              silenceWebhookLog('⚠️ ERRO AO VINCULAR LEAD NA CONVERSA:', linkError.message);
             } else {
-              console.log('🔗 LEAD VINCULADO À CONVERSA:', conversationId);
+              silenceWebhookLog('🔗 LEAD VINCULADO À CONVERSA:', conversationId);
             }
           }
         } else {
-          console.error('⚠️ RPC RETORNOU ERRO:', rpcResult?.error || 'Erro desconhecido');
+          silenceWebhookLog('⚠️ RPC RETORNOU ERRO:', rpcResult?.error || 'Erro desconhecido');
         }
       } catch (leadException) {
-        console.error('⚠️ EXCEPTION AO PROCESSAR LEAD:', leadException.message);
+        silenceWebhookLog('⚠️ EXCEPTION AO PROCESSAR LEAD:', leadException.message);
         // NÃO FALHA - sistema continua funcionando
       }
 
@@ -816,8 +903,8 @@ async function processMessage(payload) {
       // Quando lead responde, cancelar mensagens agendadas se configurado
       // 🔥 WEBHOOK VERSION: 2026-03-02-17:50 - AUTO-CANCEL ENABLED
       try {
-        console.log('🔥 WEBHOOK AUTO-CANCEL VERSION: 2026-03-02-17:50 [company_id]');
-        console.log('🔔 VERIFICANDO CANCELAMENTO AUTOMÁTICO DE MENSAGENS AGENDADAS...');
+        silenceWebhookLog('🔥 WEBHOOK AUTO-CANCEL VERSION: 2026-03-02-17:50 [company_id]');
+        silenceWebhookLog('🔔 VERIFICANDO CANCELAMENTO AUTOMÁTICO DE MENSAGENS AGENDADAS...');
         
         const { data: cancelResult, error: cancelError } = await supabase
           .rpc('auto_cancel_scheduled_messages_on_reply', {
@@ -826,15 +913,15 @@ async function processMessage(payload) {
           });
         
         if (cancelError) {
-          console.error('❌ ERRO NO CANCELAMENTO AUTOMÁTICO:', cancelError);
+          silenceWebhookLog('❌ ERRO NO CANCELAMENTO AUTOMÁTICO:', cancelError);
         } else if (cancelResult && cancelResult.cancelled_count > 0) {
-          console.log(`✅ CANCELAMENTO AUTOMÁTICO: ${cancelResult.cancelled_count} mensagem(ns) cancelada(s)`);
-          console.log('📋 IDs cancelados:', cancelResult.cancelled_ids);
+          silenceWebhookLog(`✅ CANCELAMENTO AUTOMÁTICO: ${cancelResult.cancelled_count} mensagem(ns) cancelada(s)`);
+          silenceWebhookLog('📋 IDs cancelados:', cancelResult.cancelled_ids);
         } else {
-          console.log('ℹ️ CANCELAMENTO AUTOMÁTICO: Nenhuma mensagem para cancelar');
+          silenceWebhookLog('ℹ️ CANCELAMENTO AUTOMÁTICO: Nenhuma mensagem para cancelar');
         }
       } catch (cancelError) {
-        console.error('❌ EXCEPTION no cancelamento automático:', cancelError);
+        silenceWebhookLog('❌ EXCEPTION no cancelamento automático:', cancelError);
         // Não falhar o webhook por causa disso - apenas log
       }
 
@@ -843,7 +930,7 @@ async function processMessage(payload) {
       // da função Vercel ser encerrada. fail-safe: nunca lança exceção.
       if (conversationId) {
         // #region agent log
-        console.log(`[DEBUG-275bca][webhook] dispatch instanceId=${instance.id} leadId=${leadId} conversationId=${conversationId} direction=${direction}`)
+        silenceWebhookLog(`[DEBUG-275bca][webhook] dispatch instanceId=${instance.id} leadId=${leadId} conversationId=${conversationId} direction=${direction}`)
         // #endregion
         await dispatchMessageReceivedTrigger({
           companyId:      company.id,
@@ -852,7 +939,7 @@ async function processMessage(payload) {
           instanceId:     instance.id,
           messageId:      savedMessageId,
           text:           messageText,
-        }).catch(err => console.error('[webhook/uazapi/company_id] message.received trigger failed:', err));
+        }).catch(err => silenceWebhookLog('[webhook/uazapi/company_id] message.received trigger failed:', err));
       }
 
       // 🤖 AGENTE DE IA — pipeline de processamento (apenas inbound)
@@ -882,15 +969,15 @@ async function processMessage(payload) {
               timestamp:         new Date().toISOString(),
             }),
             signal: AbortSignal.timeout(8000),
-          }).catch(err => console.error('🤖 [webhook] falha ao emitir evento de conversação:', err.message));
+          }).catch(err => silenceWebhookLog('🤖 [webhook] falha ao emitir evento de conversação:', err.message));
 
-          console.log('🤖 [webhook] evento de conversação emitido:', {
+          silenceWebhookLog('🤖 [webhook] evento de conversação emitido:', {
             conversation_id:   conversationId,
             uazapi_message_id: messageId,
             company_id:        company.id,
           });
         } catch (agentEmitError) {
-          console.error('🤖 [webhook] EXCEPTION no emitter de conversação:', agentEmitError.message);
+          silenceWebhookLog('🤖 [webhook] EXCEPTION no emitter de conversação:', agentEmitError.message);
         }
       }
     }
@@ -904,7 +991,7 @@ async function processMessage(payload) {
     };
     
   } catch (error) {
-    console.error('❌ EXCEPTION:', error);
+    silenceWebhookLog('❌ EXCEPTION:', error);
     return { success: false, error: error.message };
   }
 }
@@ -919,7 +1006,7 @@ async function downloadAndStoreMedia({
   messageId,
 }) {
   try {
-    console.log(' Solicitando download de mídia via Uazapi /message/download...', { baseUrl, messageId });
+    silenceWebhookLog(' Solicitando download de mídia via Uazapi /message/download...', { baseUrl, messageId });
 
     const url = `${baseUrl.replace(/\/$/, '')}/message/download`;
 
@@ -940,24 +1027,29 @@ async function downloadAndStoreMedia({
     });
 
     if (!response.ok) {
-      console.error(' Falha ao chamar /message/download na Uazapi:', response.status, response.statusText);
+      logWebhook('error', {
+        stage: 'provider',
+        result: 'error',
+        errorCategory: 'provider_request_failed',
+        httpStatus: response.status,
+      });
       return;
     }
 
     const data = await response.json();
     const publicUrl = data.fileURL || data.fileUrl || data.url;
     if (!publicUrl) {
-      console.error(' Resposta de /message/download sem fileURL:', data);
+      silenceWebhookLog(' Resposta de /message/download sem fileURL:', data);
       return;
     }
 
-    console.log(' URL de mídia retornada pela Uazapi:', publicUrl);
+    silenceWebhookLog(' URL de mídia retornada pela Uazapi:', publicUrl);
 
     const { error: updateError } = await supabase
       .from('chat_messages')
       .update({ media_url: publicUrl })
   } catch (error) {
-    console.error('[downloadAndStoreContactAvatar] EXCEPTION:', error);
+    silenceWebhookLog('[downloadAndStoreContactAvatar] EXCEPTION:', error);
     return null;
   }
 }
@@ -981,7 +1073,7 @@ function isWhatsAppCdnPhoto(url) {
 
 async function shouldSyncPhoto(supabase, companyId, phoneNumber, isNewContact = false) {
   try {
-    console.log('[shouldSyncPhoto] Verificando necessidade de sincronização:', {
+    silenceWebhookLog('[shouldSyncPhoto] Verificando necessidade de sincronização:', {
       companyId,
       phoneNumber,
       isNewContact
@@ -989,7 +1081,7 @@ async function shouldSyncPhoto(supabase, companyId, phoneNumber, isNewContact = 
 
     // 1. CONTATO NOVO: sempre sincronizar
     if (isNewContact) {
-      console.log('[shouldSyncPhoto] Contato novo - sincronizar');
+      silenceWebhookLog('[shouldSyncPhoto] Contato novo - sincronizar');
       return true;
     }
 
@@ -1002,7 +1094,7 @@ async function shouldSyncPhoto(supabase, companyId, phoneNumber, isNewContact = 
       .single();
 
     if (error || !contact) {
-      console.log('[shouldSyncPhoto] Contato não encontrado ou erro na query - sincronizar por segurança');
+      silenceWebhookLog('[shouldSyncPhoto] Contato não encontrado ou erro na query - sincronizar por segurança');
       return true;
     }
 
@@ -1010,13 +1102,13 @@ async function shouldSyncPhoto(supabase, companyId, phoneNumber, isNewContact = 
 
     // 3. SEM FOTO: sincronizar para tentar obter
     if (!currentUrl) {
-      console.log('[shouldSyncPhoto] Sem foto - sincronizar');
+      silenceWebhookLog('[shouldSyncPhoto] Sem foto - sincronizar');
       return true;
     }
 
     // 4. URL TEMPORÁRIA DO CDN WHATSAPP: migrar para Storage
     if (isWhatsAppCdnPhoto(currentUrl)) {
-      console.log('[shouldSyncPhoto] URL temporária do WhatsApp CDN - migrar para Storage');
+      silenceWebhookLog('[shouldSyncPhoto] URL temporária do WhatsApp CDN - migrar para Storage');
       return true;
     }
 
@@ -1026,16 +1118,16 @@ async function shouldSyncPhoto(supabase, companyId, phoneNumber, isNewContact = 
     const lastUpdateDate = lastUpdate.toDateString();
 
     if (today === lastUpdateDate) {
-      console.log('[shouldSyncPhoto] URL estável e já sincronizado hoje (' + lastUpdateDate + ') - pular');
+      silenceWebhookLog('[shouldSyncPhoto] URL estável e já sincronizado hoje (' + lastUpdateDate + ') - pular');
       return false;
     }
 
     // 5. PRIMEIRA INTERAÇÃO DO DIA COM URL ESTÁVEL: atualizar
-    console.log('[shouldSyncPhoto] Primeira interação do dia (última: ' + lastUpdateDate + ') - sincronizar');
+    silenceWebhookLog('[shouldSyncPhoto] Primeira interação do dia (última: ' + lastUpdateDate + ') - sincronizar');
     return true;
 
   } catch (error) {
-    console.error('[shouldSyncPhoto] EXCEPTION na verificação:', error);
+    silenceWebhookLog('[shouldSyncPhoto] EXCEPTION na verificação:', error);
     return true;
   }
 }
@@ -1052,7 +1144,7 @@ async function downloadAndStoreContactAvatar({
   phoneNumber,
 }) {
   try {
-    console.log('[downloadAndStoreContactAvatar] Iniciando download da foto:', {
+    silenceWebhookLog('[downloadAndStoreContactAvatar] Iniciando download da foto:', {
       profileUrl: profileUrl?.substring(0, 80) + '...',
       companyId,
       phoneNumber
@@ -1060,7 +1152,7 @@ async function downloadAndStoreContactAvatar({
 
     // Validar parâmetros obrigatórios
     if (!profileUrl || !companyId || !phoneNumber) {
-      console.log('[downloadAndStoreContactAvatar] Parâmetros insuficientes, abortando');
+      silenceWebhookLog('[downloadAndStoreContactAvatar] Parâmetros insuficientes, abortando');
       return null;
     }
 
@@ -1073,7 +1165,12 @@ async function downloadAndStoreContactAvatar({
     });
 
     if (!response.ok) {
-      console.error('[downloadAndStoreContactAvatar] Falha no download:', response.status, response.statusText);
+      logWebhook('error', {
+        stage: 'provider',
+        result: 'error',
+        errorCategory: 'provider_request_failed',
+        httpStatus: response.status,
+      });
       return null;
     }
 
@@ -1081,7 +1178,7 @@ async function downloadAndStoreContactAvatar({
     const arrayBuffer = await response.arrayBuffer();
     const buffer = new Uint8Array(arrayBuffer);
 
-    console.log('[downloadAndStoreContactAvatar] Download concluído, tamanho:', buffer.length, 'bytes');
+    silenceWebhookLog('[downloadAndStoreContactAvatar] Download concluído, tamanho:', buffer.length, 'bytes');
 
     // 3. Definir nome estável do arquivo no Storage
     // Formato: avatars/{companyId}/{phone_normalizado}.jpg
@@ -1089,7 +1186,7 @@ async function downloadAndStoreContactAvatar({
     const cleanPhone = normalizePhone(phoneNumber);
     const fileName = `avatars/${companyId}/${cleanPhone}.jpg`;
 
-    console.log('[downloadAndStoreContactAvatar] Fazendo upload para Storage:', fileName);
+    silenceWebhookLog('[downloadAndStoreContactAvatar] Fazendo upload para Storage:', fileName);
 
     // 4. Upload para Supabase Storage
     const { data: uploadData, error: uploadError } = await supabase.storage
@@ -1100,23 +1197,23 @@ async function downloadAndStoreContactAvatar({
       });
 
     if (uploadError) {
-      console.error('[downloadAndStoreContactAvatar] Erro no upload:', uploadError);
+      silenceWebhookLog('[downloadAndStoreContactAvatar] Erro no upload:', uploadError);
       return null;
     }
 
-    console.log('[downloadAndStoreContactAvatar] Upload concluído:', uploadData?.path);
+    silenceWebhookLog('[downloadAndStoreContactAvatar] Upload concluído:', uploadData?.path);
 
     // 5. Obter URL pública estável
     const { data: { publicUrl } } = supabase.storage
       .from('contact-avatars')
       .getPublicUrl(fileName);
 
-    console.log('[downloadAndStoreContactAvatar] URL estável gerada:', publicUrl?.substring(0, 80) + '...');
+    silenceWebhookLog('[downloadAndStoreContactAvatar] URL estável gerada:', publicUrl?.substring(0, 80) + '...');
 
     return publicUrl;
 
   } catch (error) {
-    console.error('❌ [downloadAndStoreContactAvatar] EXCEPTION COMPLETA:', {
+    silenceWebhookLog('❌ [downloadAndStoreContactAvatar] EXCEPTION COMPLETA:', {
       message: error.message,
       stack: error.stack,
       profileUrl: profileUrl?.substring(0, 80) + '...',
@@ -1137,8 +1234,8 @@ async function syncContactProfilePictureFromUazapi({
   phoneNumber,
 }) {
   try {
-    console.error('🔍 [syncContactProfilePictureFromUazapi] INICIANDO SINCRONIZAÇÃO');
-    console.error('🔍 [syncContactProfilePictureFromUazapi] Parâmetros recebidos:', {
+    silenceWebhookLog('🔍 [syncContactProfilePictureFromUazapi] INICIANDO SINCRONIZAÇÃO');
+    silenceWebhookLog('🔍 [syncContactProfilePictureFromUazapi] Parâmetros recebidos:', {
       hasSupabase: !!supabase,
       baseUrl,
       hasToken: !!token,
@@ -1149,7 +1246,7 @@ async function syncContactProfilePictureFromUazapi({
     });
     
     if (!token || !instanceName || !companyId || !phoneNumber) {
-      console.error('❌ [syncContactProfilePictureFromUazapi] DADOS INSUFICIENTES:', {
+      silenceWebhookLog('❌ [syncContactProfilePictureFromUazapi] DADOS INSUFICIENTES:', {
         hasToken: !!token,
         hasInstanceName: !!instanceName,
         hasCompanyId: !!companyId,
@@ -1161,7 +1258,7 @@ async function syncContactProfilePictureFromUazapi({
     // Usar endpoint oficial da Uazapi para buscar nome e imagem do contato
     const url = `https://api.uazapi.com/chat/GetNameAndImageURL/${instanceName}`;
 
-    console.error('📡 [syncContactProfilePictureFromUazapi] Chamando API Uazapi:', {
+    silenceWebhookLog('📡 [syncContactProfilePictureFromUazapi] Chamando API Uazapi:', {
       url,
       phoneNumber,
       method: 'POST',
@@ -1178,24 +1275,25 @@ async function syncContactProfilePictureFromUazapi({
       body: JSON.stringify({ phone: phoneNumber }),
     });
 
-    console.error('📡 [syncContactProfilePictureFromUazapi] Resposta HTTP:', {
+    silenceWebhookLog('📡 [syncContactProfilePictureFromUazapi] Resposta HTTP:', {
       status: response.status,
       statusText: response.statusText,
       ok: response.ok
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      console.error('❌ [syncContactProfilePictureFromUazapi] FALHA HTTP:', {
-        status: response.status,
-        statusText: response.statusText,
-        errorBody: errorText
+      await response.text();
+      logWebhook('error', {
+        stage: 'provider',
+        result: 'error',
+        errorCategory: 'provider_request_failed',
+        httpStatus: response.status,
       });
       return;
     }
 
     const data = await response.json();
-    console.error('📦 [syncContactProfilePictureFromUazapi] Dados recebidos da API:', {
+    silenceWebhookLog('📦 [syncContactProfilePictureFromUazapi] Dados recebidos da API:', {
       success: data?.success,
       hasData: !!data?.data,
       hasProfilePictureUrl: !!data?.data?.profilePictureUrl,
@@ -1206,7 +1304,7 @@ async function syncContactProfilePictureFromUazapi({
     const profileUrl = data?.data?.profilePictureUrl;
 
     if (!data?.success || !profileUrl) {
-      console.error('⚠️ [syncContactProfilePictureFromUazapi] Resposta sem profilePictureUrl:', {
+      silenceWebhookLog('⚠️ [syncContactProfilePictureFromUazapi] Resposta sem profilePictureUrl:', {
         success: data?.success,
         hasProfileUrl: !!profileUrl,
         dataKeys: Object.keys(data || {}),
@@ -1215,10 +1313,10 @@ async function syncContactProfilePictureFromUazapi({
       return;
     }
 
-    console.error('✅ [syncContactProfilePictureFromUazapi] URL de foto obtida da Uazapi:', profileUrl.substring(0, 80) + '...');
+    silenceWebhookLog('✅ [syncContactProfilePictureFromUazapi] URL de foto obtida da Uazapi:', profileUrl.substring(0, 80) + '...');
 
     // Baixar avatar da Uazapi e armazenar em Storage proprio para obter URL estavel
-    console.error('📥 [syncContactProfilePictureFromUazapi] Iniciando download e armazenamento no Storage...');
+    silenceWebhookLog('📥 [syncContactProfilePictureFromUazapi] Iniciando download e armazenamento no Storage...');
     const stableAvatarUrl = await downloadAndStoreContactAvatar({
       supabase,
       profileUrl,
@@ -1226,7 +1324,7 @@ async function syncContactProfilePictureFromUazapi({
       phoneNumber,
     });
 
-    console.error('📥 [syncContactProfilePictureFromUazapi] Resultado do download/upload:', {
+    silenceWebhookLog('📥 [syncContactProfilePictureFromUazapi] Resultado do download/upload:', {
       hasStableUrl: !!stableAvatarUrl,
       stableUrl: stableAvatarUrl?.substring(0, 100) + '...',
       willUseFallback: !stableAvatarUrl
@@ -1234,7 +1332,7 @@ async function syncContactProfilePictureFromUazapi({
 
     const finalUrl = stableAvatarUrl || profileUrl;
 
-    console.error('💾 [syncContactProfilePictureFromUazapi] Atualizando banco de dados:', {
+    silenceWebhookLog('💾 [syncContactProfilePictureFromUazapi] Atualizando banco de dados:', {
       finalUrl: finalUrl.substring(0, 100) + '...',
       isStorageUrl: finalUrl.includes('supabase.co/storage'),
       isWhatsAppUrl: finalUrl.includes('pps.whatsapp.net'),
@@ -1249,7 +1347,7 @@ async function syncContactProfilePictureFromUazapi({
       .eq('phone_number', phoneNumber);
 
     if (updateError) {
-      console.error('❌ [syncContactProfilePictureFromUazapi] ERRO ao atualizar chat_contacts:', {
+      silenceWebhookLog('❌ [syncContactProfilePictureFromUazapi] ERRO ao atualizar chat_contacts:', {
         error: updateError.message,
         code: updateError.code,
         details: updateError.details,
@@ -1258,13 +1356,13 @@ async function syncContactProfilePictureFromUazapi({
       return;
     }
 
-    console.error('🎉 [syncContactProfilePictureFromUazapi] SUCESSO - Foto sincronizada:', {
+    silenceWebhookLog('🎉 [syncContactProfilePictureFromUazapi] SUCESSO - Foto sincronizada:', {
       phoneNumber,
       finalUrl: finalUrl.substring(0, 100) + '...',
       isStorageUrl: finalUrl.includes('supabase.co/storage')
     });
   } catch (error) {
-    console.error('❌ [syncContactProfilePictureFromUazapi] EXCEPTION COMPLETA:', {
+    silenceWebhookLog('❌ [syncContactProfilePictureFromUazapi] EXCEPTION COMPLETA:', {
       message: error.message,
       stack: error.stack,
       phoneNumber,
@@ -1280,23 +1378,28 @@ async function syncContactProfilePictureFromUazapi({
 // Download automático de URLs externas + Upload para Supabase Storage
 async function processMediaMessageRobust(message, supabase, originalUrl, rawMediaType) {
   try {
-    console.log('🎥 PROCESSAMENTO ROBUSTO DE MÍDIA:', rawMediaType, originalUrl.substring(0, 80) + '...');
+    silenceWebhookLog('🎥 PROCESSAMENTO ROBUSTO DE MÍDIA:', rawMediaType, originalUrl.substring(0, 80) + '...');
     
     // Download da mídia externa (WhatsApp CDN)
     const response = await fetch(originalUrl);
     if (!response.ok) {
-      console.error('❌ Falha ao baixar mídia:', response.status, response.statusText);
+      logWebhook('error', {
+        stage: 'provider',
+        result: 'error',
+        errorCategory: 'provider_request_failed',
+        httpStatus: response.status,
+      });
       return originalUrl; // Fallback para URL original
     }
     
     const mediaBuffer = await response.arrayBuffer();
-    console.log('📦 Mídia baixada, tamanho:', mediaBuffer.byteLength, 'bytes');
+    silenceWebhookLog('📦 Mídia baixada, tamanho:', mediaBuffer.byteLength, 'bytes');
     
     // Determinar extensão baseada no tipo de mídia
     const extension = getFileExtensionRobust(rawMediaType);
     const fileName = `${rawMediaType}_${Date.now()}_${Math.random().toString(36).substr(2, 9)}.${extension}`;
     
-    console.log('📁 Fazendo upload para Supabase Storage:', fileName);
+    silenceWebhookLog('📁 Fazendo upload para Supabase Storage:', fileName);
     
     // Upload para Supabase Storage
     const { data, error } = await supabase.storage
@@ -1306,7 +1409,7 @@ async function processMediaMessageRobust(message, supabase, originalUrl, rawMedi
       });
     
     if (error) {
-      console.error('❌ Erro no upload para Supabase:', error);
+      silenceWebhookLog('❌ Erro no upload para Supabase:', error);
       return originalUrl; // Fallback para URL original
     }
     
@@ -1315,11 +1418,11 @@ async function processMediaMessageRobust(message, supabase, originalUrl, rawMedi
       .from('chat-media')
       .getPublicUrl(fileName);
     
-    console.log('✅ PROCESSAMENTO CONCLUÍDO - URL INTERNA:', publicUrl.publicUrl.substring(0, 80) + '...');
+    silenceWebhookLog('✅ PROCESSAMENTO CONCLUÍDO - URL INTERNA:', publicUrl.publicUrl.substring(0, 80) + '...');
     return publicUrl.publicUrl;
     
   } catch (error) {
-    console.error('❌ EXCEPTION no processamento de mídia:', error);
+    silenceWebhookLog('❌ EXCEPTION no processamento de mídia:', error);
     return originalUrl; // Fallback para URL original
   }
 }
