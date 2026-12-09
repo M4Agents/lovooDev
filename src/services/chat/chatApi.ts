@@ -524,10 +524,16 @@ export class ChatApi {
 
       const result = await response.json().catch(() => null)
       if (!response.ok || !result?.success) {
-        throw new Error(typeof result?.error === 'string' ? result.error : 'provider_request_failed')
+        const code = typeof result?.error === 'string' ? result.error : 'provider_request_failed'
+        if (code !== 'not_found' && code !== 'unexpected_error') {
+          await this.markOutboundFailed(messageId, companyId)
+        }
+        throw new Error(code)
       }
     } catch (error) {
-      await this.markOutboundFailed(messageId, companyId)
+      if (!(error instanceof Error) || (error.message !== 'not_found' && error.message !== 'unexpected_error')) {
+        await this.markOutboundFailed(messageId, companyId)
+      }
       throw error
     }
   }
