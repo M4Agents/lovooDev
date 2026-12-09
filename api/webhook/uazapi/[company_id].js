@@ -2,6 +2,7 @@
 // Endpoint: /api/webhook/uazapi/[company_id]
 // CÓPIA EXATA DO uazapi-webhook-final.js + PROCESSAMENTO ROBUSTO DE MÍDIA
 
+import { resolveInboundSenderName } from '../../lib/webhook/contactNameResolver.js';
 import { dispatchLeadCreatedTrigger }    from '../../lib/automation/dispatchLeadCreatedTrigger.js';
 import { scheduleAdvancedWebhooks }       from '../../lib/webhook/triggerAdvancedWebhooks.js';
 import { dispatchMessageReceivedTrigger } from '../../lib/automation/dispatchMessageReceivedTrigger.js';
@@ -346,8 +347,7 @@ async function processMessage(payload) {
     const tempSenderName =
       (isValidName(message.senderName)   && !isPlaceholderName(message.senderName)   ? message.senderName   : null) ||
       (isValidName(payload.chat?.name)   && !isPlaceholderName(payload.chat?.name)   ? payload.chat?.name   : null) ||
-      message.senderName ||
-      `Contato ${phoneNumber}`;
+      null;
 
     let messageText = message.text || '';
     let mediaUrl = null;
@@ -559,29 +559,52 @@ async function processMessage(payload) {
       existingLead = data;
     }
 
-    // Resolução final do nome: cadastro real → payload válido → consulta uazapi → placeholder
-    let senderName;
+    // Resolução final: lead, contato, conversa, payload e, por último, o provedor.
+    let storedContactName = null;
+    let storedConversationName = null;
+    if (phoneLookup.length > 0 && company?.id) {
+      const { data: contactRow, error: contactNameError } = await supabase
+        .from('chat_contacts')
+        .select('name')
+        .eq('company_id', company.id)
+        .in('phone_number', phoneLookup)
+        .limit(1)
+        .maybeSingle();
+      if (!contactNameError) storedContactName = contactRow?.name ?? null;
 
-    if (existingLead?.name && !isPlaceholderName(existingLead.name)) {
-      // Lead com nome real já cadastrado — preservar sem tocar na API
-      senderName = existingLead.name;
-    } else if (!isPlaceholderName(tempSenderName)) {
-      // Payload já carrega nome válido
-      senderName = tempSenderName;
-    } else {
-      // Todas as fontes locais são placeholder — consulta uazapi (aguardada, timeout 2s)
+      if (instance?.id) {
+        const { data: conversationRow, error: conversationNameError } = await supabase
+          .from('chat_conversations')
+          .select('contact_name')
+          .eq('company_id', company.id)
+          .eq('instance_id', instance.id)
+          .in('contact_phone', phoneLookup)
+          .limit(1)
+          .maybeSingle();
+        if (!conversationNameError) storedConversationName = conversationRow?.contact_name ?? null;
+      }
+    }
+
+    let resolvedName = resolveInboundSenderName({
+      leadName: existingLead?.name,
+      contactName: storedContactName,
+      conversationName: storedConversationName,
+      payloadName: tempSenderName,
+    });
+
+    if (!resolvedName.name) {
       const apiName = await fetchContactNameFromUazapi({
         token:        payload.token,
         instanceName,
         phoneNumber,
       });
-      senderName = (apiName && !isPlaceholderName(apiName)) ? apiName : tempSenderName;
+      resolvedName = resolveInboundSenderName({ providerName: apiName });
     }
 
+    const senderName = resolvedName.name;
+
     silenceWebhookLog('[webhook] nome resolvido:', {
-      origem:        existingLead?.name && !isPlaceholderName(existingLead.name) ? 'lead_existente'
-                   : (senderName !== tempSenderName                              ? 'api_uazapi'
-                                                                                 : 'payload'),
+      origem:        resolvedName.origin,
       ehPlaceholder: isPlaceholderName(senderName),
     });
     
@@ -802,10 +825,13 @@ async function processMessage(payload) {
         silenceWebhookLog('🔍 CRIANDO/VERIFICANDO LEAD VIA create_lead_from_whatsapp_safe...');
         silenceWebhookLog('📍 Empresa:', company.id, '-', company.name, '| Direção:', direction, '| Source:', source);
 
-        // Para outbound device: usar payload.chat?.name (nome do contato na agenda)
-        // Para inbound: usar senderName (pushName do WhatsApp)
+        // Outbound device usa o nome do chat quando ele é real.
+        // Sem nome real, o contrato do lead continua "Lead WhatsApp".
+        const outboundName = resolveInboundSenderName({
+          payloadName: payload.chat?.name,
+        }).name;
         const contactName = source === 'device' && direction === 'outbound'
-          ? (payload.chat?.name || `Contato ${phoneNumber}`)
+          ? (outboundName || 'Lead WhatsApp')
           : (senderName || 'Lead WhatsApp');
 
         // create_lead_from_whatsapp_safe: cria lead + oportunidade + posição no funil padrão

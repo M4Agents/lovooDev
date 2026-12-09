@@ -19,6 +19,7 @@ import {
   isPlaceholderName,
   isValidContactName,
   pickResolvedContactName,
+  resolveInboundSenderName,
   fetchContactNameFromUazapi,
   fetchContactNameFromChatDetails,
 } from '../contactNameResolver.js';
@@ -338,39 +339,77 @@ describe('fetchContactNameFromUazapi', () => {
 // (sem instanciar o webhook completo)
 // ---------------------------------------------------------------------------
 describe('Resolução de nome — lógica de integração', () => {
-  it('Lead com nome real: _whatsAppName deve ser descartado em favor do cadastro', () => {
-    // Simula: _existingName = "Paula Oliveira", _whatsAppName = "." (agora null após fix)
-    const _existingName = 'Paula Oliveira';
-    const _whatsAppName = null; // "." foi filtrado como placeholder
-    const isPlaceholder = isPlaceholderName;
+  const resolve = (input) => resolveInboundSenderName(input);
 
-    const senderName = (_existingName && !isPlaceholder(_existingName))
-      ? _existingName
-      : _whatsAppName ?? _existingName ?? '.';
-
-    expect(senderName).toBe('Paula Oliveira');
+  it('preserva o nome real do lead diante de payload ".", vazio, numérico ou Lead sem nome', () => {
+    for (const payloadName of ['.', '', '12345', 'Lead sem nome', 'Lead WhatsApp']) {
+      expect(resolve({ leadName: 'Paula Oliveira', payloadName })).toEqual({
+        name: 'Paula Oliveira',
+        origin: 'lead_existente',
+      });
+    }
   });
 
-  it('Lead com placeholder "." + _whatsAppName nulo: senderName = "."', () => {
-    const _existingName = '.';
-    const _whatsAppName = null;
-    const isPlaceholder = isPlaceholderName;
-
-    const senderName = (_existingName && !isPlaceholder(_existingName))
-      ? _existingName
-      : _whatsAppName ?? _existingName ?? '.';
-
-    expect(senderName).toBe('.');
+  it('usa o contato real quando o lead é placeholder', () => {
+    expect(resolve({ leadName: '.', contactName: 'Ana Maria', payloadName: '.' })).toEqual({
+      name: 'Ana Maria',
+      origin: 'contato_existente',
+    });
   });
 
-  it('Novo lead + _whatsAppName nulo + API retorna null: fallback "."', () => {
-    const _existingName = undefined;
-    const _whatsAppName = null;
-    const _apiName      = null;
+  it('usa a conversa real quando lead e contato não têm nome real', () => {
+    expect(resolve({
+      leadName: 'Lead WhatsApp',
+      contactName: '5582999000000',
+      conversationName: 'José da Silva',
+      payloadName: '.',
+    })).toEqual({
+      name: 'José da Silva',
+      origin: 'conversa_existente',
+    });
+  });
 
-    const senderName = _apiName ?? _existingName ?? '.';
+  it('aceita nome real do payload quando os registros são placeholder', () => {
+    expect(resolve({
+      leadName: '.',
+      contactName: '',
+      conversationName: null,
+      payloadName: 'Maria José',
+    })).toEqual({ name: 'Maria José', origin: 'payload' });
+  });
 
-    expect(senderName).toBe('.');
+  it('aceita o nome do provedor quando não existe contato nem payload real', () => {
+    expect(resolve({
+      leadName: null,
+      contactName: null,
+      conversationName: null,
+      payloadName: '.',
+      providerName: 'Ângela Costa',
+    })).toEqual({ name: 'Ângela Costa', origin: 'api_uazapi' });
+  });
+
+  it('não aceita Lead sem nome como nome resolvido', () => {
+    expect(isPlaceholderName('Lead sem nome')).toBe(false);
+    expect(resolve({ payloadName: 'Lead sem nome', providerName: 'Lead sem nome' })).toEqual({
+      name: null,
+      origin: 'placeholder',
+    });
+  });
+
+  it('não fabrica ponto nem outro nome quando nenhuma fonte é real', () => {
+    expect(resolve({
+      leadName: '.',
+      contactName: 'Lead WhatsApp',
+      conversationName: 'Contato 12',
+      payloadName: '12345',
+      providerName: null,
+    })).toEqual({ name: null, origin: 'placeholder' });
+  });
+
+  it('trata inbound e outbound pela mesma precedência', () => {
+    const input = { conversationName: 'Ana Clara', payloadName: '.' };
+    expect(resolve(input)).toEqual(resolve(input));
+    expect(resolve(input).name).toBe('Ana Clara');
   });
 
   it('Concorrência: UPDATE com .eq(name, placeholderVisto) afeta 0 linhas → log neutro', () => {
