@@ -3,6 +3,7 @@
 // Método: POST com qualquer JSON contendo dados de formulário
 
 import { dispatchLeadCreatedTrigger } from '../../lib/automation/dispatchLeadCreatedTrigger.js';
+import { captureLeadName } from '../../lib/leads/captureLeadName.js';
 import { getSupabaseAdmin } from '../../lib/automation/supabaseAdmin.js';
 import { triggerAdvancedWebhooks } from '../../lib/webhook/triggerAdvancedWebhooks.js';
 
@@ -114,7 +115,7 @@ async function createLeadFromWebhook(params) {
     // 4. Preparar dados do lead
     const leadData = {
       company_id: company.id,
-      name: detectedFields.name || 'Lead sem nome',
+      name: captureLeadName(detectedFields.name),
       email: detectedFields.email || null,
       phone: detectedFields.phone || null,
       origin: 'webhook',
