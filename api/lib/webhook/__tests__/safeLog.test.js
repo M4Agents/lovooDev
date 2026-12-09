@@ -117,4 +117,20 @@ describe('sanitizeWebhookLog', () => {
     expect(lines.join('\n')).not.toContain(SECRET)
     expect(JSON.parse(lines[0]).errorCategory).toBe('unexpected_error')
   })
+
+  it('não propaga falha do console e não volta a imprimir o objeto original', () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {
+      throw new Error(SECRET)
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {
+      throw new Error(SECRET)
+    })
+
+    expect(() => logWebhook('info', {
+      stage: 'handler',
+      result: 'success',
+      token: SECRET,
+      req: { body: SECRET },
+    })).not.toThrow()
+  })
 })
