@@ -1,6 +1,8 @@
 # Homologação da Edge Function
 
-A tela de QR usa `get_whatsapp_life_qrcode_rpc(uuid)`. O sucesso dessa tela não homologa a Edge Function.
+A interface validada em DEV cria a instância e exibe o QR por `POST /api/uazapi/qr-session`. Esse fluxo não chama esta Edge Function nem `get_whatsapp_life_qrcode_rpc(uuid)`. A validação visual, com QR gerado e não escaneado, não homologa a versão 15.
+
+A homologação autenticada isolada da Edge Function está adiada. Não houve chamada autenticada real. Não fazer rollback.
 
 ## Já observado, sem sessão e sem instância
 
