@@ -6,6 +6,7 @@
 import { createHash } from 'crypto';
 import { dispatchLeadCreatedTrigger } from './lib/automation/dispatchLeadCreatedTrigger.js';
 import { getSupabaseAdmin } from './lib/automation/supabaseAdmin.js';
+import { captureLeadName } from './lib/leads/captureLeadName.js';
 import { handleLeadReentry, hashPayload } from './lib/leads/handleLeadReentry.js';
 import { canonicalizeBrMobilePhone } from './lib/phone/canonicalizeBrMobile.js';
 import { triggerAdvancedWebhooks } from './lib/webhook/triggerAdvancedWebhooks.js';
@@ -615,7 +616,7 @@ export default async function handler(req, res) {
     const { data: lead, error: leadError } = await svcClient.rpc('create_lead_from_company', {
       p_company_id: companyId,
       lead_data: {
-        name:             canonical.name             || 'Lead sem nome',
+        name:             captureLeadName(canonical.name),
         email:            canonical.email            || null,
         phone:            canonical.phone            || null,
         interest:         canonical.interest         || null,

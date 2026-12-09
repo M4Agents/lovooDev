@@ -19,6 +19,7 @@ import { createClient } from '../lib/supabaseClient.js';
 import { getPlanLimits }         from '../lib/plans/limitChecker.js';
 import { dispatchLeadCreatedTrigger } from '../lib/automation/dispatchLeadCreatedTrigger.js';
 import { scheduleAdvancedWebhooks } from '../lib/webhook/triggerAdvancedWebhooks.js';
+import { captureLeadName } from '../lib/leads/captureLeadName.js';
 import { handleLeadReentry, hashPayload } from '../lib/leads/handleLeadReentry.js';
 import { canonicalizeBrMobilePhone } from '../lib/phone/canonicalizeBrMobile.js';
 
@@ -223,6 +224,7 @@ function buildLeadPayload(raw) {
     const canonical = canonicalizeBrMobilePhone(payload.phone);
     if (canonical) payload.phone = canonical;
   }
+  if (payload.name) payload.name = captureLeadName(payload.name);
   if (!payload.origin) payload.origin = 'file_import';
   return payload;
 }
