@@ -105,7 +105,7 @@ FROM (
     SELECT EXISTS (
       SELECT 1
       FROM supabase_migrations.schema_migrations
-      WHERE version = '20261209125500'
+      WHERE version = '20261209131212'
     )
   )
 ) AS checks
