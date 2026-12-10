@@ -159,7 +159,6 @@ async function resolveInstance(conversationId, contextInstanceId, supabase) {
   }
 
   // #region agent log
-  fetch('http://127.0.0.1:7720/ingest/d2f8cac3-ea7e-46a2-a261-0c2f15b0b14c',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'b9caa6'},body:JSON.stringify({sessionId:'b9caa6',location:'whatsappSender.js:resolveInstance',message:'candidatos de instância',data:{conversationId,convInstanceId:conv?.instance_id,contextInstanceId,candidateIds},timestamp:Date.now()})}).catch(()=>{});
   // #endregion
 
   for (const instanceId of candidateIds) {
@@ -170,7 +169,6 @@ async function resolveInstance(conversationId, contextInstanceId, supabase) {
       .maybeSingle()
 
     // #region agent log
-    fetch('http://127.0.0.1:7720/ingest/d2f8cac3-ea7e-46a2-a261-0c2f15b0b14c',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'b9caa6'},body:JSON.stringify({sessionId:'b9caa6',location:'whatsappSender.js:resolveInstance:loop',message:'verificando instância',data:{instanceId,status:inst?.status,deleted_at:inst?.deleted_at,valid:!!(inst && inst.deleted_at===null && inst.status==='connected')},timestamp:Date.now()})}).catch(()=>{});
     // #endregion
 
     if (!inst) continue
@@ -393,7 +391,7 @@ export async function sendMessageNode(node, context, supabase) {
   )
   if (!conversationId) {
     throw new Error(
-      `Conversa não encontrada para lead ${lead.id} (tel: ${lead.phone}). ` +
+      `Conversa não encontrada para lead ${lead.id}. ` +
       `O contato precisa ter enviado uma mensagem primeiro ou instanceId deve estar configurado.`
     )
   }
@@ -405,7 +403,6 @@ export async function sendMessageNode(node, context, supabase) {
   await persistConversationId(context, conversationId, supabase)
 
   // #region agent log
-  fetch('http://127.0.0.1:7824/ingest/c7c9ded9-54a3-4071-a103-7e7846ef9215',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'a12b9f'},body:JSON.stringify({sessionId:'a12b9f',runId:'attach-fix',hypothesisId:'H1',location:'whatsappSender.js:persistConversationId',message:'conversation_id persistido após message node',data:{executionId:context.executionId,companyId:context.companyId,conversationId,leadId:context.leadId??null},timestamp:Date.now()})}).catch(()=>{});
   // #endregion
 
   // 4. Resolver instância WhatsApp

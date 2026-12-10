@@ -188,7 +188,6 @@ export async function executeAgent(output) {
   }
 
   // #region agent log
-  fetch('http://127.0.0.1:7824/ingest/c7c9ded9-54a3-4071-a103-7e7846ef9215',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'1f6baf'},body:JSON.stringify({sessionId:'1f6baf',location:'agentExecutor.js:executeAgent_entry',message:'H-D: estado do contexto no início do turno',data:{conversation_id:output.conversation?.id,user_message_preview:userMessage.slice(0,80),memory_summary:output.conversation_memory?.summary??null,memory_stage:output.conversation_memory?.conversation_stage??null,memory_open_loops:output.conversation_memory?.open_loops??null,memory_facts_keys:output.conversation_memory?.facts?Object.keys(output.conversation_memory.facts):[],messages_in_context:(output.conversation?.recent_messages??[]).length},timestamp:Date.now()})}).catch(()=>{});
   // #endregion
 
   // ── Pré-popular facts.nome com o nome do CRM ─────────────────────────────────
@@ -334,7 +333,6 @@ export async function executeAgent(output) {
     extractMemoryBlock(runResult.result ?? '');
 
   // #region agent log
-  fetch('http://127.0.0.1:7824/ingest/c7c9ded9-54a3-4071-a103-7e7846ef9215',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'1f6baf'},body:JSON.stringify({sessionId:'1f6baf',location:'agentExecutor.js:mem_extraction',message:'H-A: resultado da extração do bloco mem',data:{conversation_id:output.conversation?.id,extraction_result:extractionResult,validation_error:validationError??null,memory_payload_summary:memoryPayload?.summary??null,memory_payload_facts:memoryPayload?.facts??null,memory_payload_stage:memoryPayload?.conversation_stage??null,memory_payload_open_loops:memoryPayload?.open_loops??null,had_existing_memory:!!(output.conversation_memory?.summary)},timestamp:Date.now()})}).catch(()=>{});
   // #endregion
 
   console.log('[MEM] extraction:', {
@@ -496,7 +494,6 @@ function buildExtraContext(output) {
   }
 
   // #region agent log
-  fetch('http://127.0.0.1:7824/ingest/c7c9ded9-54a3-4071-a103-7e7846ef9215',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'1f6baf'},body:JSON.stringify({sessionId:'1f6baf',location:'agentExecutor.js:418',message:'H-A/H-C: memorySection e mensagens no extra_context',data:{has_memory_section:!!memorySection,memory_section_preview:memorySection?memorySection.slice(0,200):null,messages_count:(output.conversation?.recent_messages??[]).length,has_item_of_interest:!!output.item_of_interest,item_name:output.item_of_interest?.name??null,has_usable_memory:hasUsableMemory(output.conversation_memory)},timestamp:Date.now()})}).catch(()=>{});
   // #endregion
 
   // ── 1. Histórico da conversa ─────────────────────────────────────────────
@@ -806,7 +803,6 @@ function buildMemorySection(rawMemory) {
   const section = `[MEMÓRIA]\n${lines.join('\n')}`;
 
   // #region agent log
-  fetch('http://127.0.0.1:7824/ingest/c7c9ded9-54a3-4071-a103-7e7846ef9215',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'c8f106'},body:JSON.stringify({sessionId:'c8f106',location:'agentExecutor.js:buildMemorySection',message:'bloco [MEMÓRIA] gerado',data:{facts:filledFacts.map(([k,v])=>({k,v})),filteredLoops,rawOpenLoops:memory.open_loops,section:section.slice(0,500)},timestamp:Date.now(),hypothesisId:'H-facts-invisible'})}).catch(()=>{});
   // #endregion
 
   // Hard cap de caracteres no prompt
@@ -968,7 +964,6 @@ function sanitizeFacts(facts, recentMessages, existingFacts, userMessage = '') {
       const nomeInMessages = messageText.length > 0 && valueSnippet.length >= 2 && messageText.includes(valueSnippet);
       if (!nomeInMessages) {
         // #region agent log
-        fetch('http://127.0.0.1:7824/ingest/c7c9ded9-54a3-4071-a103-7e7846ef9215',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'1f6baf'},body:JSON.stringify({sessionId:'1f6baf',location:'agentExecutor.js:sanitizeFacts',message:'nome rejeitado por sanitizeFacts (sem evidencia)',data:{key,value_snippet:value.slice(0,40),value_snippet_5:valueSnippet,message_text_length:messageText.length},timestamp:Date.now()})}).catch(()=>{});
         // #endregion
         console.warn('[MEM] sanitizeFacts: nome rejeitado (sem evidência nas mensagens):', { value_snippet: value.slice(0, 30) });
         continue;
@@ -1025,7 +1020,6 @@ async function writeMemory(svc, conversationId, companyId, memoryPayload, existi
   const sanitizedFacts = sanitizeFacts(rawFacts, recentMessages, safeExisting.facts ?? {}, userMessage);
 
   // #region agent log
-  fetch('http://127.0.0.1:7824/ingest/c7c9ded9-54a3-4071-a103-7e7846ef9215',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'c8f106'},body:JSON.stringify({sessionId:'c8f106',location:'agentExecutor.js:writeMemory',message:'facts extraídos pelo LLM e sanitização',data:{rawFacts,sanitizedFacts,existingFacts:safeExisting.facts??{},openLoopsFromLLM:memoryPayload.open_loops,summary:memoryPayload.summary},timestamp:Date.now(),hypothesisId:'H-facts-invisible'})}).catch(()=>{});
   // #endregion
 
   // ── Merge inteligente ─────────────────────────────────────────────────────────

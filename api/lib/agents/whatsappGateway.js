@@ -189,7 +189,6 @@ export async function sendBlocks(composerOutput) {
       console.warn(`🤖 [GATEWAY] ⚠️  Falha no envio do bloco ${block.index} — abortando sequência:`, {
         message_id,
         http_status:  sendResult.http_status ?? 'network_error',
-        error:        sendResult.error_message,
         abort_reason: abortReason,
         run_id,
         conversation_id
@@ -397,7 +396,7 @@ async function sendViaUazapi({ api_key, phone, content, delay }) {
   return {
     ok:            false,
     http_status:   response.status,
-    error_message: `HTTP ${response.status}: ${JSON.stringify(responseBody).substring(0, 200)}`
+    error_message: `HTTP ${response.status}`
   };
 }
 

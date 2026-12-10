@@ -145,7 +145,6 @@ export async function dispatchOpportunityStageChangedTrigger(
     }
 
     // #region agent log
-    fetch('http://127.0.0.1:7824/ingest/c7c9ded9-54a3-4071-a103-7e7846ef9215',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'499c2f'},body:JSON.stringify({sessionId:'499c2f',location:'dispatchOpportunityTrigger.js:customFields',message:'custom fields carregados para opportunity.stage_changed',data:{leadId:resolvedLeadId,customKeys:Object.keys(customVariables),customVariables},timestamp:Date.now()})}).catch(()=>{});
     // #endregion
 
     // 6. Para cada flow compatível: enforcar plano, deduplicar, criar execução e processar
