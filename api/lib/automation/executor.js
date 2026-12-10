@@ -331,7 +331,7 @@ async function pauseAtUserInput(node, context, supabase) {
 
     if (sendResult?.sent) {
       questionSent = true
-      console.log(`[executor] user_input: pergunta enviada (to: ${sendResult.to})`)
+      console.log('[executor] user_input: pergunta enviada')
     } else {
       questionError = sendResult?.reason || 'envio retornou sem confirmação'
       console.warn(`[executor] user_input: pergunta não enviada — ${questionError}`)
@@ -800,7 +800,6 @@ async function _resumeFromNodeInternal({
     }
 
     // #region agent log
-    fetch('http://127.0.0.1:7824/ingest/c7c9ded9-54a3-4071-a103-7e7846ef9215',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'a12b9f'},body:JSON.stringify({sessionId:'a12b9f',runId:'attach-fix',hypothesisId:'H1',location:'executor.js:resumeFromNode',message:'context remontado no resume',data:{executionId:execution.id,companyId:execution.company_id,conversationId:context.conversationId,leadId:context.leadId,pausedNodeId,hasTriggerConv:!!execution.trigger_data?.conversation_id,hasVarConv:!!execution.variables?.conversation_id},timestamp:Date.now()})}).catch(()=>{});
     // #endregion
 
     if (!assertContext(context)) {

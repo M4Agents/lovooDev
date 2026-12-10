@@ -248,7 +248,6 @@ export async function dispatchMessageReceivedTrigger(
     }
 
     // #region agent log
-    fetch('http://127.0.0.1:7824/ingest/c7c9ded9-54a3-4071-a103-7e7846ef9215',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'499c2f'},body:JSON.stringify({sessionId:'499c2f',location:'dispatchMessageReceivedTrigger.js:customFields',message:'custom fields carregados para message.received',data:{leadId,customKeys:Object.keys(customVariables)},timestamp:Date.now()})}).catch(()=>{});
     // #endregion
 
     // 3. Para cada flow compatível: deduplicar, criar execução e processar

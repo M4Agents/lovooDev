@@ -519,7 +519,6 @@ async function execMoveOpportunity(svc, args, ctx) {
   // Fail-safe com try/catch: o erro no dispatcher nunca deve bloquear a
   // resposta ao agente — a movimentação em si já foi confirmada no banco.
   // #region agent log
-  fetch('http://127.0.0.1:7824/ingest/c7c9ded9-54a3-4071-a103-7e7846ef9215',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'c8f106'},body:JSON.stringify({sessionId:'c8f106',location:'toolExecutor.js:execMoveOpportunity:dispatch',message:'dispatchOpportunityStageChangedTrigger chamado',data:{companyId:ctx.company_id,opportunityId,leadId:ctx.lead_id??null,oldStageId:position.stage_id,newStageId:toStageId,funnelId:position.funnel_id},timestamp:Date.now()})}).catch(()=>{})
   // #endregion
   try {
     await dispatchOpportunityStageChangedTrigger({
@@ -531,11 +530,9 @@ async function execMoveOpportunity(svc, args, ctx) {
       funnelId:     position.funnel_id,
     }, svc)
     // #region agent log
-    fetch('http://127.0.0.1:7824/ingest/c7c9ded9-54a3-4071-a103-7e7846ef9215',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'c8f106'},body:JSON.stringify({sessionId:'c8f106',location:'toolExecutor.js:execMoveOpportunity:dispatch:success',message:'dispatch concluído com sucesso',data:{companyId:ctx.company_id,opportunityId,newStageId:toStageId},timestamp:Date.now()})}).catch(()=>{})
     // #endregion
   } catch (dispatchErr) {
     // #region agent log
-    fetch('http://127.0.0.1:7824/ingest/c7c9ded9-54a3-4071-a103-7e7846ef9215',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'c8f106'},body:JSON.stringify({sessionId:'c8f106',location:'toolExecutor.js:execMoveOpportunity:dispatch:error',message:'dispatch falhou (não crítico)',data:{companyId:ctx.company_id,opportunityId,newStageId:toStageId,error:dispatchErr?.message},timestamp:Date.now()})}).catch(()=>{})
     // #endregion
     console.error('[toolExecutor][execMoveOpportunity] dispatch opportunity.stage_changed falhou (não crítico):', dispatchErr?.message)
   }

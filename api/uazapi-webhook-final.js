@@ -1273,7 +1273,6 @@ async function processMessage(payload) {
           });
 
           // #region agent log
-          fetch('http://127.0.0.1:7720/ingest/d2f8cac3-ea7e-46a2-a261-0c2f15b0b14c',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'9ce309'},body:JSON.stringify({sessionId:'9ce309',runId:'reset-fix',hypothesisId:'H-reset',location:'uazapi-webhook-final.js:confirmar_reset',message:'reset concluído',data:{conversationId,conversationsTargeted:conversationIds.length,conversationsDeleted,messagesDeleted,leadsDeleted,flowDeleted},timestamp:Date.now()})}).catch(()=>{});
           // #endregion
 
           return { success: true, message: 'reset:/confirmar_reset — total' };

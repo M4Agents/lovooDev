@@ -669,7 +669,6 @@ async function attachAgent(config, context, supabase) {
   const conversationSource = resolved.source
 
   // #region agent log
-  fetch('http://127.0.0.1:7824/ingest/c7c9ded9-54a3-4071-a103-7e7846ef9215',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'a12b9f'},body:JSON.stringify({sessionId:'a12b9f',runId:'attach-fix',hypothesisId:'H2',location:'crmActions.js:attachAgent',message:'resolveConversationId no attach_agent',data:{executionId:context.executionId??null,companyId,conversationId,conversationSource,leadId:context.leadId??null,contextConversationId:context.conversationId??null},timestamp:Date.now()})}).catch(()=>{});
   // #endregion
 
   // Condição de runtime esperada (ex.: trigger lead.created sem conversa) → skipped
@@ -768,7 +767,6 @@ async function attachAgent(config, context, supabase) {
   console.log(`[attach_agent] agente ${agentId} ${replaced ? 'substituído' : 'ativado'} na conversa ${conversationId} (source=${conversationSource})`)
 
   // #region agent log
-  fetch('http://127.0.0.1:7824/ingest/c7c9ded9-54a3-4071-a103-7e7846ef9215',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'a12b9f'},body:JSON.stringify({sessionId:'a12b9f',runId:'attach-fix',hypothesisId:'H2',location:'crmActions.js:attachAgent:activated',message:'attach_agent ativou IA',data:{conversationId,conversationSource,agentId,assignmentId:assignment.id,previousAiState,replaced},timestamp:Date.now()})}).catch(()=>{});
   // #endregion
 
   // ── respond_on_activation ─────────────────────────────────────────────────
