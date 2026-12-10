@@ -21,8 +21,15 @@ export function isPilotInstance(instanceName, env = process.env) {
   return raw.split(',').map((item) => item.trim()).filter(Boolean).includes(instanceName.trim())
 }
 
+const INSTANCE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 export function webhookObserveEnabled(env = process.env) {
   return env?.UAZAPI_WEBHOOK_AUTH_OBSERVE === '1'
+}
+
+function messageDirection(message) {
+  if (!message || typeof message !== 'object') return 'unknown'
+  return message.fromMe ? 'outbound' : 'inbound'
 }
 
 export async function observeWebhookToken({
@@ -38,16 +45,37 @@ export async function observeWebhookToken({
     const found = typeof findInstance === 'function'
       ? await findInstance(payload.instanceName)
       : null
-    const providerToken = found && typeof readToken === 'function'
-      ? await readToken(found)
-      : ''
+    const direction = messageDirection(payload?.message)
+    const instanceId = typeof found?.id === 'string' && INSTANCE_UUID.test(found.id)
+      ? found.id
+      : undefined
+    if (!found) {
+      return { observed: true, tokenCompatibility: 'unknown_instance', direction }
+    }
+    const base = { observed: true, direction, ...(instanceId ? { instanceId } : {}) }
+    if (typeof payload?.token !== 'string' || payload.token.length === 0) {
+      return { ...base, tokenCompatibility: 'absent' }
+    }
+    const providerToken = typeof readToken === 'function' ? await readToken(found) : ''
     return {
-      observed: true,
-      tokenMatch: tokensMatch(payload?.token, providerToken),
+      ...base,
+      tokenCompatibility: tokensMatch(payload.token, providerToken) ? 'match' : 'mismatch',
     }
   } catch {
-    return { observed: true, tokenMatch: false }
+    return { observed: false }
   }
+}
+
+export function observationLogFields(observation) {
+  if (!observation?.observed) return null
+  const fields = {
+    stage: 'request',
+    result: observation.tokenCompatibility === 'match' ? 'success' : 'filtered',
+    direction: observation.direction,
+    tokenCompatibility: observation.tokenCompatibility,
+  }
+  if (observation.instanceId) fields.instanceId = observation.instanceId
+  return fields
 }
 
 export async function gatePilotWebhook({

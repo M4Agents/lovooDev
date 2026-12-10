@@ -7,7 +7,7 @@ import { dispatchLeadCreatedTrigger }    from '../../lib/automation/dispatchLead
 import { scheduleAdvancedWebhooks }       from '../../lib/webhook/triggerAdvancedWebhooks.js';
 import { dispatchMessageReceivedTrigger } from '../../lib/automation/dispatchMessageReceivedTrigger.js';
 import { getSupabaseAdmin } from '../../lib/automation/supabaseAdmin.js';
-import { gatePilotWebhook, observeWebhookToken } from '../../lib/uazapi/webhookTokenAuth.js';
+import { gatePilotWebhook, observationLogFields, observeWebhookToken } from '../../lib/uazapi/webhookTokenAuth.js';
 import { handleLeadReentry } from '../../lib/leads/handleLeadReentry.js';
 import { brMobilePhoneLookupValues } from '../../lib/phone/canonicalizeBrMobile.js';
 import {
@@ -275,13 +275,12 @@ async function processMessage(payload, routeCompanyId = null) {
       });
       return { success: false, error: 'unauthorized', status: 401 };
     }
-    const observation = await observeWebhookToken({ payload, findInstance, readToken });
-    if (observation.observed) {
-      logWebhook('info', {
-        stage: 'request',
-        result: observation.tokenMatch ? 'success' : 'filtered',
-        tokenMatch: observation.tokenMatch,
-      });
+    try {
+      const observation = await observeWebhookToken({ payload, findInstance, readToken });
+      const fields = observationLogFields(observation);
+      if (fields) logWebhook('info', fields);
+    } catch {
+      // Falha da observação não altera a resposta nem interrompe o recebimento.
     }
     
     const message = payload.message;

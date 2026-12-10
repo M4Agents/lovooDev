@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { authorizeInstanceWebhook, gatePilotWebhook, isPilotInstance, observeWebhookToken, tokensMatch } from '../webhookTokenAuth.js'
+import { authorizeInstanceWebhook, gatePilotWebhook, isPilotInstance, observationLogFields, observeWebhookToken, tokensMatch } from '../webhookTokenAuth.js'
 
 const TOKEN = 'token-de-instancia-com-32-chars'
 const COMPANY = '11111111-1111-4111-8111-111111111111'
+const INSTANCE_ID = '33333333-3333-4333-8333-333333333333'
 
 function instance(overrides = {}) {
   return { company_id: COMPANY, provider_token: TOKEN, ...overrides }
@@ -75,34 +76,71 @@ test('o resultado e os handlers não carregam o token', () => {
   assert.doesNotMatch(finalHandler, /127\.0\.0\.1:/)
 })
 
-test('observação passiva não bloqueia e não devolve a credencial', async () => {
+test('observação passiva distingue o token sem bloquear nem devolver a credencial', async () => {
   let lookups = 0
   const dormant = await observeWebhookToken({
-    payload: { EventType: 'messages', instanceName: 'instancia-a', token: TOKEN },
+    payload: { EventType: 'messages', instanceName: 'instancia-a', token: TOKEN, message: { fromMe: false } },
     findInstance: async () => { lookups += 1; return null },
     env: {},
   })
   assert.deepEqual(dormant, { observed: false })
   assert.equal(lookups, 0)
-  const observed = await observeWebhookToken({
-    payload: { EventType: 'messages', instanceName: 'instancia-a', token: 'outro-token-de-instancia-32c' },
-    findInstance: async () => ({ id: 'inst-1', company_id: COMPANY }),
+
+  const env = { UAZAPI_WEBHOOK_AUTH_OBSERVE: '1' }
+  const found = { id: INSTANCE_ID, company_id: COMPANY }
+  const mismatch = await observeWebhookToken({
+    payload: { EventType: 'messages', instanceName: 'instancia-a', token: 'outro-token-de-instancia-32c', message: { fromMe: true } },
+    findInstance: async () => found,
     readToken: async () => TOKEN,
-    env: { UAZAPI_WEBHOOK_AUTH_OBSERVE: '1' },
+    env,
   })
-  assert.deepEqual(observed, { observed: true, tokenMatch: false })
-  assert.equal(JSON.stringify(observed).includes(TOKEN), false)
+  assert.deepEqual(mismatch, {
+    observed: true,
+    tokenCompatibility: 'mismatch',
+    direction: 'outbound',
+    instanceId: INSTANCE_ID,
+  })
   const matched = await observeWebhookToken({
-    payload: { EventType: 'messages', instanceName: 'instancia-a', token: TOKEN },
-    findInstance: async () => ({ id: 'inst-1', company_id: COMPANY }),
+    payload: { EventType: 'messages', instanceName: 'instancia-a', token: TOKEN, message: { fromMe: false } },
+    findInstance: async () => found,
     readToken: async () => TOKEN,
-    env: { UAZAPI_WEBHOOK_AUTH_OBSERVE: '1' },
+    env,
   })
-  assert.deepEqual(matched, { observed: true, tokenMatch: true })
+  assert.deepEqual(matched, {
+    observed: true,
+    tokenCompatibility: 'match',
+    direction: 'inbound',
+    instanceId: INSTANCE_ID,
+  })
+  let reads = 0
+  const absent = await observeWebhookToken({
+    payload: { EventType: 'messages', instanceName: 'instancia-a', message: { fromMe: false } },
+    findInstance: async () => found,
+    readToken: async () => { reads += 1; return TOKEN },
+    env,
+  })
+  assert.equal(absent.tokenCompatibility, 'absent')
+  assert.equal(reads, 0)
+  const unknown = await observeWebhookToken({
+    payload: { EventType: 'messages', instanceName: 'instancia-a', token: TOKEN, message: { fromMe: false } },
+    findInstance: async () => null,
+    readToken: async () => { throw new Error('nao deveria ler') },
+    env,
+  })
+  assert.deepEqual(unknown, { observed: true, tokenCompatibility: 'unknown_instance', direction: 'inbound' })
+  const failed = await observeWebhookToken({
+    payload: { EventType: 'messages', instanceName: 'instancia-a', token: TOKEN },
+    findInstance: async () => { throw new Error(TOKEN) },
+    env,
+  })
+  assert.deepEqual(failed, { observed: false })
+  assert.equal(JSON.stringify(failed).includes(TOKEN), false)
+  assert.equal(JSON.stringify(observationLogFields(matched)).includes(TOKEN), false)
+  assert.equal(observationLogFields(failed), null)
   const otherEvent = await observeWebhookToken({
     payload: { EventType: 'connection', instanceName: 'instancia-a', token: TOKEN },
     findInstance: async () => { throw new Error('nao deveria consultar') },
-    env: { UAZAPI_WEBHOOK_AUTH_OBSERVE: '1' },
+    env,
   })
   assert.deepEqual(otherEvent, { observed: false })
 })
