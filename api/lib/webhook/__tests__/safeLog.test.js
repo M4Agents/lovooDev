@@ -19,6 +19,7 @@ const ALLOWED = new Set([
   'durationMs',
   'hasMedia',
   'deduplicated',
+  'tokenMatch',
 ])
 
 describe('sanitizeWebhookLog', () => {
@@ -70,6 +71,7 @@ describe('sanitizeWebhookLog', () => {
       durationMs: 15,
       hasMedia: true,
       deduplicated: false,
+      tokenMatch: true,
     })
 
     expect(safe.correlationId).toBe(correlationId)
@@ -84,6 +86,7 @@ describe('sanitizeWebhookLog', () => {
       durationMs: 15,
       hasMedia: true,
       deduplicated: false,
+      tokenMatch: true,
     })
     expect(Object.keys(safe).every((key) => ALLOWED.has(key))).toBe(true)
   })
