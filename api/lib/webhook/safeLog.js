@@ -18,6 +18,8 @@ const STAGES = new Set([
   'handler',
 ])
 const RESULTS = new Set(['success', 'filtered', 'error'])
+const TOKEN_COMPATIBILITY = new Set(['absent', 'match', 'mismatch', 'unknown_instance'])
+const INSTANCE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const WEBHOOK_ERROR_CATEGORIES = new Set([
   'invalid_request',
   'instance_not_found',
@@ -78,7 +80,11 @@ export function sanitizeWebhookLog(fields) {
   if (durationMs !== undefined) out.durationMs = durationMs
   if (typeof fields.hasMedia === 'boolean') out.hasMedia = fields.hasMedia
   if (typeof fields.deduplicated === 'boolean') out.deduplicated = fields.deduplicated
-  if (typeof fields.tokenMatch === 'boolean') out.tokenMatch = fields.tokenMatch
+  const tokenCompatibility = allowedEnum(fields.tokenCompatibility, TOKEN_COMPATIBILITY)
+  if (tokenCompatibility) out.tokenCompatibility = tokenCompatibility
+  if (typeof fields.instanceId === 'string' && INSTANCE_UUID.test(fields.instanceId)) {
+    out.instanceId = fields.instanceId
+  }
   return out
 }
 
