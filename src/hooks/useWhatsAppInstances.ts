@@ -23,7 +23,6 @@ const INSTANCE_COLUMNS = [
   'status',
   'provider_type',
   'provider_instance_id',
-  'qr_code',
   'qr_expires_at',
   'connected_at',
   'last_activity_at',
