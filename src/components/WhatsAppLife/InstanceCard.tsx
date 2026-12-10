@@ -22,6 +22,7 @@ interface InstanceCardProps {
   loadingUsers: boolean;
   canManageWhatsAppAssignedUser: boolean;
   canManageWhatsAppInstanceFunnel: boolean;
+  canOperateWhatsAppInstance: boolean;
   funnels: SalesFunnel[];
   loadingFunnels: boolean;
   onAssignedUserChange: (
@@ -53,6 +54,7 @@ export const InstanceCard: React.FC<InstanceCardProps> = ({
   loadingUsers,
   canManageWhatsAppAssignedUser,
   canManageWhatsAppInstanceFunnel,
+  canOperateWhatsAppInstance,
   funnels,
   loadingFunnels,
   onAssignedUserChange,
@@ -164,7 +166,7 @@ export const InstanceCard: React.FC<InstanceCardProps> = ({
             )}
           </div>
 
-          {/* Botões de ação */}
+          {canOperateWhatsAppInstance && (
           <div className="flex gap-1 ml-2">
             <button
               onClick={() => onSyncProfile(instance)}
@@ -188,6 +190,7 @@ export const InstanceCard: React.FC<InstanceCardProps> = ({
               <Trash2 className="h-4 w-4" />
             </button>
           </div>
+          )}
         </div>
       </div>
 

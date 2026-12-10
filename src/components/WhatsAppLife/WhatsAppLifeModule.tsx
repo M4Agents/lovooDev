@@ -54,6 +54,7 @@ export const WhatsAppLifeModule: React.FC = () => {
   const {
     canManageWhatsAppAssignedUser,
     canManageWhatsAppInstanceFunnel,
+    canOperateWhatsAppInstance,
   } = useAccessControl();
 
   // Usuários disponíveis para seleção de responsável — carregados uma única vez no módulo
@@ -649,6 +650,7 @@ export const WhatsAppLifeModule: React.FC = () => {
             </div>
           </div>
           
+          {canOperateWhatsAppInstance && (
           <button 
             onClick={handleOpenAddModal}
             disabled={!canAddInstance || loading}
@@ -657,6 +659,7 @@ export const WhatsAppLifeModule: React.FC = () => {
             <Plus className="h-4 w-4" />
             Conectar WhatsApp
           </button>
+          )}
         </div>
 
         {/* Status Cards */}
@@ -698,6 +701,7 @@ export const WhatsAppLifeModule: React.FC = () => {
               <p className="text-gray-600 mb-4">
                 Conecte seu primeiro número WhatsApp para começar a usar o atendimento integrado
               </p>
+              {canOperateWhatsAppInstance && (
               <button 
                 onClick={handleOpenAddModal}
                 disabled={!canAddInstance || loading}
@@ -705,6 +709,7 @@ export const WhatsAppLifeModule: React.FC = () => {
               >
                 Conectar Primeiro WhatsApp
               </button>
+              )}
             </div>
           ) : (
             <div className="space-y-4">
@@ -716,6 +721,7 @@ export const WhatsAppLifeModule: React.FC = () => {
                   loadingUsers={loadingUsers}
                   canManageWhatsAppAssignedUser={canManageWhatsAppAssignedUser}
                   canManageWhatsAppInstanceFunnel={canManageWhatsAppInstanceFunnel}
+                  canOperateWhatsAppInstance={canOperateWhatsAppInstance}
                   funnels={companyFunnels}
                   loadingFunnels={loadingFunnels}
                   onAssignedUserChange={handleAssignedUserChange}

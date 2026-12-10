@@ -174,6 +174,18 @@ export function useAccessControl() {
   // (super_admin, system_admin, admin, manager). seller/partner não editam.
   const canManageWhatsAppInstanceFunnel = canManageWhatsAppAssignedUser
 
+  // Conectar, migrar conversa, excluir, renomear e sincronizar.
+  // Seller permanece. Partner continua vendo a ação: a atribuição ativa
+  // é exigida na RPC, não por este indicador.
+  // Não libera responsável, funil, available_to_all nem credencial.
+  const canOperateWhatsAppInstance =
+    currentRole === 'admin' ||
+    currentRole === 'manager' ||
+    currentRole === 'seller' ||
+    currentRole === 'partner' ||
+    currentRole === 'system_admin' ||
+    currentRole === 'super_admin'
+
   // ── Integração Instagram ───────────────────────────────────
   // Ver aba: admin, manager, super_admin, system_admin, impersonando
   const canManageInstagramIntegration =
@@ -482,6 +494,9 @@ export function useAccessControl() {
 
     // Instâncias WhatsApp — destino de funil (mesma matriz da RPC)
     canManageWhatsAppInstanceFunnel,
+
+    // Instâncias WhatsApp — conectar, migrar, excluir, renomear e sincronizar
+    canOperateWhatsAppInstance,
 
     // Integração Instagram
     canManageInstagramIntegration,
