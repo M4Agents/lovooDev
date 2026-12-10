@@ -7,6 +7,7 @@ import { dispatchLeadCreatedTrigger }    from '../../lib/automation/dispatchLead
 import { scheduleAdvancedWebhooks }       from '../../lib/webhook/triggerAdvancedWebhooks.js';
 import { dispatchMessageReceivedTrigger } from '../../lib/automation/dispatchMessageReceivedTrigger.js';
 import { getSupabaseAdmin } from '../../lib/automation/supabaseAdmin.js';
+import { gatePilotWebhook } from '../../lib/uazapi/webhookTokenAuth.js';
 import { handleLeadReentry } from '../../lib/leads/handleLeadReentry.js';
 import { brMobilePhoneLookupValues } from '../../lib/phone/canonicalizeBrMobile.js';
 import {
@@ -76,7 +77,7 @@ async function handleWebhook(req, res) {
   }
   
   try {
-    const result = await processMessage(req.body);
+    const result = await processMessage(req.body, req.query?.company_id ?? null);
     
     if (result.success) {
       logWebhook('info', {
@@ -94,14 +95,15 @@ async function handleWebhook(req, res) {
         version: 'v2.0-cache-bust'
       });
     } else {
+      const httpStatus = result.status === 401 ? 401 : 200;
       logWebhook('warn', {
         stage: 'handler',
         result: 'filtered',
         errorCategory: categoryForHandlerResult(result.error),
-        httpStatus: 200,
+        httpStatus,
         durationMs: webhookElapsedMs(),
       });
-      res.status(200).json({ success: false, error: result.error });
+      res.status(httpStatus).json({ success: false, error: result.error });
     }
     
   } catch (error) {
@@ -213,7 +215,7 @@ async function fetchContactNameFromUazapi({ token, instanceName, phoneNumber }) 
   }
 }
 
-async function processMessage(payload) {
+async function processMessage(payload, routeCompanyId = null) {
   try {
     const { createClient } = await import('../../lib/supabaseClient.js');
     
@@ -238,6 +240,38 @@ async function processMessage(payload) {
     
     if (!payload.message) {
       return { success: false, error: 'Mensagem não encontrada' };
+    }
+
+    const pilotGate = await gatePilotWebhook({
+      payload,
+      routeCompanyId,
+      findInstance: async (instanceName) => {
+        const { data, error } = await supabase.rpc('get_instance_for_webhook', {
+          p_provider_instance_id: instanceName,
+        });
+        if (error || data?.found !== true) return null;
+        return { id: data.instance_id, company_id: data.company_id };
+      },
+      readToken: async (found) => {
+        const { data, error } = await requireAdmin()
+          .from('whatsapp_life_instances')
+          .select('provider_token')
+          .eq('id', found.id)
+          .eq('company_id', found.company_id)
+          .is('deleted_at', null)
+          .maybeSingle();
+        if (error || typeof data?.provider_token !== 'string') return '';
+        return data.provider_token;
+      },
+    });
+    if (!pilotGate.proceed) {
+      logWebhook('warn', {
+        stage: 'request',
+        result: 'error',
+        errorCategory: 'invalid_request',
+        httpStatus: 401,
+      });
+      return { success: false, error: 'unauthorized', status: 401 };
     }
     
     const message = payload.message;

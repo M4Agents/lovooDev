@@ -1,8 +1,8 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 
-// Preparado e desligado. A Uazapi documentada não envia header próprio.
-// O token da instância já viaja no payload dos eventos de mensagem.
-// Os handlers atuais não importam este módulo.
+// Desligado por padrão. A Uazapi envia o token da instância no payload.
+// UAZAPI_WEBHOOK_AUTH_PILOT lista provider_instance_id separados por vírgula.
+// Lista vazia não autentica e não altera o recebimento atual.
 
 function digest(value) {
   return createHash('sha256').update(value, 'utf8').digest()
@@ -12,6 +12,37 @@ export function tokensMatch(provided, expected) {
   if (typeof provided !== 'string' || typeof expected !== 'string') return false
   if (provided.length === 0 || expected.length === 0) return false
   return timingSafeEqual(digest(provided), digest(expected))
+}
+
+export function isPilotInstance(instanceName, env = process.env) {
+  if (typeof instanceName !== 'string' || instanceName.trim() === '') return false
+  const raw = env?.UAZAPI_WEBHOOK_AUTH_PILOT
+  if (typeof raw !== 'string' || raw.trim() === '') return false
+  return raw.split(',').map((item) => item.trim()).filter(Boolean).includes(instanceName.trim())
+}
+
+export async function gatePilotWebhook({
+  payload,
+  routeCompanyId,
+  findInstance,
+  readToken,
+  env = process.env,
+} = {}) {
+  if (payload?.EventType !== 'messages') return { proceed: true }
+  if (!isPilotInstance(payload?.instanceName, env)) return { proceed: true }
+  const found = typeof findInstance === 'function'
+    ? await findInstance(payload.instanceName)
+    : null
+  const providerToken = found && typeof readToken === 'function'
+    ? await readToken(found)
+    : ''
+  const decision = authorizeInstanceWebhook({
+    payload,
+    instance: found ? { company_id: found.company_id, provider_token: providerToken } : {},
+    routeCompanyId,
+  })
+  if (!decision.ok) return { proceed: false, status: 401, error: 'unauthorized' }
+  return { proceed: true }
 }
 
 export function authorizeInstanceWebhook({ payload, instance, routeCompanyId } = {}) {

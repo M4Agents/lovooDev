@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { authorizeInstanceWebhook, tokensMatch } from '../webhookTokenAuth.js'
+import { authorizeInstanceWebhook, gatePilotWebhook, isPilotInstance, tokensMatch } from '../webhookTokenAuth.js'
 
 const TOKEN = 'token-de-instancia-com-32-chars'
 const COMPANY = '11111111-1111-4111-8111-111111111111'
@@ -66,7 +66,61 @@ test('o resultado e os handlers não carregam o token', () => {
   assert.equal(JSON.stringify(result).includes(TOKEN), false)
   const finalHandler = readFileSync(new URL('../../../uazapi-webhook-final.js', import.meta.url), 'utf8')
   const legacyHandler = readFileSync(new URL('../../../webhook/uazapi/[company_id].js', import.meta.url), 'utf8')
-  assert.doesNotMatch(finalHandler, /webhookTokenAuth/)
-  assert.doesNotMatch(legacyHandler, /webhookTokenAuth/)
+  assert.match(finalHandler, /gatePilotWebhook/)
+  assert.match(legacyHandler, /gatePilotWebhook/)
+  assert.match(legacyHandler, /req\.query\?\.company_id/)
+  const pilotStop = finalHandler.indexOf('} else if (isPilotInstance(instanceName))')
+  const phoneWrite = finalHandler.indexOf('tentando por phone_number')
+  assert.ok(pilotStop > 0 && pilotStop < phoneWrite)
   assert.doesNotMatch(finalHandler, /127\.0\.0\.1:/)
+})
+
+test('lista piloto vazia não consulta instância nem token', async () => {
+  let lookups = 0
+  const result = await gatePilotWebhook({
+    payload: { EventType: 'messages', instanceName: 'instancia-a', token: TOKEN },
+    findInstance: async () => { lookups += 1; return null },
+    readToken: async () => TOKEN,
+    env: {},
+  })
+  assert.deepEqual(result, { proceed: true })
+  assert.equal(lookups, 0)
+  assert.equal(isPilotInstance('instancia-a', {}), false)
+})
+
+test('piloto rejeita token divergente, outra empresa e fallback ausente', async () => {
+  const env = { UAZAPI_WEBHOOK_AUTH_PILOT: 'instancia-a' }
+  const found = { id: 'inst-1', company_id: COMPANY }
+  let reads = 0
+  const rejected = await gatePilotWebhook({
+    payload: { EventType: 'messages', instanceName: 'instancia-a', token: 'outro-token-de-instancia-32c' },
+    routeCompanyId: COMPANY,
+    findInstance: async () => found,
+    readToken: async () => { reads += 1; return TOKEN },
+    env,
+  })
+  assert.equal(rejected.status, 401)
+  assert.equal(JSON.stringify(rejected).includes(TOKEN), false)
+  assert.equal(reads, 1)
+  const otherCompany = await gatePilotWebhook({
+    payload: { EventType: 'messages', instanceName: 'instancia-a', token: TOKEN },
+    routeCompanyId: '22222222-2222-4222-8222-222222222222',
+    findInstance: async () => found,
+    readToken: async () => TOKEN,
+    env,
+  })
+  assert.equal(otherCompany.status, 401)
+  const missing = await gatePilotWebhook({
+    payload: { EventType: 'messages', instanceName: 'instancia-a', token: TOKEN },
+    findInstance: async () => null,
+    readToken: async () => TOKEN,
+    env,
+  })
+  assert.equal(missing.status, 401)
+  const ignored = await gatePilotWebhook({
+    payload: { EventType: 'connection', instanceName: 'instancia-a', token: 'qualquer' },
+    findInstance: async () => { throw new Error('nao deveria consultar') },
+    env,
+  })
+  assert.deepEqual(ignored, { proceed: true })
 })
