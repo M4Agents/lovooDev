@@ -21,6 +21,35 @@ export function isPilotInstance(instanceName, env = process.env) {
   return raw.split(',').map((item) => item.trim()).filter(Boolean).includes(instanceName.trim())
 }
 
+export function webhookObserveEnabled(env = process.env) {
+  return env?.UAZAPI_WEBHOOK_AUTH_OBSERVE === '1'
+}
+
+export async function observeWebhookToken({
+  payload,
+  findInstance,
+  readToken,
+  env = process.env,
+} = {}) {
+  if (!webhookObserveEnabled(env) || payload?.EventType !== 'messages') {
+    return { observed: false }
+  }
+  try {
+    const found = typeof findInstance === 'function'
+      ? await findInstance(payload.instanceName)
+      : null
+    const providerToken = found && typeof readToken === 'function'
+      ? await readToken(found)
+      : ''
+    return {
+      observed: true,
+      tokenMatch: tokensMatch(payload?.token, providerToken),
+    }
+  } catch {
+    return { observed: true, tokenMatch: false }
+  }
+}
+
 export async function gatePilotWebhook({
   payload,
   routeCompanyId,

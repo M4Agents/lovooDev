@@ -36,7 +36,7 @@ import { dispatchMessageReceivedTrigger } from './lib/automation/dispatchMessage
 import { resumeFromNode, resumeClaimedExecution } from './lib/automation/executor.js';
 import { acquireLock, releaseLock }               from './lib/automation/executionLock.js';
 import { getSupabaseAdmin }               from './lib/automation/supabaseAdmin.js';
-import { gatePilotWebhook, isPilotInstance } from './lib/uazapi/webhookTokenAuth.js';
+import { gatePilotWebhook, isPilotInstance, observeWebhookToken } from './lib/uazapi/webhookTokenAuth.js';
 import { handleLeadReentry }              from './lib/leads/handleLeadReentry.js';
 import { fetchContactNameFromUazapi, isValidContactName, resolveInboundSenderName } from './lib/webhook/contactNameResolver.js';
 import { brMobilePhoneLookupValues } from './lib/phone/canonicalizeBrMobile.js';
@@ -231,27 +231,29 @@ async function processMessage(payload, routeCompanyId = null) {
       return { success: false, error: 'Mensagem não encontrada' };
     }
 
+    const findInstance = async (instanceName) => {
+      const { data, error } = await supabase.rpc('get_instance_for_webhook', {
+        p_provider_instance_id: instanceName,
+      });
+      if (error || data?.found !== true) return null;
+      return { id: data.instance_id, company_id: data.company_id };
+    };
+    const readToken = async (found) => {
+      const { data, error } = await requireAdmin()
+        .from('whatsapp_life_instances')
+        .select('provider_token')
+        .eq('id', found.id)
+        .eq('company_id', found.company_id)
+        .is('deleted_at', null)
+        .maybeSingle();
+      if (error || typeof data?.provider_token !== 'string') return '';
+      return data.provider_token;
+    };
     const pilotGate = await gatePilotWebhook({
       payload,
       routeCompanyId,
-      findInstance: async (instanceName) => {
-        const { data, error } = await supabase.rpc('get_instance_for_webhook', {
-          p_provider_instance_id: instanceName,
-        });
-        if (error || data?.found !== true) return null;
-        return { id: data.instance_id, company_id: data.company_id };
-      },
-      readToken: async (found) => {
-        const { data, error } = await requireAdmin()
-          .from('whatsapp_life_instances')
-          .select('provider_token')
-          .eq('id', found.id)
-          .eq('company_id', found.company_id)
-          .is('deleted_at', null)
-          .maybeSingle();
-        if (error || typeof data?.provider_token !== 'string') return '';
-        return data.provider_token;
-      },
+      findInstance,
+      readToken,
     });
     if (!pilotGate.proceed) {
       logWebhook('warn', {
@@ -261,6 +263,14 @@ async function processMessage(payload, routeCompanyId = null) {
         httpStatus: 401,
       });
       return { success: false, error: 'unauthorized', status: 401 };
+    }
+    const observation = await observeWebhookToken({ payload, findInstance, readToken });
+    if (observation.observed) {
+      logWebhook('info', {
+        stage: 'request',
+        result: observation.tokenMatch ? 'success' : 'filtered',
+        tokenMatch: observation.tokenMatch,
+      });
     }
     
     const message = payload.message;

@@ -78,6 +78,7 @@ export function sanitizeWebhookLog(fields) {
   if (durationMs !== undefined) out.durationMs = durationMs
   if (typeof fields.hasMedia === 'boolean') out.hasMedia = fields.hasMedia
   if (typeof fields.deduplicated === 'boolean') out.deduplicated = fields.deduplicated
+  if (typeof fields.tokenMatch === 'boolean') out.tokenMatch = fields.tokenMatch
   return out
 }
 

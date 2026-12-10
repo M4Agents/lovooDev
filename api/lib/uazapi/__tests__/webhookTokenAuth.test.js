@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { authorizeInstanceWebhook, gatePilotWebhook, isPilotInstance, tokensMatch } from '../webhookTokenAuth.js'
+import { authorizeInstanceWebhook, gatePilotWebhook, isPilotInstance, observeWebhookToken, tokensMatch } from '../webhookTokenAuth.js'
 
 const TOKEN = 'token-de-instancia-com-32-chars'
 const COMPANY = '11111111-1111-4111-8111-111111111111'
@@ -73,6 +73,38 @@ test('o resultado e os handlers não carregam o token', () => {
   const phoneWrite = finalHandler.indexOf('tentando por phone_number')
   assert.ok(pilotStop > 0 && pilotStop < phoneWrite)
   assert.doesNotMatch(finalHandler, /127\.0\.0\.1:/)
+})
+
+test('observação passiva não bloqueia e não devolve a credencial', async () => {
+  let lookups = 0
+  const dormant = await observeWebhookToken({
+    payload: { EventType: 'messages', instanceName: 'instancia-a', token: TOKEN },
+    findInstance: async () => { lookups += 1; return null },
+    env: {},
+  })
+  assert.deepEqual(dormant, { observed: false })
+  assert.equal(lookups, 0)
+  const observed = await observeWebhookToken({
+    payload: { EventType: 'messages', instanceName: 'instancia-a', token: 'outro-token-de-instancia-32c' },
+    findInstance: async () => ({ id: 'inst-1', company_id: COMPANY }),
+    readToken: async () => TOKEN,
+    env: { UAZAPI_WEBHOOK_AUTH_OBSERVE: '1' },
+  })
+  assert.deepEqual(observed, { observed: true, tokenMatch: false })
+  assert.equal(JSON.stringify(observed).includes(TOKEN), false)
+  const matched = await observeWebhookToken({
+    payload: { EventType: 'messages', instanceName: 'instancia-a', token: TOKEN },
+    findInstance: async () => ({ id: 'inst-1', company_id: COMPANY }),
+    readToken: async () => TOKEN,
+    env: { UAZAPI_WEBHOOK_AUTH_OBSERVE: '1' },
+  })
+  assert.deepEqual(matched, { observed: true, tokenMatch: true })
+  const otherEvent = await observeWebhookToken({
+    payload: { EventType: 'connection', instanceName: 'instancia-a', token: TOKEN },
+    findInstance: async () => { throw new Error('nao deveria consultar') },
+    env: { UAZAPI_WEBHOOK_AUTH_OBSERVE: '1' },
+  })
+  assert.deepEqual(otherEvent, { observed: false })
 })
 
 test('lista piloto vazia não consulta instância nem token', async () => {
