@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildGraphCreatePayload } from '../templateCreate.js';
+import { buildGraphCreatePayload, templateSampleFileError } from '../templateCreate.js';
 
 const BASE = {
   name: 'pedido_enviado',
@@ -56,9 +56,52 @@ describe('buildGraphCreatePayload', () => {
       .toBe('buttons_not_supported');
   });
 
-  it('TC-05: mídia rejeitada', () => {
+  it('TC-05: mídia sem handle de servidor é recusada; formato desconhecido também', () => {
     expect(buildGraphCreatePayload({ ...BASE, header_format: 'IMAGE' }).error)
+      .toBe('media_sample_required');
+    expect(buildGraphCreatePayload({ ...BASE, header_format: 'GIF' }).error)
       .toBe('media_not_supported');
+    expect(buildGraphCreatePayload({ ...BASE, header_handle: '4::from-client' }).error)
+      .toBe('invalid_request');
+  });
+
+  it('TC-10: cabeçalho de imagem, vídeo e documento usa só o handle do servidor', () => {
+    for (const format of ['IMAGE', 'VIDEO', 'DOCUMENT']) {
+      const result = buildGraphCreatePayload({
+        ...BASE,
+        header_format: format,
+        header_text: '',
+        header_sample_handle: '4::exemplo',
+      });
+      expect(result.ok).toBe(true);
+      expect(result.payload.components[0]).toEqual({
+        type: 'HEADER',
+        format,
+        example: { header_handle: ['4::exemplo'] },
+      });
+      expect(result.payload.components[1].type).toBe('BODY');
+    }
+  });
+
+  it('TC-11: texto e ausência de cabeçalho permanecem; mídia não combina com texto', () => {
+    const none = buildGraphCreatePayload({ ...BASE, header_format: 'NONE', header_text: '' });
+    expect(none.ok).toBe(true);
+    expect(none.payload.components.map((item) => item.type)).toEqual(['BODY']);
+    expect(buildGraphCreatePayload({ ...BASE, header_format: 'NONE', header_text: 'Olá' }).error)
+      .toBe('invalid_template_header');
+    expect(buildGraphCreatePayload({
+      ...BASE,
+      header_format: 'IMAGE',
+      header_text: 'Olá',
+      header_sample_handle: '4::exemplo',
+    }).error).toBe('invalid_template_header');
+  });
+
+  it('TC-12: exemplo acima do limite ou MIME incompatível', () => {
+    expect(templateSampleFileError('IMAGE', 'image/webp', 100)).toBe('media_asset_type_unsupported');
+    expect(templateSampleFileError('VIDEO', 'video/3gpp', 100)).toBe('media_asset_type_unsupported');
+    expect(templateSampleFileError('IMAGE', 'image/jpeg', (5 * 1024 * 1024) + 1)).toBe('media_asset_too_large');
+    expect(templateSampleFileError('DOCUMENT', 'application/pdf', 1024)).toBeNull();
   });
 
   it('TC-06: variáveis inválidas e exemplos obrigatórios', () => {

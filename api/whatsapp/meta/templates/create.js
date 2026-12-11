@@ -1,8 +1,8 @@
 // =============================================================================
 // POST /api/whatsapp/meta/templates/create
 //
-// Submete um template textual (HEADER TEXT + BODY + FOOTER) à Graph API.
-// Sem botões, mídia ou AUTHENTICATION nesta fase.
+// Submete um template (HEADER ausente, TEXT ou mídia de exemplo + BODY + FOOTER).
+// Sem botões ou AUTHENTICATION. O handle de exemplo não volta ao cliente.
 //
 // Fluxo:
 //   1. Method guard (POST)
@@ -21,7 +21,38 @@ import { getSupabaseAdmin } from '../../../lib/automation/supabaseAdmin.js';
 import { validateMetaCaller, META_CONNECT_ROLES } from '../../../lib/meta-whatsapp/validateMetaCaller.js';
 import { decryptMetaToken } from '../../../lib/meta-whatsapp/tokenCrypto.js';
 import { createMessageTemplate } from '../../../lib/meta-whatsapp/graphClient.js';
-import { buildGraphCreatePayload } from '../../../lib/meta-whatsapp/templateCreate.js';
+import { getMetaServerConfig } from '../../../lib/meta-whatsapp/config.js';
+import { validateMediaAsset } from '../../../lib/meta-whatsapp/mediaAsset.js';
+import { uploadTemplateSample } from '../../../lib/meta-whatsapp/templateSampleUpload.js';
+import { buildGraphCreatePayload, templateSampleFileError } from '../../../lib/meta-whatsapp/templateCreate.js';
+
+const MEDIA_FORMATS = new Set(['IMAGE', 'VIDEO', 'DOCUMENT']);
+const ASSET_STATUS = {
+  media_asset_invalid: 400,
+  media_asset_not_found: 404,
+  media_asset_download_failed: 502,
+  media_asset_too_large: 400,
+  media_asset_type_unknown: 400,
+  media_asset_type_unsupported: 400,
+  media_asset_type_mismatch: 400,
+};
+
+function libraryAssetId(value) {
+  if (typeof value !== 'string') return null;
+  const raw = value.trim();
+  if (!raw || raw.includes('://') || raw.includes('/') || raw.toLowerCase().startsWith('lmu:')) return null;
+  if (UUID_RE.test(raw)) return raw.toLowerCase();
+  const prefixed = /^cml:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(raw);
+  return prefixed ? prefixed[1].toLowerCase() : null;
+}
+
+function clientSuppliedMedia(body) {
+  return body.header_handle != null
+    || body.header_sample_handle != null
+    || body.sample_url != null
+    || body.media_url != null
+    || body.file_url != null;
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BODY_MAX_CHARS = 32_768;
@@ -99,7 +130,11 @@ export default async function handler(req, res) {
       return res.status(500).json({ error: 'credentials_missing' });
     }
 
-    const built = buildGraphCreatePayload({
+    if (clientSuppliedMedia(body)) {
+      return res.status(400).json({ error: 'invalid_request' });
+    }
+
+    const draft = {
       name: body.name,
       language: body.language,
       category: body.category,
@@ -110,10 +145,78 @@ export default async function handler(req, res) {
       buttons: body.buttons,
       components: body.components,
       header_format: body.header_format,
-    });
+    };
+    const precheck = buildGraphCreatePayload({ ...draft, deferSampleHandle: true });
+    if (!precheck.ok) {
+      return res.status(400).json({ error: precheck.error });
+    }
 
-    if (!built.ok) {
-      return res.status(400).json({ error: built.error });
+    let sampleHandle = null;
+    if (MEDIA_FORMATS.has(precheck.header_format)) {
+      const rawAsset = body.header_media_asset_id;
+      if (typeof rawAsset === 'string' && (rawAsset.includes('://') || rawAsset.toLowerCase().startsWith('lmu:'))) {
+        return res.status(400).json({ error: 'invalid_request' });
+      }
+      const assetId = libraryAssetId(rawAsset);
+      if (!assetId) {
+        return res.status(400).json({ error: 'media_sample_required' });
+      }
+
+      let asset;
+      try {
+        asset = await validateMediaAsset({
+          supabase: svc,
+          companyId: auth.companyId,
+          assetId,
+          expectedMediaType: precheck.header_format,
+        });
+      } catch (err) {
+        const status = ASSET_STATUS[err?.code];
+        if (status) return res.status(status).json({ error: err.code });
+        return res.status(500).json({ error: 'internal_error' });
+      }
+
+      const fileError = templateSampleFileError(precheck.header_format, asset.mimeType, asset.size);
+      if (fileError) {
+        return res.status(400).json({ error: fileError });
+      }
+
+      let serverConfig;
+      try {
+        serverConfig = getMetaServerConfig();
+      } catch {
+        return res.status(500).json({ error: 'internal_error' });
+      }
+
+      try {
+        const bytes = new Uint8Array(await asset.blob.arrayBuffer());
+        const uploaded = await uploadTemplateSample({
+          token: plainToken,
+          appId: serverConfig.appId,
+          graphVersion: serverConfig.graphVersion,
+          mediaType: precheck.header_format,
+          mimeType: asset.mimeType,
+          bytes,
+        });
+        sampleHandle = uploaded.handle;
+      } catch (err) {
+        const code = err?.code;
+        if (ASSET_STATUS[code]) return res.status(ASSET_STATUS[code]).json({ error: code });
+        if (code === 'sample_upload_timeout') {
+          return res.status(503).json({ error: 'sample_upload_timeout' });
+        }
+        if (code === 'sample_upload_session_failed' || code === 'sample_upload_failed') {
+          return res.status(502).json({ error: code });
+        }
+        return res.status(502).json({ error: 'sample_upload_failed' });
+      }
+    }
+
+    const built = sampleHandle
+      ? buildGraphCreatePayload({ ...draft, header_sample_handle: sampleHandle })
+      : precheck;
+    if (!built.ok || !built.payload) {
+      return res.status(400).json({ error: built.ok ? 'media_sample_required' : built.error });
     }
 
     let created;

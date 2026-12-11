@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, Loader2 } from 'lucide-react'
 import { metaWhatsAppApi } from '../../services/metaWhatsAppApi'
 import type { MetaCreateTemplateResponse } from '../../types/meta-whatsapp'
@@ -13,6 +13,11 @@ import {
 } from './metaTemplateCreateModel'
 import { META_VARIABLE_PARAM_DISCLAIMER } from './metaTemplateVariableCatalog'
 import { MetaTemplateVariablePicker } from './MetaTemplateVariablePicker'
+import {
+  MetaTemplateSampleField,
+  type HeaderKind,
+  type TemplateSample,
+} from './MetaTemplateSampleField'
 
 type Category = 'UTILITY' | 'MARKETING'
 
@@ -30,11 +35,15 @@ export function MetaTemplateCreateForm({
   const [name, setName] = useState('')
   const [category, setCategory] = useState<Category>('UTILITY')
   const [language, setLanguage] = useState('pt_BR')
+  const [headerKind, setHeaderKind] = useState<HeaderKind>('text')
   const [headerText, setHeaderText] = useState('')
+  const [sample, setSample] = useState<TemplateSample | null>(null)
   const [bodyText, setBodyText] = useState('')
   const [footerText, setFooterText] = useState('')
   const [examples, setExamples] = useState<Record<string, string>>({})
   const [submitting, setSubmitting] = useState(false)
+  const submitLock = useRef(false)
+  const localPreview = useRef<string | null>(null)
   const [error, setError] = useState<{ field: CreateErrorField; message: string } | null>(null)
 
   function fieldMessage(field: CreateErrorField) {
@@ -42,9 +51,22 @@ export function MetaTemplateCreateForm({
   }
 
   const variables = useMemo(
-    () => listTemplateCreateVariables(headerText, bodyText),
-    [headerText, bodyText],
+    () => listTemplateCreateVariables(headerKind === 'text' ? headerText : '', bodyText),
+    [headerKind, headerText, bodyText],
   )
+
+  function replaceLocalPreview(url: string | null) {
+    if (localPreview.current) URL.revokeObjectURL(localPreview.current)
+    localPreview.current = url
+  }
+
+  function changeHeaderKind(next: HeaderKind) {
+    setHeaderKind(next)
+    setHeaderText('')
+    setSample(null)
+    replaceLocalPreview(null)
+    setError((current) => (current?.field === 'header' ? null : current))
+  }
 
   function exampleKey(component: 'header' | 'body', key: string) {
     return `${component}:${key}`
@@ -69,12 +91,23 @@ export function MetaTemplateCreateForm({
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
-    if (submitting || !instanceId) return
+    if (submitLock.current || submitting || !instanceId) return
+    const headerFormat = headerKind === 'none'
+      ? 'NONE'
+      : headerKind === 'text'
+        ? 'TEXT'
+        : headerKind === 'image'
+          ? 'IMAGE'
+          : headerKind === 'video'
+            ? 'VIDEO'
+            : 'DOCUMENT'
     const draft = {
       name,
       language,
       category,
-      header_text: headerText,
+      header_format: headerFormat,
+      header_text: headerKind === 'text' ? headerText : '',
+      header_media_asset_id: sample?.assetId,
       body_text: bodyText,
       footer_text: footerText,
       examples: buildExamples(),
@@ -84,19 +117,29 @@ export function MetaTemplateCreateForm({
       setError({ field: fieldForCreateError(local.error), message: createErrorMessage(local.error) })
       return
     }
+    submitLock.current = true
     setSubmitting(true)
     setError(null)
     try {
       const result = await metaWhatsAppApi.createTemplate({
         companyId,
         instanceId,
-        ...draft,
+        name: draft.name,
+        language: draft.language,
+        category: draft.category,
+        header_format: draft.header_format,
+        header_text: draft.header_text,
+        header_media_asset_id: draft.header_media_asset_id,
+        body_text: draft.body_text,
+        footer_text: draft.footer_text,
+        examples: draft.examples,
       })
       onCreated(result)
     } catch (err: unknown) {
       const code = err instanceof Error ? err.message : 'provider_error'
       setError({ field: 'form', message: createErrorMessage(code) })
     } finally {
+      submitLock.current = false
       setSubmitting(false)
     }
   }
@@ -168,19 +211,52 @@ export function MetaTemplateCreateForm({
         {fieldMessage('language') ? <p className="text-xs text-red-700">{fieldMessage('language')}</p> : null}
       </label>
 
-      <MetaTemplateVariablePicker
-        id="meta-tpl-header"
-        label="Cabeçalho (opcional)"
-        value={headerText}
-        onChange={setHeaderText}
-        headerText={headerText}
-        bodyText={bodyText}
-        component="header"
-        maxLength={TEMPLATE_CREATE_LIMITS.headerMax}
-        rows={2}
-        error={fieldMessage('header')}
-        disabled={submitting}
-      />
+      <label className="block space-y-1">
+        <span className="text-xs font-medium text-slate-600">Cabeçalho</span>
+        <select
+          aria-label="Tipo de cabeçalho"
+          value={headerKind}
+          disabled={submitting}
+          onChange={(event) => changeHeaderKind(event.target.value as HeaderKind)}
+          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+        >
+          <option value="none">Nenhum</option>
+          <option value="text">Texto</option>
+          <option value="image">Imagem</option>
+          <option value="video">Vídeo</option>
+          <option value="document">Documento</option>
+        </select>
+      </label>
+
+      {headerKind === 'text' ? (
+        <MetaTemplateVariablePicker
+          id="meta-tpl-header"
+          label="Cabeçalho (opcional)"
+          value={headerText}
+          onChange={setHeaderText}
+          headerText={headerText}
+          bodyText={bodyText}
+          component="header"
+          maxLength={TEMPLATE_CREATE_LIMITS.headerMax}
+          rows={2}
+          error={fieldMessage('header')}
+          disabled={submitting}
+        />
+      ) : null}
+
+      {headerKind === 'image' || headerKind === 'video' || headerKind === 'document' ? (
+        <div className="space-y-1">
+          <MetaTemplateSampleField
+            companyId={companyId}
+            kind={headerKind}
+            sample={sample}
+            disabled={submitting}
+            onSample={setSample}
+            onLocalPreview={replaceLocalPreview}
+          />
+          {fieldMessage('header') ? <p className="text-xs text-red-700">{fieldMessage('header')}</p> : null}
+        </div>
+      ) : null}
 
       <MetaTemplateVariablePicker
         id="meta-tpl-body"
@@ -231,8 +307,24 @@ export function MetaTemplateCreateForm({
       <section className="space-y-2">
         <h4 className="text-sm font-semibold text-slate-900">Prévia da mensagem</h4>
         <div className="max-w-md rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-          {headerText.trim() ? (
+          {headerKind === 'text' && headerText.trim() ? (
             <p className="text-sm font-semibold text-slate-900 whitespace-pre-wrap break-words">{headerText}</p>
+          ) : null}
+          {sample && (headerKind === 'image' || headerKind === 'video' || headerKind === 'document') ? (
+            <div className="space-y-1">
+              {headerKind === 'image' && sample.previewUrl ? (
+                <img src={sample.previewUrl} alt="" className="max-h-40 rounded-lg object-contain" />
+              ) : null}
+              {headerKind === 'video' && sample.previewUrl ? (
+                <video src={sample.previewUrl} className="max-h-40 rounded-lg" controls />
+              ) : null}
+              {headerKind === 'document' ? (
+                <p className="text-sm font-medium text-slate-800">{sample.filename}</p>
+              ) : null}
+              {!sample.previewUrl && headerKind !== 'document' ? (
+                <p className="text-sm text-slate-600">{sample.filename}</p>
+              ) : null}
+            </div>
           ) : null}
           {bodyText ? (
             <p className="text-sm text-slate-800 whitespace-pre-wrap break-words">{bodyText}</p>

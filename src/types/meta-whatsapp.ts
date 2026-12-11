@@ -522,6 +522,8 @@ export interface MetaCreateTemplateInput {
   language: string
   category: 'UTILITY' | 'MARKETING'
   header_text?: string
+  header_format?: 'NONE' | 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT'
+  header_media_asset_id?: string
   body_text: string
   footer_text?: string
   examples?: {

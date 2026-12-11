@@ -3,7 +3,8 @@
 //
 // Módulo puro: sem IO, Graph, auth, logs ou tokens.
 // Aceita somente campos escalares do formulário Lovoo — nunca components Graph
-// crus, waba_id, token, botões ou mídia.
+// crus, waba_id, token ou botões. O handle de exemplo só entra depois do
+// upload feito no servidor.
 // =============================================================================
 
 export const TEMPLATE_CREATE_LIMITS = {
@@ -32,6 +33,17 @@ export const TEMPLATE_CREATE_LANGUAGES = [
 
 const LANGUAGE_CODES = new Set(TEMPLATE_CREATE_LANGUAGES.map((item) => item.code));
 const CATEGORIES = new Set(['UTILITY', 'MARKETING']);
+const MEDIA_HEADER_FORMATS = new Set(['IMAGE', 'VIDEO', 'DOCUMENT']);
+const SAMPLE_MIME = {
+  IMAGE: new Set(['image/jpeg', 'image/png']),
+  VIDEO: new Set(['video/mp4']),
+  DOCUMENT: new Set(['application/pdf']),
+};
+const SAMPLE_SIZE = {
+  IMAGE: 5 * 1024 * 1024,
+  VIDEO: 16 * 1024 * 1024,
+  DOCUMENT: 30 * 1024 * 1024,
+};
 const NAME_RE = /^[a-z][a-z0-9_]*$/;
 const POSITIONAL_RE = /^\d+$/;
 const NAMED_RE = /^[a-z][a-z0-9_]*$/;
@@ -119,6 +131,29 @@ function namedExample(params) {
   return params.map((item) => ({ param_name: item.key, example: item.value }));
 }
 
+function headerFormatOf(input, headerText) {
+  const raw = input.header_format == null ? '' : asTrimmedString(input.header_format).toUpperCase();
+  if (raw === '') return headerText.length > 0 ? 'TEXT' : 'NONE';
+  if (raw === 'NONE' || raw === 'TEXT' || MEDIA_HEADER_FORMATS.has(raw)) return raw;
+  return 'INVALID';
+}
+
+export function templateSampleFileError(mediaType, mimeType, size) {
+  const allowed = SAMPLE_MIME[mediaType];
+  if (!allowed || !allowed.has(mimeType)) return 'media_asset_type_unsupported';
+  if (typeof size === 'number' && size > SAMPLE_SIZE[mediaType]) return 'media_asset_too_large';
+  return null;
+}
+
+function sampleHandleError(handle) {
+  if (typeof handle !== 'string') return 'media_sample_required';
+  const value = handle.trim();
+  if (!value || value.length > 2048 || /\s/.test(value) || value.includes('://')) {
+    return 'media_sample_required';
+  }
+  return null;
+}
+
 /**
  * Valida o input do formulário e monta o body Graph de criação.
  *
@@ -151,8 +186,13 @@ export function buildGraphCreatePayload(input) {
   if (input.buttons != null || input.components != null) {
     return { ok: false, error: 'buttons_not_supported' };
   }
-  if (input.header_format != null && asTrimmedString(input.header_format).toUpperCase() !== 'TEXT') {
-    return { ok: false, error: 'media_not_supported' };
+  if (
+    input.header_handle != null
+    || input.sample_url != null
+    || input.media_url != null
+    || input.file_url != null
+  ) {
+    return { ok: false, error: 'invalid_request' };
   }
 
   const headerRaw = typeof input.header_text === 'string' ? input.header_text : '';
@@ -160,6 +200,19 @@ export function buildGraphCreatePayload(input) {
   const footerRaw = typeof input.footer_text === 'string' ? input.footer_text : '';
   const headerText = headerRaw.trim().length > 0 ? headerRaw : '';
   const footerText = footerRaw.trim().length > 0 ? footerRaw : '';
+  const headerFormat = headerFormatOf(input, headerText);
+  if (headerFormat === 'INVALID') {
+    return { ok: false, error: 'media_not_supported' };
+  }
+  if (headerFormat === 'NONE' && headerText.length > 0) {
+    return { ok: false, error: 'invalid_template_header' };
+  }
+  if (MEDIA_HEADER_FORMATS.has(headerFormat) && headerText.length > 0) {
+    return { ok: false, error: 'invalid_template_header' };
+  }
+  if (!MEDIA_HEADER_FORMATS.has(headerFormat) && input.header_sample_handle != null) {
+    return { ok: false, error: 'invalid_request' };
+  }
 
   if (headerText.length > TEMPLATE_CREATE_LIMITS.headerMax) {
     return { ok: false, error: 'invalid_template_header' };
@@ -174,7 +227,7 @@ export function buildGraphCreatePayload(input) {
     return { ok: false, error: 'invalid_template_footer' };
   }
 
-  const headerKeys = collectPlaceholders(headerText);
+  const headerKeys = headerFormat === 'TEXT' ? collectPlaceholders(headerText) : [];
   const bodyKeys = collectPlaceholders(bodyText);
   if (headerKeys.length > TEMPLATE_CREATE_LIMITS.headerVars) {
     return { ok: false, error: 'invalid_template_header' };
@@ -211,7 +264,24 @@ export function buildGraphCreatePayload(input) {
   if (!bodyExamples.ok) return bodyExamples;
 
   const components = [];
-  if (headerText.length > 0) {
+  if (MEDIA_HEADER_FORMATS.has(headerFormat)) {
+    if (input.deferSampleHandle === true) {
+      return {
+        ok: true,
+        deferSample: true,
+        header_format: headerFormat,
+        parameter_format: parameterFormat,
+        payload: null,
+      };
+    }
+    const handleError = sampleHandleError(input.header_sample_handle);
+    if (handleError) return { ok: false, error: handleError };
+    components.push({
+      type: 'HEADER',
+      format: headerFormat,
+      example: { header_handle: [input.header_sample_handle.trim()] },
+    });
+  } else if (headerFormat === 'TEXT' && headerText.length > 0) {
     const header = { type: 'HEADER', format: 'TEXT', text: headerText };
     if (headerClass.keys.length > 0) {
       header.example = parameterFormat === 'NAMED'
@@ -235,6 +305,8 @@ export function buildGraphCreatePayload(input) {
 
   return {
     ok: true,
+    deferSample: false,
+    header_format: headerFormat,
     parameter_format: parameterFormat,
     payload: {
       name,

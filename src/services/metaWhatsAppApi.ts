@@ -1013,6 +1013,8 @@ export const metaWhatsAppApi = {
         language: input.language,
         category: input.category,
         header_text: input.header_text ?? '',
+        header_format: input.header_format,
+        ...(input.header_media_asset_id ? { header_media_asset_id: input.header_media_asset_id } : {}),
         body_text: input.body_text,
         footer_text: input.footer_text ?? '',
         examples: input.examples,
