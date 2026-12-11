@@ -322,6 +322,11 @@ export type MetaHistoricalTemplateButton =
       text:         string
       phone_number: string
     }
+  | {
+      type:  'COPY_CODE'
+      index: number
+      text:  string
+    }
 
 export interface MetaChatMessage {
   id:                 string
@@ -526,6 +531,7 @@ export interface MetaCreateTemplateInput {
   header_media_asset_id?: string
   body_text: string
   footer_text?: string
+  buttons?: Array<Record<string, unknown>>
   examples?: {
     header?: Record<string, string>
     body?: Record<string, string>
@@ -548,7 +554,8 @@ export interface MetaCreateTemplateResponse {
 export interface MetaTemplateParameterValues {
   header?: Record<string, string>
   body:    Record<string, string>
-  url?:    Record<string, string>  // MVP4C.3C — suffix por index; nunca URL completa
+  url?:    Record<string, string>  // suffix por index; nunca URL completa
+  coupon?: Record<string, string>  // código promocional por index; não é o exemplo do template
 }
 
 // ── Resposta de envio de template ────────────────────────────────────────────

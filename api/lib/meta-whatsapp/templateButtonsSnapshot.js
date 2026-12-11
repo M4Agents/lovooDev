@@ -132,8 +132,6 @@ function buildQuickReplySnapshot(buttons) {
  * @private
  */
 function buildStaticUrlSnapshot(analysis) {
-  if (analysis.headerMediaFormat != null) return null;
-
   const buttons = analysis.buttons;
   if (!Array.isArray(buttons) || buttons.length !== 1) return null;
 
@@ -159,7 +157,6 @@ function buildStaticUrlSnapshot(analysis) {
 }
 
 function buildDynamicUrlSnapshot(analysis, parameterValues) {
-  if (analysis.headerMediaFormat != null) return null;
   if (analysis.parameter_format !== 'POSITIONAL') return null;
 
   const buttons = analysis.buttons;
@@ -205,8 +202,6 @@ function buildDynamicUrlSnapshot(analysis, parameterValues) {
  * @private
  */
 function buildPhoneNumberSnapshot(analysis) {
-  if (analysis.headerMediaFormat != null) return null;
-
   const buttons = analysis.buttons;
   if (!Array.isArray(buttons) || buttons.length !== 1) return null;
 
@@ -235,8 +230,6 @@ function buildPhoneNumberSnapshot(analysis) {
  * @private
  */
 function buildQuickReplyPlusStaticUrlSnapshot(analysis) {
-  if (analysis.headerMediaFormat != null) return null;
-
   const buttons = analysis.buttons;
   if (!Array.isArray(buttons) || buttons.length < 2 || buttons.length > MAX_BUTTONS) {
     return null;
@@ -297,7 +290,6 @@ function buildQuickReplyPlusStaticUrlSnapshot(analysis) {
  * @private
  */
 function buildQuickReplyPlusDynamicUrlSnapshot(analysis, parameterValues) {
-  if (analysis.headerMediaFormat != null) return null;
   if (analysis.parameter_format !== 'POSITIONAL') return null;
 
   const buttons = analysis.buttons;
@@ -375,8 +367,6 @@ function buildQuickReplyPlusDynamicUrlSnapshot(analysis, parameterValues) {
  * @private
  */
 function buildQuickReplyPlusPhoneNumberSnapshot(analysis) {
-  if (analysis.headerMediaFormat != null) return null;
-
   const buttons = analysis.buttons;
   if (!Array.isArray(buttons) || buttons.length < 2 || buttons.length > MAX_BUTTONS) {
     return null;
@@ -434,8 +424,6 @@ function buildQuickReplyPlusPhoneNumberSnapshot(analysis) {
  * @private
  */
 function buildStaticUrlPlusPhoneNumberSnapshot(analysis) {
-  if (analysis.headerMediaFormat != null) return null;
-
   const buttons = analysis.buttons;
   if (!Array.isArray(buttons) || buttons.length !== 2) return null;
 
@@ -492,7 +480,6 @@ function buildStaticUrlPlusPhoneNumberSnapshot(analysis) {
  * @private
  */
 function buildDynamicUrlPlusPhoneNumberSnapshot(analysis, parameterValues) {
-  if (analysis.headerMediaFormat != null) return null;
   if (analysis.parameter_format !== 'POSITIONAL') return null;
 
   const buttons = analysis.buttons;
@@ -591,7 +578,96 @@ export function buildTemplateButtonsSnapshot(input = {}) {
     ?? buildQuickReplyPlusDynamicUrlSnapshot(analysis, input.parameterValues)
     ?? buildQuickReplyPlusPhoneNumberSnapshot(analysis)
     ?? buildStaticUrlPlusPhoneNumberSnapshot(analysis)
-    ?? buildDynamicUrlPlusPhoneNumberSnapshot(analysis, input.parameterValues);
+    ?? buildDynamicUrlPlusPhoneNumberSnapshot(analysis, input.parameterValues)
+    ?? buildRemainingSupportedSnapshot(analysis, input.parameterValues);
+}
+
+function buildRemainingSupportedSnapshot(analysis, parameterValues) {
+  const buttons = analysis.buttons;
+  if (!Array.isArray(buttons) || buttons.length < 1 || buttons.length > MAX_BUTTONS) return null;
+
+  let urls = 0;
+  let phones = 0;
+  let copies = 0;
+  const qrIndexes = [];
+  const dynamicIndexes = [];
+  for (let i = 0; i < buttons.length; i += 1) {
+    const button = buttons[i];
+    if (!isPlainObject(button) || button.index !== i) return null;
+    if (button.type === 'QUICK_REPLY') {
+      qrIndexes.push(i);
+      continue;
+    }
+    if (button.type === 'URL') {
+      urls += 1;
+      if (button.url_kind === 'dynamic') dynamicIndexes.push(String(i));
+      else if (button.url_kind !== 'static') return null;
+      continue;
+    }
+    if (button.type === 'PHONE_NUMBER') {
+      phones += 1;
+      continue;
+    }
+    if (button.type === 'COPY_CODE') {
+      copies += 1;
+      continue;
+    }
+    return null;
+  }
+  if (urls > 2 || phones > 1 || copies > 1) return null;
+  if (qrIndexes.length > 0) {
+    for (let i = 1; i < qrIndexes.length; i += 1) {
+      if (qrIndexes[i] !== qrIndexes[i - 1] + 1) return null;
+    }
+    const first = qrIndexes[0];
+    const last = qrIndexes[qrIndexes.length - 1];
+    if (first !== 0 && last !== buttons.length - 1) return null;
+  }
+  const mixedTrio = qrIndexes.length > 0 && urls === 1 && phones === 1 && copies === 0;
+  if (urls < 2 && copies < 1 && !mixedTrio) return null;
+
+  if (dynamicIndexes.length > 0) {
+    if (!isPlainObject(parameterValues) || !isPlainObject(parameterValues.url)) return null;
+    const keys = Object.keys(parameterValues.url);
+    if (keys.length !== dynamicIndexes.length || dynamicIndexes.some((key) => !keys.includes(key))) return null;
+  } else if (isPlainObject(parameterValues) && Object.prototype.hasOwnProperty.call(parameterValues, 'url')) {
+    return null;
+  }
+
+  const out = [];
+  for (const button of buttons) {
+    if (button.type === 'QUICK_REPLY') {
+      if (!isValidText(button.text)) return null;
+      out.push({ type: 'QUICK_REPLY', index: button.index, text: button.text });
+      continue;
+    }
+    if (button.type === 'URL' && button.url_kind === 'static') {
+      if (!isValidText(button.text) || typeof button.url !== 'string' || !isSafeHttpUrl(button.url)) return null;
+      out.push({ type: 'URL', index: button.index, text: button.text, href: button.url });
+      continue;
+    }
+    if (button.type === 'URL') {
+      if (!isValidText(button.text) || typeof button.url !== 'string' || !button.url.endsWith(PLACEHOLDER)) return null;
+      const suffix = parameterValues.url[String(button.index)];
+      if (typeof suffix !== 'string' || suffix.trim().length === 0 || isUnsafeDynamicUrlSuffix(suffix)) return null;
+      const href = button.url.slice(0, -PLACEHOLDER.length) + suffix;
+      if (!isSafeHttpUrl(href)) return null;
+      out.push({ type: 'URL', index: button.index, text: button.text, href });
+      continue;
+    }
+    if (button.type === 'PHONE_NUMBER') {
+      if (!isValidText(button.text) || !isSafePhoneNumber(button.phone_number)) return null;
+      out.push({
+        type: 'PHONE_NUMBER',
+        index: button.index,
+        text: button.text,
+        phone_number: button.phone_number,
+      });
+      continue;
+    }
+    out.push({ type: 'COPY_CODE', index: button.index, text: 'Copiar código' });
+  }
+  return out.length > 0 ? { v: 1, buttons: out } : null;
 }
 
 /**
@@ -643,6 +719,14 @@ export function sanitizeTemplateButtonsSnapshot(raw) {
         text:         button.text,
         phone_number: button.phone_number,
       });
+      continue;
+    }
+
+    if (button.type === 'COPY_CODE') {
+      if (Object.prototype.hasOwnProperty.call(button, 'example')) continue;
+      if (Object.prototype.hasOwnProperty.call(button, 'coupon_code')) continue;
+      if (!isValidIndex(button.index)) continue;
+      out.push({ type: 'COPY_CODE', index: button.index, text: 'Copiar código' });
     }
   }
 

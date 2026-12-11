@@ -49,11 +49,54 @@ describe('buildGraphCreatePayload', () => {
       .toBe('authentication_not_supported');
   });
 
-  it('TC-04: botões e components crus rejeitados', () => {
-    expect(buildGraphCreatePayload({ ...BASE, buttons: [{ type: 'QUICK_REPLY' }] }).error)
-      .toBe('buttons_not_supported');
+  it('TC-04: components crus continuam rejeitados', () => {
     expect(buildGraphCreatePayload({ ...BASE, components: [{ type: 'BODY', text: 'x' }] }).error)
       .toBe('buttons_not_supported');
+  });
+
+  it('TC-13: um componente BUTTONS na ordem do usuário', () => {
+    const result = buildGraphCreatePayload({
+      ...BASE,
+      category: 'MARKETING',
+      buttons: [
+        { type: 'QUICK_REPLY', text: 'Sim' },
+        { type: 'URL', text: 'Site', url: 'https://example.com/loja' },
+        { type: 'URL', text: 'Pedido', url: 'https://example.com/p/{{1}}', example: 'abc' },
+        { type: 'PHONE_NUMBER', text: 'Ligar', phone_number: '+5511999999999' },
+        { type: 'COPY_CODE', example: 'PROMO10' },
+      ],
+    });
+    expect(result.ok).toBe(true);
+    const buttons = result.payload.components.find((item) => item.type === 'BUTTONS');
+    expect(buttons.buttons.map((item) => item.type)).toEqual([
+      'QUICK_REPLY', 'URL', 'URL', 'PHONE_NUMBER', 'COPY_CODE',
+    ]);
+    expect(buttons.buttons[2].example).toEqual(['https://example.com/p/abc']);
+    expect(buttons.buttons[4]).toEqual({ type: 'COPY_CODE', example: 'PROMO10' });
+  });
+
+  it('TC-14: limites e combinações inválidas de botões', () => {
+    expect(buildGraphCreatePayload({
+      ...BASE,
+      buttons: Array.from({ length: 11 }, () => ({ type: 'QUICK_REPLY', text: 'Ok' })),
+    }).error).toBe('invalid_template_buttons');
+    expect(buildGraphCreatePayload({
+      ...BASE,
+      buttons: [
+        { type: 'QUICK_REPLY', text: 'A' },
+        { type: 'URL', text: 'Site', url: 'https://example.com' },
+        { type: 'QUICK_REPLY', text: 'B' },
+      ],
+    }).error).toBe('invalid_template_buttons');
+    expect(buildGraphCreatePayload({
+      ...BASE,
+      category: 'UTILITY',
+      buttons: [{ type: 'COPY_CODE', example: 'PROMO10' }],
+    }).error).toBe('copy_code_marketing_only');
+    expect(buildGraphCreatePayload({
+      ...BASE,
+      buttons: [{ type: 'URL', text: 'Site', url: 'https://example.com/{{1}}/x', example: 'a' }],
+    }).error).toBe('invalid_template_buttons');
   });
 
   it('TC-05: mídia sem handle de servidor é recusada; formato desconhecido também', () => {

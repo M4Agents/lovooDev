@@ -136,6 +136,14 @@ export function sanitizeHistoricalTemplateButtons(
     if (item.type === 'PHONE_NUMBER') {
       const phone = sanitizePhoneNumber(item)
       if (phone) out.push(phone)
+      continue
+    }
+
+    if (item.type === 'COPY_CODE') {
+      if (Object.prototype.hasOwnProperty.call(item, 'example')) continue
+      if (Object.prototype.hasOwnProperty.call(item, 'coupon_code')) continue
+      if (!isValidIndex(item.index)) continue
+      out.push({ type: 'COPY_CODE', index: item.index, text: 'Copiar código' })
     }
   }
 

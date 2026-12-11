@@ -203,10 +203,16 @@ describe('POST /api/whatsapp/meta/templates/create', () => {
     expect(mockCreateMessageTemplate).not.toHaveBeenCalled();
   });
 
-  it('TPLB-07: botões rejeitados; mídia sem arquivo ou com handle do cliente também', async () => {
+  it('TPLB-07: components crus, botões inválidos e mídia sem arquivo são recusados', async () => {
     const buttonsRes = makeRes();
-    await handler(makeReq({ body: { buttons: [{ type: 'QUICK_REPLY', text: 'Ok' }] } }), buttonsRes);
+    await handler(makeReq({ body: { components: [{ type: 'BODY', text: 'x' }] } }), buttonsRes);
     expect(buttonsRes._body.error).toBe('buttons_not_supported');
+    const invalidButtons = makeRes();
+    await handler(makeReq({ body: { buttons: [{ type: 'FLOW', text: 'Abrir' }] } }), invalidButtons);
+    expect(invalidButtons._body.error).toBe('invalid_template_buttons');
+    const utilityCode = makeRes();
+    await handler(makeReq({ body: { buttons: [{ type: 'COPY_CODE', example: 'PROMO10' }] } }), utilityCode);
+    expect(utilityCode._body.error).toBe('copy_code_marketing_only');
     const mediaRes = makeRes();
     await handler(makeReq({ body: { header_format: 'IMAGE' } }), mediaRes);
     expect(mediaRes._body.error).toBe('media_sample_required');

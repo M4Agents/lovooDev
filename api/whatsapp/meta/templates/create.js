@@ -227,7 +227,11 @@ export default async function handler(req, res) {
       if (code === 'graph_timeout' || code === 'graph_network_error') {
         return res.status(503).json({ error: 'provider_unavailable' });
       }
-      return res.status(502).json({ error: 'provider_error' });
+      const message = typeof err?.publicMessage === 'string' ? err.publicMessage : '';
+      return res.status(502).json({
+        error: 'provider_error',
+        ...(message ? { message } : {}),
+      });
     }
 
     return res.status(200).json({

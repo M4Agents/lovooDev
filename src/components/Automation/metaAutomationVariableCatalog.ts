@@ -84,5 +84,11 @@ export function applySavedParameters(
       if (typeof saved.url?.[key] === 'string') next.url[key] = saved.url[key]
     }
   }
+  if (base.coupon) {
+    next.coupon = { ...base.coupon }
+    for (const key of Object.keys(next.coupon)) {
+      if (typeof saved.coupon?.[key] === 'string') next.coupon[key] = saved.coupon[key]
+    }
+  }
   return next
 }

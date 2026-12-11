@@ -280,6 +280,7 @@ function HistoricalTemplateButtons({
   const ordered = [...buttons].sort((a, b) => a.index - b.index)
   const visible = ordered.filter((button) =>
     button.type === 'QUICK_REPLY' ||
+    button.type === 'COPY_CODE' ||
     (button.type === 'URL' && isSafeHistoricalHref(button.href)) ||
     (button.type === 'PHONE_NUMBER' && buildHistoricalTelHref(button.phone_number) != null),
   )
@@ -301,6 +302,17 @@ function HistoricalTemplateButtons({
             <span
               key={key}
               data-testid={`hist-qr-${button.index}`}
+              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs cursor-default ${chipClass}`}
+            >
+              {button.text}
+            </span>
+          )
+        }
+        if (button.type === 'COPY_CODE') {
+          return (
+            <span
+              key={key}
+              data-testid={`hist-copy-${button.index}`}
               className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs cursor-default ${chipClass}`}
             >
               {button.text}

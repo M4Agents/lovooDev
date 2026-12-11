@@ -17,7 +17,9 @@ export const CREATE_ERROR_MESSAGES: Record<string, string> = {
   invalid_template_variables: 'As variáveis precisam ser {{1}}, {{2}}... em ordem, ou nomes como {{nome_cliente}}.',
   invalid_template_examples: 'Preencha um exemplo para cada variável do texto.',
   authentication_not_supported: 'Modelos de autenticação não podem ser criados nesta etapa.',
-  buttons_not_supported: 'Botões ainda não podem ser criados nesta etapa.',
+  buttons_not_supported: 'Não envie a estrutura interna do modelo.',
+  invalid_template_buttons: 'Revise os botões: quantidade, ordem, texto, URL, telefone ou código.',
+  copy_code_marketing_only: 'Código promocional só pode ser usado na categoria Marketing.',
   media_not_supported: 'Este tipo de cabeçalho não pode ser criado nesta etapa.',
   media_sample_required: 'Selecione o arquivo de exemplo do cabeçalho.',
   media_asset_not_found: 'O arquivo não foi encontrado nesta empresa.',
@@ -40,7 +42,7 @@ export function createErrorMessage(code: string): string {
   return CREATE_ERROR_MESSAGES[code] ?? code
 }
 
-export type CreateErrorField = 'name' | 'language' | 'category' | 'header' | 'body' | 'footer' | 'examples' | 'form'
+export type CreateErrorField = 'name' | 'language' | 'category' | 'header' | 'body' | 'footer' | 'examples' | 'buttons' | 'form'
 
 export function fieldForCreateError(code: string): CreateErrorField {
   if (code === 'invalid_template_name') return 'name'
@@ -58,6 +60,7 @@ export function fieldForCreateError(code: string): CreateErrorField {
   if (code === 'invalid_template_body' || code === 'invalid_template_variables') return 'body'
   if (code === 'invalid_template_footer') return 'footer'
   if (code === 'invalid_template_examples') return 'examples'
+  if (code === 'invalid_template_buttons' || code === 'copy_code_marketing_only') return 'buttons'
   return 'form'
 }
 
@@ -70,6 +73,7 @@ export function validateCreateDraft(input: {
   footer_text: string
   header_format?: string
   header_media_asset_id?: string
+  buttons?: Array<Record<string, unknown>>
   examples?: { header?: Record<string, string>; body?: Record<string, string> }
 }): { ok: true } | { ok: false; error: string } {
   const format = (input.header_format ?? '').toUpperCase()

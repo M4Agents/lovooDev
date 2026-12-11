@@ -18,6 +18,12 @@ import {
   type HeaderKind,
   type TemplateSample,
 } from './MetaTemplateSampleField'
+import {
+  MetaTemplateButtonsField,
+  buttonPreviewLabel,
+  draftButtonsPayload,
+  type DraftButton,
+} from './MetaTemplateButtonsField'
 
 type Category = 'UTILITY' | 'MARKETING'
 
@@ -40,6 +46,7 @@ export function MetaTemplateCreateForm({
   const [sample, setSample] = useState<TemplateSample | null>(null)
   const [bodyText, setBodyText] = useState('')
   const [footerText, setFooterText] = useState('')
+  const [buttons, setButtons] = useState<DraftButton[]>([])
   const [examples, setExamples] = useState<Record<string, string>>({})
   const [submitting, setSubmitting] = useState(false)
   const submitLock = useRef(false)
@@ -110,6 +117,7 @@ export function MetaTemplateCreateForm({
       header_media_asset_id: sample?.assetId,
       body_text: bodyText,
       footer_text: footerText,
+      buttons: draftButtonsPayload(buttons),
       examples: buildExamples(),
     }
     const local = validateCreateDraft(draft)
@@ -132,6 +140,7 @@ export function MetaTemplateCreateForm({
         header_media_asset_id: draft.header_media_asset_id,
         body_text: draft.body_text,
         footer_text: draft.footer_text,
+        buttons: draft.buttons,
         examples: draft.examples,
       })
       onCreated(result)
@@ -304,6 +313,14 @@ export function MetaTemplateCreateForm({
         </div>
       ) : null}
 
+      <MetaTemplateButtonsField
+        buttons={buttons}
+        category={category}
+        disabled={submitting}
+        error={fieldMessage('buttons')}
+        onChange={setButtons}
+      />
+
       <section className="space-y-2">
         <h4 className="text-sm font-semibold text-slate-900">Prévia da mensagem</h4>
         <div className="max-w-md rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2">
@@ -333,6 +350,15 @@ export function MetaTemplateCreateForm({
           )}
           {footerText.trim() ? (
             <p className="text-xs text-slate-500 whitespace-pre-wrap break-words">{footerText}</p>
+          ) : null}
+          {buttons.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {buttons.map((button) => (
+                <span key={button.id} className="inline-flex rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-xs text-slate-700">
+                  {buttonPreviewLabel(button)}
+                </span>
+              ))}
+            </div>
           ) : null}
         </div>
       </section>

@@ -3,9 +3,11 @@
 //
 // Módulo puro: sem IO, Graph, auth, logs ou tokens.
 // Aceita somente campos escalares do formulário Lovoo — nunca components Graph
-// crus, waba_id, token ou botões. O handle de exemplo só entra depois do
-// upload feito no servidor.
+// crus, waba_id, token ou handles. O handle de exemplo só entra depois do
+// upload feito no servidor. Botões viram um único componente BUTTONS.
 // =============================================================================
+
+import { isSafeHttpUrl, isSafePhoneNumber, isUnsafeDynamicUrlSuffix } from './templateButtonsSnapshot.js';
 
 export const TEMPLATE_CREATE_LIMITS = {
   nameMax:     512,
@@ -160,6 +162,114 @@ function sampleHandleError(handle) {
  * @param {object} input
  * @returns {{ ok: true, payload: object, parameter_format: string } | { ok: false, error: string }}
  */
+const BUTTON_TYPES = new Set(['QUICK_REPLY', 'URL', 'PHONE_NUMBER', 'COPY_CODE']);
+
+function buttonLabel(value) {
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  if (!text || text.length > 25 || /[\r\n]/.test(text) || text.includes('{{')) return null;
+  return text;
+}
+
+function quickRepliesGrouped(types) {
+  const indexes = [];
+  types.forEach((type, index) => {
+    if (type === 'QUICK_REPLY') indexes.push(index);
+  });
+  if (indexes.length === 0) return true;
+  for (let i = 1; i < indexes.length; i += 1) {
+    if (indexes[i] !== indexes[i - 1] + 1) return false;
+  }
+  const first = indexes[0];
+  const last = indexes[indexes.length - 1];
+  return first === 0 || last === types.length - 1;
+}
+
+function buildButtonsComponent(raw, category, parameterFormat) {
+  if (raw == null) return { ok: true, component: null };
+  if (!Array.isArray(raw) || raw.length > 10) {
+    return { ok: false, error: 'invalid_template_buttons' };
+  }
+  if (raw.length === 0) return { ok: true, component: null };
+
+  let urls = 0;
+  let phones = 0;
+  let copies = 0;
+  const buttons = [];
+  const types = [];
+
+  for (const item of raw) {
+    if (item == null || typeof item !== 'object' || Array.isArray(item)) {
+      return { ok: false, error: 'invalid_template_buttons' };
+    }
+    const type = typeof item.type === 'string' ? item.type.trim().toUpperCase() : '';
+    if (!BUTTON_TYPES.has(type)) return { ok: false, error: 'invalid_template_buttons' };
+    types.push(type);
+
+    if (type === 'QUICK_REPLY') {
+      const text = buttonLabel(item.text);
+      if (!text) return { ok: false, error: 'invalid_template_buttons' };
+      buttons.push({ type: 'QUICK_REPLY', text });
+      continue;
+    }
+
+    if (type === 'URL') {
+      urls += 1;
+      if (urls > 2) return { ok: false, error: 'invalid_template_buttons' };
+      const text = buttonLabel(item.text);
+      const url = typeof item.url === 'string' ? item.url.trim() : '';
+      if (!text || !url || url.length > 2000) {
+        return { ok: false, error: 'invalid_template_buttons' };
+      }
+      const placeholders = url.match(/\{\{[^}]*\}\}/g) || [];
+      if (url.endsWith('{{1}}')) {
+        if (parameterFormat !== 'POSITIONAL' || placeholders.length !== 1) {
+          return { ok: false, error: 'invalid_template_buttons' };
+        }
+        const example = typeof item.example === 'string' ? item.example.trim() : '';
+        if (!example || example.length > 200 || isUnsafeDynamicUrlSuffix(example)) {
+          return { ok: false, error: 'invalid_template_buttons' };
+        }
+        const sample = `${url.slice(0, -'{{1}}'.length)}${example}`;
+        if (!isSafeHttpUrl(sample) || sample.length > 2000) {
+          return { ok: false, error: 'invalid_template_buttons' };
+        }
+        buttons.push({ type: 'URL', text, url, example: [sample] });
+        continue;
+      }
+      if (placeholders.length > 0 || !isSafeHttpUrl(url)) {
+        return { ok: false, error: 'invalid_template_buttons' };
+      }
+      buttons.push({ type: 'URL', text, url });
+      continue;
+    }
+
+    if (type === 'PHONE_NUMBER') {
+      phones += 1;
+      if (phones > 1) return { ok: false, error: 'invalid_template_buttons' };
+      const text = buttonLabel(item.text);
+      const phone = typeof item.phone_number === 'string' ? item.phone_number.trim() : '';
+      if (!text || !isSafePhoneNumber(phone)) {
+        return { ok: false, error: 'invalid_template_buttons' };
+      }
+      buttons.push({ type: 'PHONE_NUMBER', text, phone_number: phone });
+      continue;
+    }
+
+    copies += 1;
+    if (copies > 1) return { ok: false, error: 'invalid_template_buttons' };
+    if (category !== 'MARKETING') return { ok: false, error: 'copy_code_marketing_only' };
+    const example = typeof item.example === 'string' ? item.example.trim() : '';
+    if (!/^[A-Za-z0-9]{1,20}$/.test(example)) {
+      return { ok: false, error: 'invalid_template_buttons' };
+    }
+    buttons.push({ type: 'COPY_CODE', example });
+  }
+
+  if (!quickRepliesGrouped(types)) return { ok: false, error: 'invalid_template_buttons' };
+  return { ok: true, component: { type: 'BUTTONS', buttons } };
+}
+
 export function buildGraphCreatePayload(input) {
   if (input == null || typeof input !== 'object' || Array.isArray(input)) {
     return { ok: false, error: 'invalid_request' };
@@ -183,7 +293,7 @@ export function buildGraphCreatePayload(input) {
     return { ok: false, error: 'invalid_template_category' };
   }
 
-  if (input.buttons != null || input.components != null) {
+  if (input.components != null) {
     return { ok: false, error: 'buttons_not_supported' };
   }
   if (
@@ -247,6 +357,8 @@ export function buildGraphCreatePayload(input) {
     return { ok: false, error: 'invalid_template_variables' };
   }
   const parameterFormat = formats[0] ?? 'POSITIONAL';
+  const buttonsBuilt = buildButtonsComponent(input.buttons, category, parameterFormat);
+  if (!buttonsBuilt.ok) return buttonsBuilt;
 
   const rawExamples = input.examples;
   if (rawExamples != null && (typeof rawExamples !== 'object' || Array.isArray(rawExamples))) {
@@ -302,6 +414,7 @@ export function buildGraphCreatePayload(input) {
   if (footerText.length > 0) {
     components.push({ type: 'FOOTER', text: footerText });
   }
+  if (buttonsBuilt.component) components.push(buttonsBuilt.component);
 
   return {
     ok: true,

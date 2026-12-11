@@ -816,6 +816,18 @@ const CREATE_TEMPLATE_STATUSES = new Set([
  *   graph_network_error
  *   graph_invalid_response
  */
+function publicGraphCreateMessage(raw) {
+  if (typeof raw !== 'string') return '';
+  const text = raw
+    .replace(/Bearer\s+\S+/gi, '')
+    .replace(/EAA[A-Za-z0-9]+/g, '')
+    .replace(/\b\d{8,}\b/g, '')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.length > 180 ? text.slice(0, 180) : text;
+}
+
 export async function createMessageTemplate(token, wabaId, payload) {
   if (typeof token !== 'string' || token.length === 0) {
     throw makeError('graph_templates_invalid_input', 'Meta Graph templates: invalid input');
@@ -869,7 +881,16 @@ export async function createMessageTemplate(token, wabaId, payload) {
   }
 
   if (!res.ok) {
-    throw makeError('graph_template_create_failed', 'Meta Graph template create failed');
+    let publicMessage = '';
+    try {
+      const parsed = await res.json();
+      publicMessage = publicGraphCreateMessage(parsed?.error?.error_user_msg || parsed?.error?.message || '');
+    } catch {
+      publicMessage = '';
+    }
+    const error = makeError('graph_template_create_failed', 'Meta Graph template create failed');
+    if (publicMessage) error.publicMessage = publicMessage;
+    throw error;
   }
 
   let graphPayload;

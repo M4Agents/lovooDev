@@ -394,14 +394,6 @@ describe('buildTemplateButtonsSnapshot — NULL', () => {
     ['invalid QR index', {
       analysis: qrAnalysis([{ index: 10, type: 'QUICK_REPLY', text: 'Sim' }]),
     }],
-    ['media + URL dynamic', {
-      analysis: urlAnalysis({ headerMediaFormat: 'IMAGE' }),
-      parameterValues: { body: {}, url: { '0': '12345' } },
-    }],
-    ['media + URL static', {
-      analysis: staticUrlAnalysis({ headerMediaFormat: 'IMAGE' }),
-      parameterValues: { body: {} },
-    }],
     ['text sem botões', {
       analysis: {
         supported: true,
@@ -820,7 +812,7 @@ describe('buildTemplateButtonsSnapshot — QR + URL estática (4C.6.B1)', () => 
     })).toBeNull();
   });
 
-  it('PHONE na mistura → null', () => {
+  it('PHONE na mistura → snapshot', () => {
     expect(buildTemplateButtonsSnapshot({
       analysis: mixQrStaticAnalysis([
         { index: 0, type: 'QUICK_REPLY', text: 'Sim' },
@@ -833,13 +825,13 @@ describe('buildTemplateButtonsSnapshot — QR + URL estática (4C.6.B1)', () => 
           phone_number: '+5511999999999',
         },
       ]),
-    })).toBeNull();
+    })).not.toBeNull();
   });
 
-  it('header media → null', () => {
+  it('header media → snapshot', () => {
     expect(buildTemplateButtonsSnapshot({
       analysis: mixQrStaticAnalysis(MIX_QR_STATIC_BUTTONS, { headerMediaFormat: 'IMAGE' }),
-    })).toBeNull();
+    })).not.toBeNull();
   });
 
   it('QR-only / URL estática / PHONE individuais permanecem intactos', () => {
@@ -1060,7 +1052,7 @@ describe('buildTemplateButtonsSnapshot — QR + PHONE_NUMBER (4C.6.D2)', () => {
     })).toBeNull();
   });
 
-  it('QR + URL + PHONE → null', () => {
+  it('QR + URL + PHONE → snapshot', () => {
     expect(buildTemplateButtonsSnapshot({
       analysis: mixQrPhoneAnalysis([
         { index: 0, type: 'QUICK_REPLY', text: 'Sim' },
@@ -1073,13 +1065,13 @@ describe('buildTemplateButtonsSnapshot — QR + PHONE_NUMBER (4C.6.D2)', () => {
           phone_number: '+5511999999999',
         },
       ]),
-    })).toBeNull();
+    })).not.toBeNull();
   });
 
-  it('header media → null', () => {
+  it('header media → snapshot', () => {
     expect(buildTemplateButtonsSnapshot({
       analysis: mixQrPhoneAnalysis(MIX_QR_PHONE_BUTTONS, { headerMediaFormat: 'IMAGE' }),
-    })).toBeNull();
+    })).not.toBeNull();
   });
 
   it('QR-only / PHONE / QR+URL individuais permanecem intactos', () => {
@@ -1328,7 +1320,7 @@ describe('buildTemplateButtonsSnapshot — URL estática + PHONE_NUMBER (4C.7.A2
     })).toBeNull();
   });
 
-  it('duas URLs estáticas → null', () => {
+  it('duas URLs estáticas → snapshot', () => {
     expect(buildTemplateButtonsSnapshot({
       analysis: mixStaticPhoneAnalysis([
         {
@@ -1340,7 +1332,7 @@ describe('buildTemplateButtonsSnapshot — URL estática + PHONE_NUMBER (4C.7.A2
           url: 'https://example.com/b', url_kind: 'static',
         },
       ]),
-    })).toBeNull();
+    })).not.toBeNull();
   });
 
   it('dois PHONE_NUMBER → null', () => {
@@ -1358,7 +1350,7 @@ describe('buildTemplateButtonsSnapshot — URL estática + PHONE_NUMBER (4C.7.A2
     })).toBeNull();
   });
 
-  it('QR + URL + PHONE → null', () => {
+  it('QR + URL + PHONE → snapshot', () => {
     expect(buildTemplateButtonsSnapshot({
       analysis: mixStaticPhoneAnalysis([
         { index: 0, type: 'QUICK_REPLY', text: 'Sim' },
@@ -1371,13 +1363,13 @@ describe('buildTemplateButtonsSnapshot — URL estática + PHONE_NUMBER (4C.7.A2
           phone_number: '+5511999999999',
         },
       ]),
-    })).toBeNull();
+    })).not.toBeNull();
   });
 
-  it('header media → null', () => {
+  it('header media → snapshot', () => {
     expect(buildTemplateButtonsSnapshot({
       analysis: mixStaticPhoneAnalysis(MIX_STATIC_PHONE_BUTTONS, { headerMediaFormat: 'IMAGE' }),
-    })).toBeNull();
+    })).not.toBeNull();
   });
 
   it('QR-only / PHONE / QR+URL / QR+PHONE permanecem intactos', () => {
@@ -1657,7 +1649,7 @@ describe('buildTemplateButtonsSnapshot — URL dinâmica + PHONE_NUMBER (4C.8.A2
     })).toBeNull();
   });
 
-  it('QR + URL dinâmica + PHONE → null', () => {
+  it('QR + URL dinâmica + PHONE → snapshot', () => {
     expect(buildTemplateButtonsSnapshot({
       analysis: mixDynamicPhoneAnalysis([
         { index: 0, type: 'QUICK_REPLY', text: 'Sim' },
@@ -1671,14 +1663,14 @@ describe('buildTemplateButtonsSnapshot — URL dinâmica + PHONE_NUMBER (4C.8.A2
         },
       ]),
       parameterValues: { body: {}, url: { '1': 'pedido-123' } },
-    })).toBeNull();
+    })).not.toBeNull();
   });
 
-  it('header media → null', () => {
+  it('header media → snapshot', () => {
     expect(buildTemplateButtonsSnapshot({
       analysis: mixDynamicPhoneAnalysis(MIX_DYN_PHONE_BUTTONS, { headerMediaFormat: 'IMAGE' }),
       parameterValues: { body: {}, url: { '0': 'pedido-123' } },
-    })).toBeNull();
+    })).not.toBeNull();
   });
 
   it('QR-only / dinâmica única / estática+PHONE permanecem intactos', () => {
