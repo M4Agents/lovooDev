@@ -121,7 +121,13 @@ const getMessagePreview = (config: any) => {
 const MessageNode = ({ data, selected, id }: NodeProps) => {
   
   const preview = getMessagePreview(data.config)
-  const buttons = data.config?.buttons || []
+  const metaWait = data.config?.provider === 'meta'
+    && data.config?.messageType === 'template'
+    && data.config?.awaitButtonReply === true
+  const quickReplies = metaWait && Array.isArray(data.config?.templateQuickReplies)
+    ? data.config.templateQuickReplies
+    : []
+  const buttons = metaWait ? [] : (data.config?.buttons || [])
   const { setNodes, setEdges } = useReactFlow()
 
   const handleDelete = () => {
@@ -156,7 +162,7 @@ const MessageNode = ({ data, selected, id }: NodeProps) => {
   }
   
   return (
-    <div className={`bg-white rounded shadow-sm border-2 w-36 transition-all overflow-visible relative ${
+    <div className={`bg-white rounded shadow-sm border-2 ${metaWait ? 'w-44' : 'w-36'} transition-all overflow-visible relative ${
       selected ? 'border-purple-600 ring-2 ring-purple-300' : 'border-gray-200 hover:border-purple-400'
     }`}>
       <NodeDebugBadge debugStatus={data.debugStatus} />
@@ -261,7 +267,45 @@ const MessageNode = ({ data, selected, id }: NodeProps) => {
         </div>
       )}
       
+      {metaWait && (
+        <div className="py-1 space-y-0.5 overflow-visible border-t border-gray-200">
+          {quickReplies.map((button: { index: number; text: string }) => (
+            <div key={button.index} className="flex items-center justify-between px-2 pr-4 py-0.5 relative" style={{ minHeight: 18 }}>
+              <span className="text-[8px] text-gray-700 truncate" style={{ maxWidth: 120 }}>{button.text}</span>
+              <Handle
+                type="source"
+                position={Position.Right}
+                id={`button-${button.index}`}
+                className="absolute -right-1 w-2 h-2 rounded-full !bg-purple-500 !border-2 !border-white"
+                style={{ top: '50%', transform: 'translateY(-50%)' }}
+              />
+            </div>
+          ))}
+          <div className="flex items-center justify-between px-2 pr-4 py-0.5 relative" style={{ minHeight: 18 }}>
+            <span className="text-[8px] text-gray-500">Outra resposta</span>
+            <Handle
+              type="source"
+              position={Position.Right}
+              id="other"
+              className="absolute -right-1 w-2 h-2 rounded-full !bg-slate-500 !border-2 !border-white"
+              style={{ top: '50%', transform: 'translateY(-50%)' }}
+            />
+          </div>
+          <div className="flex items-center justify-between px-2 pr-4 py-0.5 relative" style={{ minHeight: 18 }}>
+            <span className="text-[8px] text-gray-500">Tempo esgotado</span>
+            <Handle
+              type="source"
+              position={Position.Right}
+              id="timeout"
+              className="absolute -right-1 w-2 h-2 rounded-full !bg-orange-500 !border-2 !border-white"
+              style={{ top: '50%', transform: 'translateY(-50%)' }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Opções de fluxo (estilo Datacraz) */}
+      {!metaWait && (
       <div className="px-2 py-1 space-y-1 border-t border-gray-200 text-[7px] overflow-visible relative">
         <div className="flex items-center justify-end pr-2">
           <span className="text-gray-600">Caso ocorrer erro no envio</span>
@@ -284,6 +328,7 @@ const MessageNode = ({ data, selected, id }: NodeProps) => {
           />
         </div>
       </div>
+      )}
       
       {/* Estatísticas */}
       <div className="flex items-center justify-between px-2 py-1 border-t border-gray-200 rounded-b">

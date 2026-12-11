@@ -33,6 +33,7 @@
 // MVP3A/MVP4C.12/MVP5.B3.1 escopo (messages[]):
 //   - type='text' persistido via process_meta_inbound_message
 //   - type='button' persistido via a mesma RPC, usando somente button.text
+//   - button.payload e context.id seguem só na memória até a retomada da automação
 //   - type='interactive' button_reply/list_reply via a mesma RPC, somente title
 //   - button.payload, interactive ids e payloads nunca logados, persistidos
 //     ou usados como tenant
@@ -347,8 +348,8 @@ async function handlePost(req, res) {
 
         } else if (message.type === 'button') {
           // ── B.5.1b BUTTON / QUICK_REPLY inbound (MVP4C.12) ───────────────
-          // Somente button.text vira body. payload é ignorado: não é fallback,
-          // não é persistido, não entra em log e não identifica tenant.
+          // Somente button.text vira body. O payload segue em memória para a
+          // retomada e não é persistido, logado nem usado como tenant.
           const body = message.button?.text;
           if (typeof body !== 'string' || body.trim().length === 0) {
             console.log('[meta/webhook] event_type=inbound_message invalid_body=true');
@@ -558,12 +559,24 @@ async function persistInboundTextLikeMessage(svc, instance, message, body, conta
 
   const created = rpcData?.created === true;
   console.log('[meta/webhook] event_type=inbound_message created=%s', created);
+  let resume = null;
   if (created || (rpcData?.created === false && metaDedupRecoveryEnabled())) {
-    await dispatchMetaLeadTrigger(svc, instance, message, body, rpcData?.conversation_id ?? null);
+    resume = await dispatchMetaLeadTrigger(svc, instance, message, body, rpcData?.conversation_id ?? null, providerTimestamp);
+  } else if (
+    (message.type === 'button' || message.type === 'text')
+    && rpcData?.conversation_id
+  ) {
+    try {
+      resume = await resumeMetaAwaitingInput(svc, replyForResume(
+        instance, message, body, rpcData.conversation_id, providerTimestamp, true,
+      ));
+    } catch {
+      console.error('[meta/webhook] event_type=inbound_message outcome=automation_resume_failed');
+    }
   }
   await persistReplyPointer(svc, instance, message);
   await cancelScheduledAfterReply(svc, instance, rpcData?.conversation_id);
-  return false;
+  return resume?.retry === true;
 }
 
 /**
@@ -571,15 +584,30 @@ async function persistInboundTextLikeMessage(svc, instance, message, body, conta
  * único deixa uma execução e devolve 23505 para a outra. Sem a variável,
  * só o INSERT vencedor do wamid dispara.
  */
-async function dispatchMetaLeadTrigger(svc, instance, message, text, conversationId) {
+function replyForResume(instance, message, text, conversationId, providerTimestamp, replay) {
+  return {
+    companyId: instance.company_id,
+    conversationId,
+    instanceId: instance.id,
+    text,
+    kind: message?.type === 'button' ? 'button' : 'text',
+    payload: message?.type === 'button' && typeof message.button?.payload === 'string'
+      ? message.button.payload
+      : null,
+    contextId: quotedWamid(message),
+    from: typeof message?.from === 'string' ? message.from : null,
+    providerTimestamp: providerTimestamp || null,
+    replay: replay === true,
+  };
+}
+
+async function dispatchMetaLeadTrigger(svc, instance, message, text, conversationId, providerTimestamp) {
+  let resume = null;
   try {
     if (text && conversationId) {
-      await resumeMetaAwaitingInput(svc, {
-        companyId: instance.company_id,
-        conversationId,
-        instanceId: instance.id,
-        text,
-      });
+      resume = await resumeMetaAwaitingInput(svc, replyForResume(
+        instance, message, text, conversationId, providerTimestamp, false,
+      ));
     }
   } catch {
     console.error('[meta/webhook] event_type=inbound_message outcome=automation_resume_failed');
@@ -601,6 +629,7 @@ async function dispatchMetaLeadTrigger(svc, instance, message, text, conversatio
   } catch {
     console.error('[meta/webhook] event_type=inbound_message outcome=automation_dispatch_failed');
   }
+  return resume;
 }
 
 /**

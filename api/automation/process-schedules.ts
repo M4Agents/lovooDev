@@ -19,6 +19,8 @@ import { getSupabaseAdmin } from '../lib/automation/supabaseAdmin.js'
 // @ts-ignore — arquivo JS ESM em api/lib/automation
 import { resumeFromNode, resumeClaimedExecution } from '../lib/automation/executor.js'
 // @ts-ignore — arquivo JS ESM em api/lib/automation
+import { resumeMetaTemplateTimeout } from '../lib/automation/metaAwaitingResume.js'
+// @ts-ignore — arquivo JS ESM em api/lib/automation
 import { dueScheduleScopes, scheduleBelongsToRuntime } from '../lib/automation/delaySchedule.js'
 
 export function scheduleEntityTypes(): string[] {
@@ -281,6 +283,12 @@ export async function processMetaWaitTimeout(schedule: any, supabase: any): Prom
     }
     await markSchedule(supabase, schedule.id, 'processed', null)
     return { skipped: false }
+  }
+
+  if (execution.variables?._meta_template_wait) {
+    const outcome = await resumeMetaTemplateTimeout(supabase, execution)
+    await markSchedule(supabase, schedule.id, 'processed', null)
+    return { skipped: outcome?.resumed !== true }
   }
 
   const { data: flow, error: flowErr } = await supabase

@@ -20,6 +20,7 @@ import {
 } from './metaInterpolation.js'
 import * as customerServiceWindow from '../meta-whatsapp/customerServiceWindow.js'
 import { assertMetaProactiveConsent } from '../meta-whatsapp/leadWhatsAppConsent.js'
+import { quickRepliesFromButtons, TEMPLATE_OUTBOUND_KEY, TEMPLATE_SEND_STARTED_KEY } from './templateReplyMatch.js'
 
 const MAX_PAGES = 3
 
@@ -117,9 +118,11 @@ async function claim(supabase, context, nodeId) {
     ...(context.variables || {}),
     meta_sends: { ...(context.variables?.meta_sends || {}), [nodeId]: { state: 'attempted' } },
   }
+  const patch = { variables }
+  if (variables[TEMPLATE_SEND_STARTED_KEY]) patch.current_node_id = nodeId
   const { error } = await supabase
     .from('automation_executions')
-    .update({ variables })
+    .update(patch)
     .eq('id', context.executionId)
     .eq('company_id', context.companyId)
   if (error) throw fail('meta_send_claim_failed')
@@ -134,8 +137,22 @@ export async function sendMetaTemplateNode({ supabase, context, node, instance, 
   if (!instance?.waba_id || !instance.phone_number_id) throw fail('instance_not_connected')
 
   const prior = context.variables?.meta_sends?.[node.id]
-  if (prior?.state === 'sent') return { sent: true, duplicate: true, messageId: prior.wamid }
+  if (prior?.state === 'sent') {
+    return {
+      sent: true,
+      duplicate: true,
+      messageId: prior.wamid,
+      quickReplies: Array.isArray(prior.quickReplies) ? prior.quickReplies : [],
+      conversation,
+    }
+  }
   if (prior) throw fail('meta_send_already_attempted')
+  if (config.awaitButtonReply === true && !context.variables?.[TEMPLATE_SEND_STARTED_KEY]) {
+    context.variables = {
+      ...(context.variables || {}),
+      [TEMPLATE_SEND_STARTED_KEY]: new Date().toISOString(),
+    }
+  }
 
   let raw
   try {
@@ -175,7 +192,15 @@ export async function sendMetaTemplateNode({ supabase, context, node, instance, 
   }
 
   const claimed = await claim(supabase, context, node.id)
-  if (claimed.duplicate) return { sent: true, duplicate: true, messageId: claimed.prior.wamid }
+  if (claimed.duplicate) {
+    return {
+      sent: true,
+      duplicate: true,
+      messageId: claimed.prior.wamid,
+      quickReplies: Array.isArray(claimed.prior.quickReplies) ? claimed.prior.quickReplies : [],
+      conversation,
+    }
+  }
   await assertTemplatePolicy(supabase, context, instance, conversation, config.templateWindow)
   await assertProactiveSend(supabase, context, instance, conversation, to, config.templateWindow)
 
@@ -201,6 +226,23 @@ export async function sendMetaTemplateNode({ supabase, context, node, instance, 
     if (uncertain(error?.code)) throw fail('meta_send_uncertain')
     throw fail('meta_send_failed')
   }
+
+  const quickReplies = quickRepliesFromButtons(analysis.buttons)
+  const variables = {
+    ...(context.variables || {}),
+    meta_sends: {
+      ...(context.variables?.meta_sends || {}),
+      [node.id]: { state: 'sent', wamid: result.messageId, quickReplies },
+    },
+  }
+  if (config.awaitButtonReply === true) variables[TEMPLATE_OUTBOUND_KEY] = result.messageId
+  const sentWrite = await supabase
+    .from('automation_executions')
+    .update({ variables })
+    .eq('id', context.executionId)
+    .eq('company_id', context.companyId)
+  if (sentWrite.error) throw fail('meta_send_uncertain')
+  context.variables = variables
 
   const body = interpolateBody(analysis.bodyText, analysis.parameter_format, parameterValues.body || {})
   const providerTimestamp = new Date().toISOString()
@@ -241,11 +283,11 @@ export async function sendMetaTemplateNode({ supabase, context, node, instance, 
     await reconcilePersistedOutboundStatus(supabase, { company_id: context.companyId, id: instance.id }, result.messageId)
   } catch { /* o status chega pelo webhook */ }
 
-  const variables = {
-    ...(context.variables || {}),
-    meta_sends: { ...(context.variables?.meta_sends || {}), [node.id]: { state: 'sent', wamid: result.messageId } },
+  return {
+    sent: true,
+    messageId: result.messageId,
+    conversationId: conversation.id,
+    quickReplies,
+    conversation,
   }
-  await supabase.from('automation_executions').update({ variables }).eq('id', context.executionId).eq('company_id', context.companyId)
-  context.variables = variables
-  return { sent: true, messageId: result.messageId, conversationId: conversation.id }
 }

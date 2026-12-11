@@ -28,6 +28,8 @@ function chain(run) {
   const builder = {
     select: () => builder,
     eq: (column, value) => { query.filters.push([column, value]); return builder },
+    not: () => builder,
+    is: () => builder,
     gte: () => builder,
     limit: () => builder,
     update: (payload) => { query.payload = payload; return builder },
@@ -126,6 +128,7 @@ describe('isolamento dos crons', () => {
     const builder = {
       select: () => builder,
       eq: () => builder,
+      not: () => builder,
       in: () => builder,
       update: () => builder,
       limit: () => Promise.resolve({ data: [row], error: null }),
