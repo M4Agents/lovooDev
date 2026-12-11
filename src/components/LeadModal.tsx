@@ -107,7 +107,7 @@ export const LeadModal: React.FC<LeadModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [customFields, setCustomFields] = useState<CustomField[]>([]);
   const [selectedTags, setSelectedTags] = useState<TagType[]>([]);
-  const [activeTab, setActiveTab] = useState<'lead' | 'company' | 'entries' | 'nuvemshop'>('lead');
+  const [activeTab, setActiveTab] = useState<'lead' | 'company' | 'entries' | 'nuvemshop' | 'meta'>('lead');
   const [showMoreInfo, setShowMoreInfo] = useState(false);
   const [companyUsers, setCompanyUsers] = useState<any[]>([]);
   const [formData, setFormData] = useState({
@@ -432,6 +432,10 @@ export const LeadModal: React.FC<LeadModalProps> = ({
       setActiveTab('lead');
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    setActiveTab('lead');
+  }, [lead?.id]);
 
   // Carregar funis disponíveis (apenas em modo criação)
   useEffect(() => {
@@ -1228,11 +1232,11 @@ export const LeadModal: React.FC<LeadModalProps> = ({
           {/* Sistema de Abas — na criação, só depois de Mais Informações */}
           {showExtendedFields && (
           <div className="border-b border-gray-200">
-            <nav className="-mb-px flex space-x-8">
+            <nav className="-mb-px flex space-x-8 overflow-x-auto">
               <button
                 type="button"
                 onClick={() => setActiveTab('lead')}
-                className={`py-2 px-1 border-b-2 font-medium text-sm ${
+                className={`py-2 px-1 border-b-2 font-medium text-sm whitespace-nowrap shrink-0 ${
                   activeTab === 'lead'
                     ? 'border-blue-500 text-blue-600'
                     : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
@@ -1244,7 +1248,7 @@ export const LeadModal: React.FC<LeadModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('company')}
-                className={`py-2 px-1 border-b-2 font-medium text-sm ${
+                className={`py-2 px-1 border-b-2 font-medium text-sm whitespace-nowrap shrink-0 ${
                   activeTab === 'company'
                     ? 'border-blue-500 text-blue-600'
                     : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
@@ -1257,7 +1261,7 @@ export const LeadModal: React.FC<LeadModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveTab('entries')}
-                  className={`py-2 px-1 border-b-2 font-medium text-sm ${
+                  className={`py-2 px-1 border-b-2 font-medium text-sm whitespace-nowrap shrink-0 ${
                     activeTab === 'entries'
                       ? 'border-amber-500 text-amber-600'
                       : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
@@ -1270,7 +1274,7 @@ export const LeadModal: React.FC<LeadModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveTab('nuvemshop')}
-                  className={`py-2 px-1 border-b-2 font-medium text-sm flex items-center gap-1.5 ${
+                  className={`py-2 px-1 border-b-2 font-medium text-sm whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                     activeTab === 'nuvemshop'
                       ? 'border-indigo-500 text-indigo-600'
                       : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
@@ -1278,6 +1282,19 @@ export const LeadModal: React.FC<LeadModalProps> = ({
                 >
                   <ShoppingCart className="w-3.5 h-3.5" />
                   Nuvemshop
+                </button>
+              )}
+              {activeLead?.id && company?.id && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('meta')}
+                  className={`py-2 px-1 border-b-2 font-medium text-sm whitespace-nowrap shrink-0 ${
+                    activeTab === 'meta'
+                      ? 'border-blue-500 text-blue-600'
+                      : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                  }`}
+                >
+                  API Oficial Meta
                 </button>
               )}
             </nav>
@@ -1290,14 +1307,6 @@ export const LeadModal: React.FC<LeadModalProps> = ({
               <h3 className="text-lg font-medium text-gray-900 border-b border-gray-200 pb-2">
                 Informações do Lead
               </h3>
-              {activeLead?.id && company?.id && (
-                <LeadMetaConsentSection
-                  companyId={company.id}
-                  leadId={activeLead.id}
-                  phone={activeLead.phone || null}
-                />
-              )}
-            
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <label className="block text-sm font-medium text-gray-700">
@@ -2032,6 +2041,14 @@ export const LeadModal: React.FC<LeadModalProps> = ({
                 companyId={company.id}
               />
             </div>
+          )}
+
+          {activeTab === 'meta' && activeLead?.id && company?.id && (
+            <LeadMetaConsentSection
+              companyId={company.id}
+              leadId={activeLead.id}
+              phone={activeLead.phone || null}
+            />
           )}
 
 
