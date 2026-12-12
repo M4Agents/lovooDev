@@ -458,6 +458,63 @@ describe('POST /api/whatsapp/meta/templates/create', () => {
     expect(mockCreateMessageTemplate).not.toHaveBeenCalled();
   });
 
+  it('TPLB-18: falha do exemplo devolve só o id de correlação', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const assetId = 'eeee0000-0000-0000-0000-000000000005';
+    mockValidateMediaAsset.mockResolvedValueOnce({
+      blob: new Blob([Uint8Array.from([1])]),
+      mimeType: 'image/png',
+      size: 1,
+      mediaType: 'IMAGE',
+    });
+    mockUploadTemplateSample.mockResolvedValueOnce({ handle: '4::ok-handle' });
+    const created = makeRes();
+    await handler(makeReq({ body: { header_format: 'IMAGE', header_media_asset_id: assetId } }), created);
+    expect(created._status).toBe(200);
+    expect(created._body.diagnostic_id).toBeUndefined();
+    expect(JSON.stringify(created._body)).not.toContain('4::ok-handle');
+
+    mockValidateMediaAsset.mockResolvedValueOnce({
+      blob: new Blob([Uint8Array.from([1])]),
+      mimeType: 'image/png',
+      size: 1,
+      mediaType: 'IMAGE',
+    });
+    mockUploadTemplateSample.mockRejectedValueOnce(Object.assign(new Error(FAKE_TOKEN_PLAIN), {
+      code: 'sample_upload_failed',
+      publicMessage: 'A Meta recusou o arquivo de exemplo.',
+    }));
+    const failed = makeRes();
+    await handler(makeReq({ body: { header_format: 'IMAGE', header_media_asset_id: assetId } }), failed);
+    expect(failed._status).toBe(502);
+    expect(failed._body.error).toBe('provider_error');
+    expect(failed._body.message).toBe('A Meta recusou o arquivo de exemplo.');
+    expect(failed._body.diagnostic_id).toMatch(/^mtd_[a-f0-9]{24}$/);
+    expect(Object.keys(failed._body).sort()).toEqual(['diagnostic_id', 'error', 'message']);
+
+    mockValidateMediaAsset.mockResolvedValueOnce({
+      blob: new Blob([Uint8Array.from([1])]),
+      mimeType: 'image/png',
+      size: 1,
+      mediaType: 'IMAGE',
+    });
+    mockUploadTemplateSample.mockRejectedValueOnce(Object.assign(new Error('up'), {
+      code: 'sample_upload_failed',
+      publicMessage: `recusado ${FAKE_TOKEN_PLAIN}`,
+    }));
+    const leaked = makeRes();
+    await handler(makeReq({ body: { header_format: 'IMAGE', header_media_asset_id: assetId } }), leaked);
+    expect(leaked._status).toBe(502);
+    expect(leaked._body.error).toBe('sample_upload_failed');
+    expect(leaked._body.message).toBeUndefined();
+    expect(JSON.stringify(leaked._body)).not.toContain(FAKE_TOKEN_PLAIN);
+    const logs = info.mock.calls.map((call) => call.join(' ')).join('\n');
+    expect(logs).not.toContain(FAKE_TOKEN_PLAIN);
+    expect(logs).not.toContain('server-secret');
+    expect(logs).not.toContain('4::ok-handle');
+    info.mockRestore();
+  });
+
   it('TPLB-12: timeout Graph não reenvia', async () => {
     mockCreateMessageTemplate.mockRejectedValue(Object.assign(new Error('timed out'), {
       code: 'graph_timeout',

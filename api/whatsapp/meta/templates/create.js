@@ -25,6 +25,11 @@ import { getMetaServerConfig } from '../../../lib/meta-whatsapp/config.js';
 import { resolveTemplateSampleAsset } from '../../../lib/meta-whatsapp/templateSampleAsset.js';
 import { uploadTemplateSample } from '../../../lib/meta-whatsapp/templateSampleUpload.js';
 import { buildGraphCreatePayload, templateSampleFileError } from '../../../lib/meta-whatsapp/templateCreate.js';
+import {
+  bindSampleTrace,
+  sampleValidationEvent,
+  templateCreationEvent,
+} from '../../../lib/meta-whatsapp/templateSampleDiagnostics.js';
 
 const MEDIA_FORMATS = new Set(['IMAGE', 'VIDEO', 'DOCUMENT']);
 const ASSET_STATUS = {
@@ -150,8 +155,11 @@ export default async function handler(req, res) {
     if (!precheck.ok) {
       return res.status(400).json({ error: precheck.error });
     }
-
     let sampleHandle = null;
+    let sampleMime = null;
+    let sampleBytes = null;
+    const trace = bindSampleTrace(plainToken);
+
     if (MEDIA_FORMATS.has(precheck.header_format)) {
       const rawAsset = body.header_media_asset_id;
       if (typeof rawAsset === 'string' && (rawAsset.includes('://') || rawAsset.toLowerCase().startsWith('lmu:'))) {
@@ -162,6 +170,7 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: 'media_sample_required' });
       }
 
+      trace.open();
       let asset;
       try {
         asset = await resolveTemplateSampleAsset({
@@ -172,25 +181,35 @@ export default async function handler(req, res) {
           createdBy: auth.userId ?? null,
         });
       } catch (err) {
+        trace.fail(sampleValidationEvent(err?.code, { network_error_name: err?.name }));
         const status = ASSET_STATUS[err?.code];
-        if (status) return res.status(status).json({ error: err.code });
-        return res.status(500).json({ error: 'internal_error' });
+        if (status) return trace.send(res, status, { error: err.code });
+        return trace.send(res, 500, { error: 'internal_error' });
       }
 
+      sampleMime = asset.mimeType;
+      sampleBytes = typeof asset.size === 'number' ? asset.size : null;
       const fileError = templateSampleFileError(precheck.header_format, asset.mimeType, asset.size);
       if (fileError) {
-        return res.status(400).json({ error: fileError });
+        trace.fail(sampleValidationEvent(fileError, {
+          mime_type: asset.mimeType,
+          byte_length: sampleBytes ?? undefined,
+        }));
+        return trace.send(res, 400, { error: fileError });
       }
 
       let serverConfig;
       try {
         serverConfig = getMetaServerConfig();
+        trace.seal([serverConfig.appSecret]);
       } catch {
-        return res.status(500).json({ error: 'internal_error' });
+        trace.fail(sampleValidationEvent('internal_error'));
+        return trace.send(res, 500, { error: 'internal_error' });
       }
 
       try {
         const bytes = new Uint8Array(await asset.blob.arrayBuffer());
+        sampleBytes = bytes.byteLength;
         const uploaded = await uploadTemplateSample({
           token: plainToken,
           appId: serverConfig.appId,
@@ -198,22 +217,30 @@ export default async function handler(req, res) {
           mediaType: precheck.header_format,
           mimeType: asset.mimeType,
           bytes,
+          diagnostic: trace.open(),
         });
         sampleHandle = uploaded.handle;
       } catch (err) {
+        if (!err?.diagnosticId) {
+          trace.fail(sampleValidationEvent(err?.code || 'sample_upload_failed', {
+            mime_type: asset.mimeType,
+            byte_length: sampleBytes ?? undefined,
+            network_error_name: err?.name,
+          }));
+        }
         const code = err?.code;
-        if (ASSET_STATUS[code]) return res.status(ASSET_STATUS[code]).json({ error: code });
+        if (ASSET_STATUS[code]) return trace.send(res, ASSET_STATUS[code], { error: code });
         if (code === 'sample_upload_timeout') {
-          return res.status(503).json({ error: 'sample_upload_timeout' });
+          return trace.send(res, 503, { error: 'sample_upload_timeout' });
         }
         if (code === 'sample_upload_session_failed' || code === 'sample_upload_failed') {
-          const message = typeof err?.publicMessage === 'string' ? err.publicMessage : '';
-          return res.status(502).json({
+          const message = trace.message(err?.publicMessage);
+          return trace.send(res, 502, {
             error: message ? 'provider_error' : code,
             ...(message ? { message } : {}),
           });
         }
-        return res.status(502).json({ error: 'sample_upload_failed' });
+        return trace.send(res, 502, { error: 'sample_upload_failed' });
       }
     }
 
@@ -221,19 +248,39 @@ export default async function handler(req, res) {
       ? buildGraphCreatePayload({ ...draft, header_sample_handle: sampleHandle })
       : precheck;
     if (!built.ok || !built.payload) {
-      return res.status(400).json({ error: built.ok ? 'media_sample_required' : built.error });
+      if (typeof sampleHandle === 'string') {
+        trace.seal([sampleHandle]);
+        trace.fail({
+          stage: 'handle_validation',
+          internal_code: built.ok ? 'media_sample_required' : built.error,
+          failure_class: 'handle_rejected',
+          mime_type: sampleMime,
+          byte_length: sampleBytes ?? undefined,
+          handle_present: true,
+          handle_length: sampleHandle.length,
+        });
+      }
+      return trace.send(res, 400, { error: built.ok ? 'media_sample_required' : built.error });
     }
 
     let created;
     try {
       created = await createMessageTemplate(plainToken, instance.waba_id, built.payload);
     } catch (err) {
+      trace.open();
+      if (typeof sampleHandle === 'string') trace.seal([sampleHandle]);
+      trace.fail(templateCreationEvent(err, {
+        mime_type: sampleMime,
+        byte_length: sampleBytes ?? undefined,
+        handle_present: typeof sampleHandle === 'string' && sampleHandle.length > 0,
+        ...(typeof sampleHandle === 'string' ? { handle_length: sampleHandle.length } : {}),
+      }));
       const code = err?.code;
       if (code === 'graph_timeout' || code === 'graph_network_error') {
-        return res.status(503).json({ error: 'provider_unavailable' });
+        return trace.send(res, 503, { error: 'provider_unavailable' });
       }
-      const message = typeof err?.publicMessage === 'string' ? err.publicMessage : '';
-      return res.status(502).json({
+      const message = trace.message(err?.publicMessage);
+      return trace.send(res, 502, {
         error: 'provider_error',
         ...(message ? { message } : {}),
       });

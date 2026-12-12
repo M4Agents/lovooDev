@@ -875,20 +875,39 @@ export async function createMessageTemplate(token, wabaId, payload) {
     });
   } catch (err) {
     if (err?.name === 'AbortError') {
-      throw makeError('graph_timeout', 'Meta Graph request timed out');
+      const timeout = makeError('graph_timeout', 'Meta Graph request timed out');
+      timeout.networkErrorName = 'AbortError';
+      throw timeout;
     }
-    throw makeError('graph_network_error', 'Meta Graph network error');
+    const network = makeError('graph_network_error', 'Meta Graph network error');
+    if (typeof err?.name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(err.name)) {
+      network.networkErrorName = err.name;
+    }
+    throw network;
   }
 
   if (!res.ok) {
     let publicMessage = '';
+    const error = makeError('graph_template_create_failed', 'Meta Graph template create failed');
+    if (typeof res.status === 'number') error.graphStatus = res.status;
     try {
       const parsed = await res.json();
       publicMessage = publicGraphCreateMessage(parsed?.error?.error_user_msg || parsed?.error?.message || '');
+      const graphError = parsed?.error;
+      if (graphError && typeof graphError === 'object' && !Array.isArray(graphError)) {
+        if (Number.isInteger(graphError.code)) error.metaErrorCode = graphError.code;
+        if (Number.isInteger(graphError.error_subcode)) error.metaSubcode = graphError.error_subcode;
+        if (typeof graphError.type === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(graphError.type)) {
+          error.metaErrorType = graphError.type;
+        }
+        if (typeof graphError.fbtrace_id === 'string' && /^[A-Za-z0-9_-]{4,80}$/.test(graphError.fbtrace_id)) {
+          error.fbtraceId = graphError.fbtrace_id;
+        }
+      }
     } catch {
       publicMessage = '';
+      error.responseNotJson = true;
     }
-    const error = makeError('graph_template_create_failed', 'Meta Graph template create failed');
     if (publicMessage) error.publicMessage = publicMessage;
     throw error;
   }
@@ -897,7 +916,10 @@ export async function createMessageTemplate(token, wabaId, payload) {
   try {
     graphPayload = await res.json();
   } catch {
-    throw makeError('graph_invalid_response', 'Meta Graph invalid response');
+    const invalid = makeError('graph_invalid_response', 'Meta Graph invalid response');
+    invalid.responseNotJson = true;
+    if (typeof res.status === 'number') invalid.graphStatus = res.status;
+    throw invalid;
   }
 
   const rawId = graphPayload?.id;
