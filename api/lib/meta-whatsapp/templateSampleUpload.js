@@ -20,6 +20,26 @@ function fail(code) {
   return error;
 }
 
+function safeProviderMessage(value, token) {
+  if (typeof value !== 'string') return '';
+  const message = value.trim().slice(0, 300);
+  if (!message || message.includes(token) || /access_token|app_secret|bearer|oauth/i.test(message)) return '';
+  return message;
+}
+
+async function failFromGraph(res, token, code) {
+  let body = null;
+  try {
+    body = await res.json();
+  } catch {
+    body = null;
+  }
+  const error = fail(code);
+  const message = safeProviderMessage(body?.error?.message, token);
+  if (message) error.publicMessage = message;
+  return error;
+}
+
 async function postGraph(fetchImpl, url, options, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -72,8 +92,11 @@ export async function uploadTemplateSample({
   sessionUrl.searchParams.set('file_type', mimeType);
   sessionUrl.searchParams.set('access_token', token);
 
-  const sessionRes = await postGraph(fetchImpl, sessionUrl, { method: 'POST' }, timeoutMs);
-  if (!sessionRes.ok) throw fail('sample_upload_session_failed');
+  const sessionRes = await postGraph(fetchImpl, sessionUrl, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  }, timeoutMs);
+  if (!sessionRes.ok) throw await failFromGraph(sessionRes, token, 'sample_upload_session_failed');
 
   let sessionBody;
   try {
@@ -90,11 +113,11 @@ export async function uploadTemplateSample({
     headers: {
       Authorization: `OAuth ${token}`,
       file_offset: '0',
-      'Content-Type': mimeType,
+      'Content-Type': 'application/octet-stream',
     },
     body: bytes,
   }, timeoutMs);
-  if (!uploadRes.ok) throw fail('sample_upload_failed');
+  if (!uploadRes.ok) throw await failFromGraph(uploadRes, token, 'sample_upload_failed');
 
   let uploadBody;
   try {

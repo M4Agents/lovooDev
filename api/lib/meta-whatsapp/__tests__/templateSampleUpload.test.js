@@ -28,7 +28,8 @@ describe('uploadTemplateSample', () => {
     expect(String(sessionUrl)).toBe(
       `https://graph.facebook.com/v26.0/${APP_ID}/uploads?file_name=sample.jpg&file_length=4&file_type=image%2Fjpeg&access_token=${TOKEN}`,
     );
-    expect(fetchImpl.mock.calls[0][1].headers?.Authorization).toBeUndefined();
+    expect(fetchImpl.mock.calls[0][1].headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    expect(fetchImpl.mock.calls[1][1].headers['Content-Type']).toBe('application/octet-stream');
     expect(result.handle).not.toContain(TOKEN);
     expect(String(fetchImpl.mock.calls[1][0])).toBe('https://graph.facebook.com/v26.0/upload:sessao123');
     expect(fetchImpl.mock.calls[1][1].headers.file_offset).toBe('0');
@@ -36,11 +37,31 @@ describe('uploadTemplateSample', () => {
   });
 
   it('falha de sessão, falha de envio e timeout não devolvem o token', async () => {
-    const session = vi.fn().mockResolvedValue(jsonResponse({}, false));
+    const session = vi.fn().mockResolvedValue(jsonResponse({
+      error: { message: `(#200) The user must be an administrator of the app. ${TOKEN}` },
+    }, false));
     await expect(uploadTemplateSample({
       token: TOKEN, appId: APP_ID, graphVersion: 'v26.0', mediaType: 'DOCUMENT',
       mimeType: 'application/pdf', bytes: Uint8Array.from([1]), fetchImpl: session,
     })).rejects.toMatchObject({ code: 'sample_upload_session_failed' });
+    await uploadTemplateSample({
+      token: TOKEN, appId: APP_ID, graphVersion: 'v26.0', mediaType: 'DOCUMENT',
+      mimeType: 'application/pdf', bytes: Uint8Array.from([1]), fetchImpl: session,
+    }).catch((err) => {
+      expect(err.publicMessage).toBeUndefined();
+      expect(JSON.stringify(err)).not.toContain(TOKEN);
+    });
+
+    const explained = vi.fn().mockResolvedValue(jsonResponse({
+      error: { message: '(#200) O usuário precisa ser administrador do aplicativo.' },
+    }, false));
+    await expect(uploadTemplateSample({
+      token: TOKEN, appId: APP_ID, graphVersion: 'v26.0', mediaType: 'IMAGE',
+      mimeType: 'image/png', bytes: Uint8Array.from([1]), fetchImpl: explained,
+    })).rejects.toMatchObject({
+      code: 'sample_upload_session_failed',
+      publicMessage: '(#200) O usuário precisa ser administrador do aplicativo.',
+    });
 
     const upload = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ id: 'upload:abc' }))

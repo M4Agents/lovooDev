@@ -207,7 +207,11 @@ export default async function handler(req, res) {
           return res.status(503).json({ error: 'sample_upload_timeout' });
         }
         if (code === 'sample_upload_session_failed' || code === 'sample_upload_failed') {
-          return res.status(502).json({ error: code });
+          const message = typeof err?.publicMessage === 'string' ? err.publicMessage : '';
+          return res.status(502).json({
+            error: message ? 'provider_error' : code,
+            ...(message ? { message } : {}),
+          });
         }
         return res.status(502).json({ error: 'sample_upload_failed' });
       }
