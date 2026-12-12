@@ -8,6 +8,7 @@
 // =============================================================================
 
 import { isSafeHttpUrl, isSafePhoneNumber, isUnsafeDynamicUrlSuffix } from './templateButtonsSnapshot.js';
+import { graphSampleHandleError } from './templateSampleHandle.js';
 
 export const TEMPLATE_CREATE_LIMITS = {
   nameMax:     512,
@@ -148,12 +149,7 @@ export function templateSampleFileError(mediaType, mimeType, size) {
 }
 
 function sampleHandleError(handle) {
-  if (typeof handle !== 'string') return 'media_sample_required';
-  const value = handle.trim();
-  if (!value || value.length > 2048 || /\s/.test(value) || value.includes('://')) {
-    return 'media_sample_required';
-  }
-  return null;
+  return graphSampleHandleError(handle) ? 'media_sample_required' : null;
 }
 
 /**
@@ -391,7 +387,7 @@ export function buildGraphCreatePayload(input) {
     components.push({
       type: 'HEADER',
       format: headerFormat,
-      example: { header_handle: [input.header_sample_handle.trim()] },
+      example: { header_handle: [input.header_sample_handle] },
     });
   } else if (headerFormat === 'TEXT' && headerText.length > 0) {
     const header = { type: 'HEADER', format: 'TEXT', text: headerText };

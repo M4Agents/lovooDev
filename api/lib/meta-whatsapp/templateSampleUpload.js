@@ -1,9 +1,10 @@
 // Upload de exemplo para aprovação de template. Independente de uploadMedia,
 // que envia mídia de mensagem para /{phone-number-id}/media.
 // O handle não é persistido e não volta ao cliente.
-// O diagnóstico não muda autorização, URL, corpo nem a validação do handle.
+// O diagnóstico não muda autorização, URL nem corpo. O handle da Graph segue opaco.
 
 import { templateSampleFileError } from './templateCreate.js';
+import { graphSampleHandleError } from './templateSampleHandle.js';
 import {
   graphErrorFields,
   openSampleDiagnostic,
@@ -93,14 +94,6 @@ function validSessionId(value, token) {
   if (!id.startsWith('upload:') || id.length < 8 || id.length > 2048) return false;
   if (/[\s\\#]/.test(id) || id.includes('://') || id.includes('..') || id.includes('@')) return false;
   if (token && id.includes(token)) return false;
-  return true;
-}
-
-function assertHandle(value, token) {
-  if (typeof value !== 'string') return false;
-  const handle = value.trim();
-  if (!handle || handle.length > 16384 || /\s/.test(handle) || handle.includes('://')) return false;
-  if (handle === token) return false;
   return true;
 }
 
@@ -233,23 +226,18 @@ export async function uploadTemplateSample({
     }));
   }
   const rawHandle = uploadBody?.h;
-  if (typeof rawHandle !== 'string' || rawHandle.trim() === '') {
+  const handleReason = graphSampleHandleError(rawHandle, [token]);
+  if (handleReason) {
+    const missing = handleReason === 'invalid_type' || handleReason === 'empty';
     throw fail('sample_upload_failed', trace, sampleContext(mimeType, bytes, {
       stage: 'handle_validation',
       internal_code: 'sample_upload_failed',
-      failure_class: 'handle_missing',
+      failure_class: missing ? 'handle_missing' : 'handle_rejected',
+      handle_reject_reason: handleReason,
       session_id_present: true,
+      handle_present: !missing,
+      ...(typeof rawHandle === 'string' ? { handle_length: rawHandle.length } : {}),
     }));
   }
-  if (!assertHandle(rawHandle, token)) {
-    throw fail('sample_upload_failed', trace, sampleContext(mimeType, bytes, {
-      stage: 'handle_validation',
-      internal_code: 'sample_upload_failed',
-      failure_class: 'handle_rejected',
-      session_id_present: true,
-      handle_present: true,
-      handle_length: rawHandle.trim().length,
-    }));
-  }
-  return { handle: rawHandle.trim() };
+  return { handle: rawHandle };
 }

@@ -231,25 +231,38 @@ describe('diagnóstico do upload de exemplo', () => {
     expect(records(missingTrace.write)[0].record).toMatchObject({
       stage: 'handle_validation',
       failure_class: 'handle_missing',
+      handle_reject_reason: 'empty',
       handle_present: false,
       session_id_present: true,
     });
 
-    const rejected = vi.fn()
+    const spaced = `4::ab cd ${'a'.repeat(80)}`;
+    const spacedFetch = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ id: SESSION }))
-      .mockResolvedValueOnce(jsonResponse({ h: `${HANDLE} tail` }));
-    const rejectedTrace = harness();
-    const rejectedOutcome = await capture(uploadTemplateSample(baseInput(rejected, rejectedTrace.diagnostic)));
-    expect(rejectedOutcome.error.code).toBe('sample_upload_failed');
-    const rejectedLog = records(rejectedTrace.write)[0];
-    expect(rejectedLog.record).toMatchObject({
+      .mockResolvedValueOnce(jsonResponse({ h: spaced }));
+    const spacedTrace = harness();
+    const spacedOutcome = await capture(uploadTemplateSample(baseInput(spacedFetch, spacedTrace.diagnostic)));
+    expect(spacedOutcome.result).toEqual({ handle: spaced });
+    expect(spacedTrace.write).not.toHaveBeenCalled();
+
+    const credentialHandle = `4::${TOKEN}`;
+    const credentialFetch = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ id: SESSION }))
+      .mockResolvedValueOnce(jsonResponse({ h: credentialHandle }));
+    const credentialTrace = harness();
+    const credentialOutcome = await capture(uploadTemplateSample(baseInput(credentialFetch, credentialTrace.diagnostic)));
+    expect(credentialOutcome.error.code).toBe('sample_upload_failed');
+    const credentialLog = records(credentialTrace.write)[0];
+    expect(credentialLog.record).toMatchObject({
       stage: 'handle_validation',
       failure_class: 'handle_rejected',
+      handle_reject_reason: 'credential_detected',
       handle_present: true,
-      handle_length: `${HANDLE} tail`.trim().length,
+      handle_length: credentialHandle.length,
     });
-    expectNoSecrets(rejectedLog.line);
-    expectNoSecrets(rejectedOutcome.error);
+    expectNoSecrets(credentialLog.line);
+    expect(credentialLog.line).not.toContain(credentialHandle);
+    expectNoSecrets(credentialOutcome.error);
   });
 
   it('descarta campos fora da lista e credenciais no fbtrace', () => {

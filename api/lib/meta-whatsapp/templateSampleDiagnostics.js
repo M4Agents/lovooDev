@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { isHandleRejectReason } from './templateSampleHandle.js';
 
 export const DIAGNOSTIC_LOG_PREFIX = 'meta_template_sample_diagnostic';
 
@@ -19,6 +20,7 @@ export const DIAGNOSTIC_FIELDS = Object.freeze([
   'session_id_present',
   'handle_present',
   'handle_length',
+  'handle_reject_reason',
 ]);
 
 const STAGES = new Set([
@@ -154,6 +156,9 @@ function pickDiagnostic(input, secrets) {
   if (typeof input.session_id_present === 'boolean') record.session_id_present = input.session_id_present;
   if (typeof input.handle_present === 'boolean') record.handle_present = input.handle_present;
   if (handleLength !== undefined) record.handle_length = handleLength;
+  if (isHandleRejectReason(input.handle_reject_reason)) {
+    record.handle_reject_reason = input.handle_reject_reason;
+  }
   return scrubSecrets(record, secrets);
 }
 

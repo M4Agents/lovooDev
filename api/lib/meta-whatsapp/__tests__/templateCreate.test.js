@@ -138,6 +138,45 @@ describe('buildGraphCreatePayload', () => {
       header_text: 'Olá',
       header_sample_handle: '4::exemplo',
     }).error).toBe('invalid_template_header');
+    expect(JSON.stringify(none.payload)).not.toContain('header_handle');
+  });
+
+  it('TC-13: handle da Graph é preservado; limite e vazio continuam recusados', () => {
+    const samples = [
+      `4::${'a'.repeat(620)}`,
+      '4::ab cd',
+      '4::https://cdn.meta.test/arquivo',
+      `4::${'b'.repeat(16381)}`,
+    ];
+    expect(samples[0]).toHaveLength(623);
+    expect(samples[3]).toHaveLength(16384);
+    for (const handle of samples) {
+      for (const format of ['IMAGE', 'VIDEO', 'DOCUMENT']) {
+        const result = buildGraphCreatePayload({
+          ...BASE,
+          header_format: format,
+          header_text: '',
+          header_sample_handle: handle,
+        });
+        expect(result.ok).toBe(true);
+        expect(result.payload.components[0].example.header_handle).toEqual([handle]);
+      }
+    }
+    expect(buildGraphCreatePayload({
+      ...BASE,
+      header_format: 'IMAGE',
+      header_text: '',
+      header_sample_handle: `4::${'c'.repeat(16382)}`,
+    }).error).toBe('media_sample_required');
+    expect(buildGraphCreatePayload({
+      ...BASE,
+      header_format: 'VIDEO',
+      header_text: '',
+      header_sample_handle: '   ',
+    }).error).toBe('media_sample_required');
+    const text = buildGraphCreatePayload(BASE);
+    expect(text.ok).toBe(true);
+    expect(JSON.stringify(text.payload)).not.toContain('header_handle');
   });
 
   it('TC-12: exemplo acima do limite ou MIME incompatível', () => {
