@@ -29,7 +29,8 @@ describe('uploadTemplateSample', () => {
       `https://graph.facebook.com/v26.0/${APP_ID}/uploads?file_name=sample.jpg&file_length=4&file_type=image%2Fjpeg&access_token=${TOKEN}`,
     );
     expect(fetchImpl.mock.calls[0][1].headers.Authorization).toBe(`Bearer ${TOKEN}`);
-    expect(fetchImpl.mock.calls[1][1].headers['Content-Type']).toBe('application/octet-stream');
+    expect(fetchImpl.mock.calls[1][1].headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    expect(fetchImpl.mock.calls[1][1].headers['Content-Type']).toBe('image/jpeg');
     expect(result.handle).not.toContain(TOKEN);
     expect(String(fetchImpl.mock.calls[1][0])).toBe('https://graph.facebook.com/v26.0/upload:sessao123');
     expect(fetchImpl.mock.calls[1][1].headers.file_offset).toBe('0');
@@ -103,5 +104,17 @@ describe('uploadTemplateSample', () => {
     expect(signedResult).toEqual({ handle: '4::signed' });
     expect(String(signed.mock.calls[1][0])).toBe('https://graph.facebook.com/v26.0/upload:abc=?sig=ARZqk');
     expect(String(signed.mock.calls[1][0])).not.toContain(TOKEN);
+    expect(signed.mock.calls[1][1].headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    expect(signed.mock.calls[1][1].headers['Content-Type']).toBe('image/png');
+
+    const longHandle = `4::${'a'.repeat(3000)}`;
+    const longUpload = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ id: 'upload:longo123' }))
+      .mockResolvedValueOnce(jsonResponse({ h: longHandle }));
+    const longResult = await uploadTemplateSample({
+      token: TOKEN, appId: APP_ID, graphVersion: 'v26.0', mediaType: 'IMAGE',
+      mimeType: 'image/jpeg', bytes: Uint8Array.from([1]), fetchImpl: longUpload,
+    });
+    expect(longResult.handle).toBe(longHandle);
   });
 });

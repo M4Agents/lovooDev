@@ -23,7 +23,7 @@ function fail(code) {
 function safeProviderMessage(value, token) {
   if (typeof value !== 'string') return '';
   const message = value.trim().slice(0, 300);
-  if (!message || message.includes(token) || /access_token|app_secret|bearer|oauth/i.test(message)) return '';
+  if (!message || message.includes(token) || /access_token|app_secret/i.test(message)) return '';
   return message;
 }
 
@@ -65,7 +65,7 @@ function validSessionId(value, token) {
 function assertHandle(value, token) {
   if (typeof value !== 'string') return false;
   const handle = value.trim();
-  if (!handle || handle.length > 2048 || /\s/.test(handle) || handle.includes('://')) return false;
+  if (!handle || handle.length > 16384 || /\s/.test(handle) || handle.includes('://')) return false;
   if (handle === token) return false;
   return true;
 }
@@ -111,9 +111,9 @@ export async function uploadTemplateSample({
   const uploadRes = await postGraph(fetchImpl, uploadUrl, {
     method: 'POST',
     headers: {
-      Authorization: `OAuth ${token}`,
+      Authorization: `Bearer ${token}`,
       file_offset: '0',
-      'Content-Type': 'application/octet-stream',
+      'Content-Type': mimeType,
     },
     body: bytes,
   }, timeoutMs);
