@@ -5,7 +5,6 @@
 import { templateSampleFileError } from './templateCreate.js';
 
 const GRAPH_BASE_URL = 'https://graph.facebook.com';
-const SESSION_RE = /^upload:[A-Za-z0-9._-]{1,200}$/;
 const APP_ID_RE = /^[0-9]{5,32}$/;
 const VERSION_RE = /^v\d+\.\d+$/;
 const SAMPLE_NAME = {
@@ -32,6 +31,15 @@ async function postGraph(fetchImpl, url, options, timeoutMs) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+function validSessionId(value, token) {
+  if (typeof value !== 'string') return false;
+  const id = value.trim();
+  if (!id.startsWith('upload:') || id.length < 8 || id.length > 2048) return false;
+  if (/[\s\\#]/.test(id) || id.includes('://') || id.includes('..') || id.includes('@')) return false;
+  if (token && id.includes(token)) return false;
+  return true;
 }
 
 function assertHandle(value, token) {
@@ -62,11 +70,9 @@ export async function uploadTemplateSample({
   sessionUrl.searchParams.set('file_name', SAMPLE_NAME[mimeType]);
   sessionUrl.searchParams.set('file_length', String(bytes.byteLength));
   sessionUrl.searchParams.set('file_type', mimeType);
+  sessionUrl.searchParams.set('access_token', token);
 
-  const sessionRes = await postGraph(fetchImpl, sessionUrl, {
-    method: 'POST',
-    headers: { Authorization: `OAuth ${token}` },
-  }, timeoutMs);
+  const sessionRes = await postGraph(fetchImpl, sessionUrl, { method: 'POST' }, timeoutMs);
   if (!sessionRes.ok) throw fail('sample_upload_session_failed');
 
   let sessionBody;
@@ -75,10 +81,8 @@ export async function uploadTemplateSample({
   } catch {
     throw fail('sample_upload_session_failed');
   }
-  const sessionId = sessionBody?.id;
-  if (typeof sessionId !== 'string' || !SESSION_RE.test(sessionId)) {
-    throw fail('sample_upload_session_failed');
-  }
+  const sessionId = typeof sessionBody?.id === 'string' ? sessionBody.id.trim() : '';
+  if (!validSessionId(sessionId, token)) throw fail('sample_upload_session_failed');
 
   const uploadUrl = new URL(`${GRAPH_BASE_URL}/${graphVersion}/${sessionId}`);
   const uploadRes = await postGraph(fetchImpl, uploadUrl, {

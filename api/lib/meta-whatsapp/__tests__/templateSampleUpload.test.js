@@ -9,7 +9,7 @@ function jsonResponse(body, ok = true) {
 }
 
 describe('uploadTemplateSample', () => {
-  it('abre a sessão e envia os bytes sem colocar o token na URL', async () => {
+  it('abre a sessão com o token só na query e envia os bytes pelo header', async () => {
     const fetchImpl = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ id: 'upload:sessao123' }))
       .mockResolvedValueOnce(jsonResponse({ h: '4::handle' }));
@@ -26,10 +26,10 @@ describe('uploadTemplateSample', () => {
     expect(result).toEqual({ handle: '4::handle' });
     const sessionUrl = fetchImpl.mock.calls[0][0];
     expect(String(sessionUrl)).toBe(
-      `https://graph.facebook.com/v26.0/${APP_ID}/uploads?file_name=sample.jpg&file_length=4&file_type=image%2Fjpeg`,
+      `https://graph.facebook.com/v26.0/${APP_ID}/uploads?file_name=sample.jpg&file_length=4&file_type=image%2Fjpeg&access_token=${TOKEN}`,
     );
-    expect(String(sessionUrl)).not.toContain(TOKEN);
-    expect(fetchImpl.mock.calls[0][1].headers.Authorization).toBe(`OAuth ${TOKEN}`);
+    expect(fetchImpl.mock.calls[0][1].headers?.Authorization).toBeUndefined();
+    expect(result.handle).not.toContain(TOKEN);
     expect(String(fetchImpl.mock.calls[1][0])).toBe('https://graph.facebook.com/v26.0/upload:sessao123');
     expect(fetchImpl.mock.calls[1][1].headers.file_offset).toBe('0');
     expect(fetchImpl.mock.calls[1][1].body).toBe(bytes);
@@ -71,5 +71,16 @@ describe('uploadTemplateSample', () => {
       mimeType: 'image/png', bytes: Uint8Array.from([1]), fetchImpl: redirected,
     })).rejects.toMatchObject({ code: 'sample_upload_session_failed' });
     expect(redirected).toHaveBeenCalledTimes(1);
+
+    const signed = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ id: 'upload:abc=?sig=ARZqk' }))
+      .mockResolvedValueOnce(jsonResponse({ h: '4::signed' }));
+    const signedResult = await uploadTemplateSample({
+      token: TOKEN, appId: APP_ID, graphVersion: 'v26.0', mediaType: 'IMAGE',
+      mimeType: 'image/png', bytes: Uint8Array.from([1]), fetchImpl: signed,
+    });
+    expect(signedResult).toEqual({ handle: '4::signed' });
+    expect(String(signed.mock.calls[1][0])).toBe('https://graph.facebook.com/v26.0/upload:abc=?sig=ARZqk');
+    expect(String(signed.mock.calls[1][0])).not.toContain(TOKEN);
   });
 });
