@@ -281,6 +281,19 @@ describe('DTO CML', () => {
     expect(res._body.items[0].filename).toBe('photo.jpg');
     expect(res._body.truncated).toBe(false);
   });
+
+  it('PCK-06b: file_size bigint em texto continua na lista', async () => {
+    getSupabaseAdmin.mockReturnValue(makeSvc({
+      cmlRows: [{ ...VALID_CML_ROW, file_size: '1000000' }],
+      lmuRows: [],
+    }));
+    const req = makeReq({ query: { company_id: COMPANY_ID, media_type: 'IMAGE' } });
+    const res = makeRes();
+    await handler(req, res);
+    expect(res._status).toBe(200);
+    expect(res._body.items).toHaveLength(1);
+    expect(res._body.items[0].file_size).toBe(1_000_000);
+  });
 });
 
 // =============================================================================

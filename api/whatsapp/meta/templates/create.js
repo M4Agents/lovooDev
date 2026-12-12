@@ -22,7 +22,7 @@ import { validateMetaCaller, META_CONNECT_ROLES } from '../../../lib/meta-whatsa
 import { decryptMetaToken } from '../../../lib/meta-whatsapp/tokenCrypto.js';
 import { createMessageTemplate } from '../../../lib/meta-whatsapp/graphClient.js';
 import { getMetaServerConfig } from '../../../lib/meta-whatsapp/config.js';
-import { validateMediaAsset } from '../../../lib/meta-whatsapp/mediaAsset.js';
+import { resolveTemplateSampleAsset } from '../../../lib/meta-whatsapp/templateSampleAsset.js';
 import { uploadTemplateSample } from '../../../lib/meta-whatsapp/templateSampleUpload.js';
 import { buildGraphCreatePayload, templateSampleFileError } from '../../../lib/meta-whatsapp/templateCreate.js';
 
@@ -164,11 +164,12 @@ export default async function handler(req, res) {
 
       let asset;
       try {
-        asset = await validateMediaAsset({
+        asset = await resolveTemplateSampleAsset({
           supabase: svc,
           companyId: auth.companyId,
           assetId,
           expectedMediaType: precheck.header_format,
+          createdBy: auth.userId ?? null,
         });
       } catch (err) {
         const status = ASSET_STATUS[err?.code];

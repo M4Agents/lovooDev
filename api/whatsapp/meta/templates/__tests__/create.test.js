@@ -27,6 +27,11 @@ vi.mock('../../../../lib/meta-whatsapp/mediaAsset.js', () => ({
   validateMediaAsset: (...args) => mockValidateMediaAsset(...args),
 }));
 
+const mockImportLeadMedia = vi.fn();
+vi.mock('../../../../lib/meta-whatsapp/importLeadMedia.js', () => ({
+  importLeadMediaToLibrary: (...args) => mockImportLeadMedia(...args),
+}));
+
 const mockUploadTemplateSample = vi.fn();
 vi.mock('../../../../lib/meta-whatsapp/templateSampleUpload.js', () => ({
   uploadTemplateSample: (...args) => mockUploadTemplateSample(...args),
@@ -62,7 +67,18 @@ function makeAuthOk(overrides = {}) {
   };
 }
 
-function setupDbMocks(instanceData = { id: FAKE_INSTANCE_ID, waba_id: FAKE_WABA_ID, status: 'connected' }, credData = { access_token_enc: FAKE_TOKEN_ENC }) {
+function leadChain(row, error = null) {
+  const maybeSingle = vi.fn().mockResolvedValue({ data: row, error });
+  const eqCompany = vi.fn().mockReturnValue({ maybeSingle });
+  const eqId = vi.fn().mockReturnValue({ eq: eqCompany });
+  return { select: vi.fn().mockReturnValue({ eq: eqId }) };
+}
+
+function setupDbMocks(
+  instanceData = { id: FAKE_INSTANCE_ID, waba_id: FAKE_WABA_ID, status: 'connected' },
+  credData = { access_token_enc: FAKE_TOKEN_ENC },
+  libraryRow = null,
+) {
   const maybeSingleInst = vi.fn().mockResolvedValue({ data: instanceData, error: null });
   const isInst = vi.fn().mockReturnValue({ maybeSingle: maybeSingleInst });
   const eqInst2 = vi.fn().mockReturnValue({ is: isInst });
@@ -71,10 +87,12 @@ function setupDbMocks(instanceData = { id: FAKE_INSTANCE_ID, waba_id: FAKE_WABA_
   const maybeSingleCred = vi.fn().mockResolvedValue({ data: credData, error: null });
   const eqCred = vi.fn().mockReturnValue({ maybeSingle: maybeSingleCred });
   const selectCred = vi.fn().mockReturnValue({ eq: eqCred });
+  const lead = leadChain(libraryRow);
 
   mockSvc.from.mockImplementation((table) => {
     if (table === 'meta_whatsapp_instances') return { select: selectInst };
     if (table === 'meta_whatsapp_credentials') return { select: selectCred };
+    if (table === 'lead_media_unified') return lead;
     return { select: vi.fn().mockReturnValue({ eq: vi.fn() }) };
   });
 
@@ -377,6 +395,67 @@ describe('POST /api/whatsapp/meta/templates/create', () => {
     await handler(makeReq({ body: { header_format: 'IMAGE', header_media_asset_id: assetId } }), slow);
     expect(slow._status).toBe(503);
     expect(slow._body.error).toBe('sample_upload_timeout');
+  });
+
+  it('TPLB-16: upload local da biblioteca é registrado antes de criar o modelo', async () => {
+    const uploadId = 'eeee0000-0000-0000-0000-000000000005';
+    const libraryId = 'ffff0000-0000-0000-0000-000000000006';
+    const operationId = 'aaaa1111-0000-0000-0000-000000000007';
+    setupDbMocks(
+      { id: FAKE_INSTANCE_ID, waba_id: FAKE_WABA_ID, status: 'connected' },
+      { access_token_enc: FAKE_TOKEN_ENC },
+      {
+        id: uploadId,
+        s3_key: `clientes/${FAKE_COMPANY_ID}/library/2026/12/12/${operationId}/foto.png`,
+      },
+    );
+    mockValidateMediaAsset
+      .mockRejectedValueOnce(Object.assign(new Error('ausente'), { code: 'media_asset_not_found' }))
+      .mockResolvedValueOnce({
+        blob: new Blob([Uint8Array.from([1])]),
+        mimeType: 'image/png',
+        size: 1,
+        mediaType: 'IMAGE',
+      });
+    mockImportLeadMedia.mockResolvedValueOnce({ ok: true, id: libraryId });
+    mockUploadTemplateSample.mockResolvedValueOnce({ handle: '4::local-sample' });
+    const res = makeRes();
+    await handler(makeReq({
+      body: { header_format: 'IMAGE', header_text: '', header_media_asset_id: uploadId },
+    }), res);
+    expect(res._status).toBe(200);
+    expect(mockImportLeadMedia).toHaveBeenCalledWith({
+      svc: mockSvc,
+      companyId: FAKE_COMPANY_ID,
+      sourceId: uploadId,
+      createdBy: FAKE_USER_ID,
+    });
+    expect(mockValidateMediaAsset).toHaveBeenLastCalledWith(expect.objectContaining({
+      assetId: libraryId,
+      companyId: FAKE_COMPANY_ID,
+    }));
+    expect(JSON.stringify(res._body)).not.toContain('4::local-sample');
+  });
+
+  it('TPLB-17: mídia recebida na conversa não vira exemplo do modelo', async () => {
+    const inboundId = 'eeee0000-0000-0000-0000-000000000005';
+    setupDbMocks(
+      { id: FAKE_INSTANCE_ID, waba_id: FAKE_WABA_ID, status: 'connected' },
+      { access_token_enc: FAKE_TOKEN_ENC },
+      {
+        id: inboundId,
+        s3_key: `clientes/${FAKE_COMPANY_ID}/whatsapp/foto.png`,
+      },
+    );
+    mockValidateMediaAsset.mockRejectedValueOnce(Object.assign(new Error('ausente'), { code: 'media_asset_not_found' }));
+    const res = makeRes();
+    await handler(makeReq({
+      body: { header_format: 'IMAGE', header_media_asset_id: inboundId },
+    }), res);
+    expect(res._status).toBe(404);
+    expect(res._body.error).toBe('media_asset_not_found');
+    expect(mockImportLeadMedia).not.toHaveBeenCalled();
+    expect(mockCreateMessageTemplate).not.toHaveBeenCalled();
   });
 
   it('TPLB-12: timeout Graph não reenvia', async () => {

@@ -59,6 +59,15 @@ const MEDIA_TYPE_TO_FILE_TYPE = {
 // Quantidade máxima de rows buscadas por tabela e de items no resultado final
 const FETCH_LIMIT  = 100;
 const OUTPUT_LIMIT = 100;
+
+function numericFileSize(value) {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value;
+  if (typeof value === 'string' && /^\d+$/.test(value)) {
+    const parsed = Number(value);
+    if (Number.isSafeInteger(parsed)) return parsed;
+  }
+  return null;
+}
 const CML_FIELDS = 'id, company_id, original_filename, file_type, mime_type, file_size, preview_url, created_at, source_ref, s3_key';
 
 function visibilityFailure(scope) {
@@ -206,18 +215,17 @@ export default async function handler(req, res) {
     // Filtro em memória: MIME whitelist + tamanho
     // source_ref NÃO é incluído na resposta — usado somente para dedupe
     const cmlItems = (cmlRows ?? [])
-      .filter(r =>
-        validMimes.has(r.mime_type) &&
-        typeof r.file_size === 'number' &&
-        r.file_size <= sizeLimit,
-      )
+      .filter(r => {
+        const size = numericFileSize(r.file_size);
+        return validMimes.has(r.mime_type) && size != null && size <= sizeLimit;
+      })
       .map(r => ({
         picker_id:   `cml:${r.id}`,
         source:      'company_media_library',
         filename:    r.original_filename,
         media_type:  mediaType,
         mime_type:   r.mime_type,
-        file_size:   r.file_size,
+        file_size:   numericFileSize(r.file_size),
         preview_url: conversationPreviewUrl(r, auth.companyId),
         _date:       r.created_at,
       }));
@@ -227,21 +235,22 @@ export default async function handler(req, res) {
     const allowedLmuPrefix = `clientes/${auth.companyId}/`;
 
     const lmuItems = (lmuRows ?? [])
-      .filter(r =>
-        !importedLmuIds.has(r.id) &&
-        validMimes.has(r.mime_type) &&
-        typeof r.file_size === 'number' &&
-        r.file_size <= sizeLimit &&
-        typeof r.s3_key === 'string' &&
-        r.s3_key.startsWith(allowedLmuPrefix),
-      )
+      .filter(r => {
+        const size = numericFileSize(r.file_size);
+        return !importedLmuIds.has(r.id) &&
+          validMimes.has(r.mime_type) &&
+          size != null &&
+          size <= sizeLimit &&
+          typeof r.s3_key === 'string' &&
+          r.s3_key.startsWith(allowedLmuPrefix);
+      })
       .map(r => ({
         picker_id:   `lmu:${r.id}`,
         source:      'lead_media_unified',
         filename:    r.original_filename,
         media_type:  mediaType,
         mime_type:   r.mime_type,
-        file_size:   r.file_size,
+        file_size:   numericFileSize(r.file_size),
         preview_url: r.preview_url ?? null,
         _date:       r.received_at,
       }));
