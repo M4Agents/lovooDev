@@ -13,6 +13,7 @@ import { acquireLock, releaseLock } from './executionLock.js'
 import { executionRuntime, userInputMarker } from './delaySchedule.js'
 import { getPlanLimits, checkLimit }  from '../plans/limitChecker.js'
 import { readConversationIdFromExecution } from './contextUtils.js'
+import { templateWaitRoute } from './templateReplyMatch.js'
 
 // ---------------------------------------------------------------------------
 // Resolução de instanceId — fonte única para processFlowAsync e resumeFromNode
@@ -273,6 +274,18 @@ function getNextNodes(currentNode, allNodes, allEdges, result) {
     }
   }
 
+  const waitRoute = templateWaitRoute(currentNode, result)
+  if (waitRoute) {
+    const edge = outgoing.find((item) => (
+      waitRoute.mode === 'next'
+        ? item.sourceHandle === 'next' || item.sourceHandle == null
+        : item.sourceHandle === waitRoute.handle
+    ))
+    if (!edge) return []
+    const next = allNodes.find((item) => item.id === edge.target)
+    return next ? [next] : []
+  }
+
   // Demais tipos: ordenar por posição Y e retornar todos
   return outgoing
     .sort((a, b) => {
@@ -470,7 +483,24 @@ async function executeNodeAction(node, context, supabase) {
       const channel = context.triggerData?.channel ?? 'whatsapp'
       if (node.data?.config?.provider === 'meta') {
         const { sendMetaSessionNode } = await import('./metaSessionSender.js')
-        return await sendMetaSessionNode(node, context, supabase)
+        const sent = await sendMetaSessionNode(node, context, supabase)
+        const waitOn = node.data?.config?.messageType === 'template' && node.data.config.awaitButtonReply === true
+        if (waitOn && sent?.sent && sent.messageId && Array.isArray(sent.quickReplies) && sent.quickReplies.length > 0) {
+          const { pauseForTemplateButtons } = await import('./metaTemplateWait.js')
+          return pauseForTemplateButtons({
+            supabase,
+            context,
+            node,
+            wamid: sent.messageId,
+            quickReplies: sent.quickReplies,
+            conversation: sent.conversation,
+          })
+        }
+        if (waitOn) {
+          const { clearTemplateSendFlags } = await import('./metaTemplateWait.js')
+          await clearTemplateSendFlags(supabase, context)
+        }
+        return sent
       }
       if (channel === 'instagram') {
         const { sendInstagramMessageNode } = await import('./instagramSender.js')
@@ -862,6 +892,10 @@ async function _resumeFromNodeInternal({
             )
         }
       }
+    }
+
+    if (templateWaitRoute(pausedNode, {}) && typeof resumeReason === 'string' && resumeReason) {
+      routingResult = { sourceHandle: resumeReason }
     }
 
     const resumeLabel = alreadyClaimed

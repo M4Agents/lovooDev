@@ -6,6 +6,30 @@ const KINDS = new Set(['text', 'image', 'video', 'audio', 'document', 'template'
 const RECURRING = new Set(['none', 'daily', 'weekly', 'monthly'])
 const SCOPES = new Set(['next_only', 'all_future'])
 
+function scheduleTemplateComponents(body) {
+  if (body?.message_kind !== 'template') return null
+  const raw = body.template_components
+  if (raw == null) return null
+  if (Array.isArray(raw)) return raw
+  if (typeof raw !== 'object') return null
+  const parameterValues = raw.parameter_values
+  if (parameterValues == null || typeof parameterValues !== 'object' || Array.isArray(parameterValues)) {
+    return null
+  }
+  const assetId = typeof raw.header_media_asset_id === 'string' ? raw.header_media_asset_id : ''
+  return {
+    parameter_values: {
+      body: parameterValues.body && typeof parameterValues.body === 'object' && !Array.isArray(parameterValues.body)
+        ? parameterValues.body
+        : {},
+      ...(parameterValues.header && typeof parameterValues.header === 'object' ? { header: parameterValues.header } : {}),
+      ...(parameterValues.url && typeof parameterValues.url === 'object' ? { url: parameterValues.url } : {}),
+      ...(parameterValues.coupon && typeof parameterValues.coupon === 'object' ? { coupon: parameterValues.coupon } : {}),
+    },
+    ...(assetId ? { header_media_asset_id: assetId } : {}),
+  }
+}
+
 function clean(value, max) {
   if (value == null) return null
   const text = String(value)
@@ -45,7 +69,7 @@ export function readScheduleInput(body) {
       media_asset_id: mediaKind ? body.media_asset_id : null,
       template_name: kind === 'template' ? body.template_name : null,
       template_language: kind === 'template' ? body.template_language : null,
-      template_components: kind === 'template' ? (body?.template_components ?? null) : null,
+      template_components: scheduleTemplateComponents(body),
       timezone,
       scheduled_local_date: date,
       scheduled_local_time: time,

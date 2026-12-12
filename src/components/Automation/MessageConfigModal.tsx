@@ -25,9 +25,10 @@ interface MessageConfigModalProps {
   onSave: (config: any) => void
   activeTriggerType?: string
   flowId: string
+  branchHandles?: Array<string | null | undefined>
 }
 
-export default function MessageConfigModal({ isOpen, onClose, config, onSave, activeTriggerType, flowId }: MessageConfigModalProps) {
+export default function MessageConfigModal({ isOpen, onClose, config, onSave, activeTriggerType, flowId, branchHandles = [] }: MessageConfigModalProps) {
   const { company, user } = useAuth()
   const { instances, loading: loadingInstances } = useWhatsAppInstances(company?.id)
   const { instances: metaInstances, loading: loadingMetaInstances } = useMetaWhatsAppInstances(company?.id)
@@ -147,6 +148,7 @@ export default function MessageConfigModal({ isOpen, onClose, config, onSave, ac
             companyId={company?.id || ''}
             instanceId={selectedInstance}
             config={currentConfig}
+            branchHandles={branchHandles}
             onChange={handleConfigChange}
           />
         )

@@ -2094,8 +2094,8 @@ describe('GET-M05 sem HEADER — header_media_format=null', () => {
   });
 });
 
-describe('GET-M06 HEADER IMAGE + BUTTONS URL — fail-closed', () => {
-  it('IMAGE + URL → supported=false (URL não suportado)', async () => {
+describe('GET-M06 HEADER IMAGE + BUTTONS URL', () => {
+  it('IMAGE + URL → supported=true', async () => {
     const tpl = {
       ...FAKE_TEMPLATE_SIMPLE,
       id: 'get-m06-img-btn',
@@ -2111,8 +2111,8 @@ describe('GET-M06 HEADER IMAGE + BUTTONS URL — fail-closed', () => {
     await handler(req, res);
 
     const result = res._body.templates[0];
-    expect(result.supported).toBe(false);
-    expect(result.unsupported_reason).toBeTruthy();
+    expect(result.supported).toBe(true);
+    expect(result.unsupported_reason).toBeNull();
   });
 });
 
@@ -2541,7 +2541,7 @@ describe('GET — MVP4C.3B dynamic URL', () => {
     expect(JSON.stringify(dto.buttons)).not.toContain('sub_type');
   });
 
-  it('4C3B-GET-02 | IMAGE + dynamic URL → supported=false', async () => {
+  it('4C3B-GET-02 | IMAGE + dynamic URL → supported=true', async () => {
     const raw = {
       ...FAKE_TEMPLATE_SIMPLE,
       id: 'tpl-4c3b-img-url',
@@ -2554,13 +2554,13 @@ describe('GET — MVP4C.3B dynamic URL', () => {
         },
       ],
     };
-    expect(analyzeTemplate(raw).supported).toBe(false);
+    expect(analyzeTemplate(raw).supported).toBe(true);
     mockListMessageTemplates.mockResolvedValue(makeListResult([raw]));
     const req = makeReq();
     const res = makeRes();
     await handler(req, res);
-    expect(res._body.templates[0].supported).toBe(false);
-    expect(res._body.templates[0].unsupported_reason).toBeTruthy();
+    expect(res._body.templates[0].supported).toBe(true);
+    expect(res._body.templates[0].unsupported_reason).toBeNull();
     expect(res._body.templates[0].header_media_format).toBe('IMAGE');
     expect(res._body.templates[0].buttons[0].url_kind).toBe('dynamic');
   });
@@ -2881,8 +2881,8 @@ describe('GET — MVP4C.6.B1 QR + URL estática', () => {
     };
     expect(analyzeTemplate(splitTpl).supported).toBe(false);
     expect(analyzeTemplate(dynTpl).supported).toBe(true);
-    expect(analyzeTemplate(phoneTpl).supported).toBe(false);
-    expect(analyzeTemplate(mediaTpl).supported).toBe(false);
+    expect(analyzeTemplate(phoneTpl).supported).toBe(true);
+    expect(analyzeTemplate(mediaTpl).supported).toBe(true);
 
     mockListMessageTemplates.mockResolvedValue(
       makeListResult([splitTpl, dynTpl, phoneTpl, mediaTpl]),
@@ -2893,8 +2893,8 @@ describe('GET — MVP4C.6.B1 QR + URL estática', () => {
 
     expect(res._body.templates.find(t => t.id === 'tpl-4c6b1-split').supported).toBe(false);
     expect(res._body.templates.find(t => t.id === 'tpl-4c6b1-dyn').supported).toBe(true);
-    expect(res._body.templates.find(t => t.id === 'tpl-4c6b1-phone').supported).toBe(false);
-    expect(res._body.templates.find(t => t.id === 'tpl-4c6b1-media').supported).toBe(false);
+    expect(res._body.templates.find(t => t.id === 'tpl-4c6b1-phone').supported).toBe(true);
+    expect(res._body.templates.find(t => t.id === 'tpl-4c6b1-media').supported).toBe(true);
   });
 
   it('QR-only e URL estática única permanecem supported=true', async () => {
@@ -3261,7 +3261,7 @@ describe('GET — MVP4C.6.D2 QR + PHONE_NUMBER', () => {
     };
     expect(analyzeTemplate(splitTpl).supported).toBe(false);
     expect(analyzeTemplate(twoPhoneTpl).supported).toBe(false);
-    expect(analyzeTemplate(tripleTpl).supported).toBe(false);
+    expect(analyzeTemplate(tripleTpl).supported).toBe(true);
 
     mockListMessageTemplates.mockResolvedValue(
       makeListResult([splitTpl, twoPhoneTpl, tripleTpl]),
@@ -3272,7 +3272,7 @@ describe('GET — MVP4C.6.D2 QR + PHONE_NUMBER', () => {
 
     expect(res._body.templates.find(t => t.id === 'tpl-4c6d2-split').supported).toBe(false);
     expect(res._body.templates.find(t => t.id === 'tpl-4c6d2-two-phone').supported).toBe(false);
-    expect(res._body.templates.find(t => t.id === 'tpl-4c6d2-triple').supported).toBe(false);
+    expect(res._body.templates.find(t => t.id === 'tpl-4c6d2-triple').supported).toBe(true);
     expect(JSON.stringify(res._body)).not.toContain('+5511999999999');
     expect(JSON.stringify(res._body)).not.toContain('+5511888888888');
   });
@@ -3418,10 +3418,10 @@ describe('GET — MVP4C.7.A2 URL estática + PHONE_NUMBER', () => {
         },
       ],
     };
-    expect(analyzeTemplate(twoUrlTpl).supported).toBe(false);
+    expect(analyzeTemplate(twoUrlTpl).supported).toBe(true);
     expect(analyzeTemplate(twoPhoneTpl).supported).toBe(false);
-    expect(analyzeTemplate(tripleTpl).supported).toBe(false);
-    expect(analyzeTemplate(mediaTpl).supported).toBe(false);
+    expect(analyzeTemplate(tripleTpl).supported).toBe(true);
+    expect(analyzeTemplate(mediaTpl).supported).toBe(true);
 
     mockListMessageTemplates.mockResolvedValue(
       makeListResult([twoUrlTpl, twoPhoneTpl, tripleTpl, mediaTpl]),
@@ -3430,10 +3430,10 @@ describe('GET — MVP4C.7.A2 URL estática + PHONE_NUMBER', () => {
     const res = makeRes();
     await handler(req, res);
 
-    expect(res._body.templates.find(t => t.id === 'tpl-4c7a2-two-url').supported).toBe(false);
+    expect(res._body.templates.find(t => t.id === 'tpl-4c7a2-two-url').supported).toBe(true);
     expect(res._body.templates.find(t => t.id === 'tpl-4c7a2-two-phone').supported).toBe(false);
-    expect(res._body.templates.find(t => t.id === 'tpl-4c7a2-triple').supported).toBe(false);
-    expect(res._body.templates.find(t => t.id === 'tpl-4c7a2-media').supported).toBe(false);
+    expect(res._body.templates.find(t => t.id === 'tpl-4c7a2-triple').supported).toBe(true);
+    expect(res._body.templates.find(t => t.id === 'tpl-4c7a2-media').supported).toBe(true);
     expect(JSON.stringify(res._body)).not.toContain('+5511999999999');
     expect(JSON.stringify(res._body)).not.toContain('+5511888888888');
   });
@@ -3565,9 +3565,9 @@ describe('GET — MVP4C.8.A2 URL dinâmica + PHONE_NUMBER', () => {
         },
       ],
     };
-    expect(analyzeTemplate(tripleTpl).supported).toBe(false);
+    expect(analyzeTemplate(tripleTpl).supported).toBe(true);
     expect(analyzeTemplate(midTpl).supported).toBe(false);
-    expect(analyzeTemplate(mediaTpl).supported).toBe(false);
+    expect(analyzeTemplate(mediaTpl).supported).toBe(true);
 
     mockListMessageTemplates.mockResolvedValue(
       makeListResult([tripleTpl, midTpl, mediaTpl]),
@@ -3576,9 +3576,9 @@ describe('GET — MVP4C.8.A2 URL dinâmica + PHONE_NUMBER', () => {
     const res = makeRes();
     await handler(req, res);
 
-    expect(res._body.templates.find(t => t.id === 'tpl-4c8a2-triple').supported).toBe(false);
+    expect(res._body.templates.find(t => t.id === 'tpl-4c8a2-triple').supported).toBe(true);
     expect(res._body.templates.find(t => t.id === 'tpl-4c8a2-mid').supported).toBe(false);
-    expect(res._body.templates.find(t => t.id === 'tpl-4c8a2-media').supported).toBe(false);
+    expect(res._body.templates.find(t => t.id === 'tpl-4c8a2-media').supported).toBe(true);
     expect(JSON.stringify(res._body)).not.toContain('+5511999999999');
   });
 

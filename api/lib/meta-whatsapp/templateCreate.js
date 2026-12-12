@@ -3,8 +3,12 @@
 //
 // Módulo puro: sem IO, Graph, auth, logs ou tokens.
 // Aceita somente campos escalares do formulário Lovoo — nunca components Graph
-// crus, waba_id, token, botões ou mídia.
+// crus, waba_id, token ou handles. O handle de exemplo só entra depois do
+// upload feito no servidor. Botões viram um único componente BUTTONS.
 // =============================================================================
+
+import { isSafeHttpUrl, isSafePhoneNumber, isUnsafeDynamicUrlSuffix } from './templateButtonsSnapshot.js';
+import { graphSampleHandleError } from './templateSampleHandle.js';
 
 export const TEMPLATE_CREATE_LIMITS = {
   nameMax:     512,
@@ -32,6 +36,17 @@ export const TEMPLATE_CREATE_LANGUAGES = [
 
 const LANGUAGE_CODES = new Set(TEMPLATE_CREATE_LANGUAGES.map((item) => item.code));
 const CATEGORIES = new Set(['UTILITY', 'MARKETING']);
+const MEDIA_HEADER_FORMATS = new Set(['IMAGE', 'VIDEO', 'DOCUMENT']);
+const SAMPLE_MIME = {
+  IMAGE: new Set(['image/jpeg', 'image/png']),
+  VIDEO: new Set(['video/mp4']),
+  DOCUMENT: new Set(['application/pdf']),
+};
+const SAMPLE_SIZE = {
+  IMAGE: 5 * 1024 * 1024,
+  VIDEO: 16 * 1024 * 1024,
+  DOCUMENT: 30 * 1024 * 1024,
+};
 const NAME_RE = /^[a-z][a-z0-9_]*$/;
 const POSITIONAL_RE = /^\d+$/;
 const NAMED_RE = /^[a-z][a-z0-9_]*$/;
@@ -119,12 +134,138 @@ function namedExample(params) {
   return params.map((item) => ({ param_name: item.key, example: item.value }));
 }
 
+function headerFormatOf(input, headerText) {
+  const raw = input.header_format == null ? '' : asTrimmedString(input.header_format).toUpperCase();
+  if (raw === '') return headerText.length > 0 ? 'TEXT' : 'NONE';
+  if (raw === 'NONE' || raw === 'TEXT' || MEDIA_HEADER_FORMATS.has(raw)) return raw;
+  return 'INVALID';
+}
+
+export function templateSampleFileError(mediaType, mimeType, size) {
+  const allowed = SAMPLE_MIME[mediaType];
+  if (!allowed || !allowed.has(mimeType)) return 'media_asset_type_unsupported';
+  if (typeof size === 'number' && size > SAMPLE_SIZE[mediaType]) return 'media_asset_too_large';
+  return null;
+}
+
+function sampleHandleError(handle) {
+  return graphSampleHandleError(handle) ? 'media_sample_required' : null;
+}
+
 /**
  * Valida o input do formulário e monta o body Graph de criação.
  *
  * @param {object} input
  * @returns {{ ok: true, payload: object, parameter_format: string } | { ok: false, error: string }}
  */
+const BUTTON_TYPES = new Set(['QUICK_REPLY', 'URL', 'PHONE_NUMBER', 'COPY_CODE']);
+
+function buttonLabel(value) {
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  if (!text || text.length > 25 || /[\r\n]/.test(text) || text.includes('{{')) return null;
+  return text;
+}
+
+function quickRepliesGrouped(types) {
+  const indexes = [];
+  types.forEach((type, index) => {
+    if (type === 'QUICK_REPLY') indexes.push(index);
+  });
+  if (indexes.length === 0) return true;
+  for (let i = 1; i < indexes.length; i += 1) {
+    if (indexes[i] !== indexes[i - 1] + 1) return false;
+  }
+  const first = indexes[0];
+  const last = indexes[indexes.length - 1];
+  return first === 0 || last === types.length - 1;
+}
+
+function buildButtonsComponent(raw, category, parameterFormat) {
+  if (raw == null) return { ok: true, component: null };
+  if (!Array.isArray(raw) || raw.length > 10) {
+    return { ok: false, error: 'invalid_template_buttons' };
+  }
+  if (raw.length === 0) return { ok: true, component: null };
+
+  let urls = 0;
+  let phones = 0;
+  let copies = 0;
+  const buttons = [];
+  const types = [];
+
+  for (const item of raw) {
+    if (item == null || typeof item !== 'object' || Array.isArray(item)) {
+      return { ok: false, error: 'invalid_template_buttons' };
+    }
+    const type = typeof item.type === 'string' ? item.type.trim().toUpperCase() : '';
+    if (!BUTTON_TYPES.has(type)) return { ok: false, error: 'invalid_template_buttons' };
+    types.push(type);
+
+    if (type === 'QUICK_REPLY') {
+      const text = buttonLabel(item.text);
+      if (!text) return { ok: false, error: 'invalid_template_buttons' };
+      buttons.push({ type: 'QUICK_REPLY', text });
+      continue;
+    }
+
+    if (type === 'URL') {
+      urls += 1;
+      if (urls > 2) return { ok: false, error: 'invalid_template_buttons' };
+      const text = buttonLabel(item.text);
+      const url = typeof item.url === 'string' ? item.url.trim() : '';
+      if (!text || !url || url.length > 2000) {
+        return { ok: false, error: 'invalid_template_buttons' };
+      }
+      const placeholders = url.match(/\{\{[^}]*\}\}/g) || [];
+      if (url.endsWith('{{1}}')) {
+        if (parameterFormat !== 'POSITIONAL' || placeholders.length !== 1) {
+          return { ok: false, error: 'invalid_template_buttons' };
+        }
+        const example = typeof item.example === 'string' ? item.example.trim() : '';
+        if (!example || example.length > 200 || isUnsafeDynamicUrlSuffix(example)) {
+          return { ok: false, error: 'invalid_template_buttons' };
+        }
+        const sample = `${url.slice(0, -'{{1}}'.length)}${example}`;
+        if (!isSafeHttpUrl(sample) || sample.length > 2000) {
+          return { ok: false, error: 'invalid_template_buttons' };
+        }
+        buttons.push({ type: 'URL', text, url, example: [sample] });
+        continue;
+      }
+      if (placeholders.length > 0 || !isSafeHttpUrl(url)) {
+        return { ok: false, error: 'invalid_template_buttons' };
+      }
+      buttons.push({ type: 'URL', text, url });
+      continue;
+    }
+
+    if (type === 'PHONE_NUMBER') {
+      phones += 1;
+      if (phones > 1) return { ok: false, error: 'invalid_template_buttons' };
+      const text = buttonLabel(item.text);
+      const phone = typeof item.phone_number === 'string' ? item.phone_number.trim() : '';
+      if (!text || !isSafePhoneNumber(phone)) {
+        return { ok: false, error: 'invalid_template_buttons' };
+      }
+      buttons.push({ type: 'PHONE_NUMBER', text, phone_number: phone });
+      continue;
+    }
+
+    copies += 1;
+    if (copies > 1) return { ok: false, error: 'invalid_template_buttons' };
+    if (category !== 'MARKETING') return { ok: false, error: 'copy_code_marketing_only' };
+    const example = typeof item.example === 'string' ? item.example.trim() : '';
+    if (!/^[A-Za-z0-9]{1,20}$/.test(example)) {
+      return { ok: false, error: 'invalid_template_buttons' };
+    }
+    buttons.push({ type: 'COPY_CODE', example });
+  }
+
+  if (!quickRepliesGrouped(types)) return { ok: false, error: 'invalid_template_buttons' };
+  return { ok: true, component: { type: 'BUTTONS', buttons } };
+}
+
 export function buildGraphCreatePayload(input) {
   if (input == null || typeof input !== 'object' || Array.isArray(input)) {
     return { ok: false, error: 'invalid_request' };
@@ -148,11 +289,16 @@ export function buildGraphCreatePayload(input) {
     return { ok: false, error: 'invalid_template_category' };
   }
 
-  if (input.buttons != null || input.components != null) {
+  if (input.components != null) {
     return { ok: false, error: 'buttons_not_supported' };
   }
-  if (input.header_format != null && asTrimmedString(input.header_format).toUpperCase() !== 'TEXT') {
-    return { ok: false, error: 'media_not_supported' };
+  if (
+    input.header_handle != null
+    || input.sample_url != null
+    || input.media_url != null
+    || input.file_url != null
+  ) {
+    return { ok: false, error: 'invalid_request' };
   }
 
   const headerRaw = typeof input.header_text === 'string' ? input.header_text : '';
@@ -160,6 +306,19 @@ export function buildGraphCreatePayload(input) {
   const footerRaw = typeof input.footer_text === 'string' ? input.footer_text : '';
   const headerText = headerRaw.trim().length > 0 ? headerRaw : '';
   const footerText = footerRaw.trim().length > 0 ? footerRaw : '';
+  const headerFormat = headerFormatOf(input, headerText);
+  if (headerFormat === 'INVALID') {
+    return { ok: false, error: 'media_not_supported' };
+  }
+  if (headerFormat === 'NONE' && headerText.length > 0) {
+    return { ok: false, error: 'invalid_template_header' };
+  }
+  if (MEDIA_HEADER_FORMATS.has(headerFormat) && headerText.length > 0) {
+    return { ok: false, error: 'invalid_template_header' };
+  }
+  if (!MEDIA_HEADER_FORMATS.has(headerFormat) && input.header_sample_handle != null) {
+    return { ok: false, error: 'invalid_request' };
+  }
 
   if (headerText.length > TEMPLATE_CREATE_LIMITS.headerMax) {
     return { ok: false, error: 'invalid_template_header' };
@@ -174,7 +333,7 @@ export function buildGraphCreatePayload(input) {
     return { ok: false, error: 'invalid_template_footer' };
   }
 
-  const headerKeys = collectPlaceholders(headerText);
+  const headerKeys = headerFormat === 'TEXT' ? collectPlaceholders(headerText) : [];
   const bodyKeys = collectPlaceholders(bodyText);
   if (headerKeys.length > TEMPLATE_CREATE_LIMITS.headerVars) {
     return { ok: false, error: 'invalid_template_header' };
@@ -194,6 +353,8 @@ export function buildGraphCreatePayload(input) {
     return { ok: false, error: 'invalid_template_variables' };
   }
   const parameterFormat = formats[0] ?? 'POSITIONAL';
+  const buttonsBuilt = buildButtonsComponent(input.buttons, category, parameterFormat);
+  if (!buttonsBuilt.ok) return buttonsBuilt;
 
   const rawExamples = input.examples;
   if (rawExamples != null && (typeof rawExamples !== 'object' || Array.isArray(rawExamples))) {
@@ -211,7 +372,24 @@ export function buildGraphCreatePayload(input) {
   if (!bodyExamples.ok) return bodyExamples;
 
   const components = [];
-  if (headerText.length > 0) {
+  if (MEDIA_HEADER_FORMATS.has(headerFormat)) {
+    if (input.deferSampleHandle === true) {
+      return {
+        ok: true,
+        deferSample: true,
+        header_format: headerFormat,
+        parameter_format: parameterFormat,
+        payload: null,
+      };
+    }
+    const handleError = sampleHandleError(input.header_sample_handle);
+    if (handleError) return { ok: false, error: handleError };
+    components.push({
+      type: 'HEADER',
+      format: headerFormat,
+      example: { header_handle: [input.header_sample_handle] },
+    });
+  } else if (headerFormat === 'TEXT' && headerText.length > 0) {
     const header = { type: 'HEADER', format: 'TEXT', text: headerText };
     if (headerClass.keys.length > 0) {
       header.example = parameterFormat === 'NAMED'
@@ -232,9 +410,12 @@ export function buildGraphCreatePayload(input) {
   if (footerText.length > 0) {
     components.push({ type: 'FOOTER', text: footerText });
   }
+  if (buttonsBuilt.component) components.push(buttonsBuilt.component);
 
   return {
     ok: true,
+    deferSample: false,
+    header_format: headerFormat,
     parameter_format: parameterFormat,
     payload: {
       name,

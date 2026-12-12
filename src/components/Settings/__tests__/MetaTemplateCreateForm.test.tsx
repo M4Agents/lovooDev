@@ -3,9 +3,19 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
 import { MetaTemplateCreateForm } from '../MetaTemplateCreateForm'
 import { metaWhatsAppApi } from '../../../services/metaWhatsAppApi'
+import { mediaLibraryApi } from '../../../services/mediaLibraryApi'
+import { uploadLibraryMedia } from '../../../services/libraryMediaUpload'
 
 vi.mock('../../../services/metaWhatsAppApi', () => ({
-  metaWhatsAppApi: { createTemplate: vi.fn() },
+  metaWhatsAppApi: { createTemplate: vi.fn(), getMediaPicker: vi.fn() },
+}))
+
+vi.mock('../../../services/mediaLibraryApi', () => ({
+  mediaLibraryApi: { getCompanyFolders: vi.fn() },
+}))
+
+vi.mock('../../../services/libraryMediaUpload', () => ({
+  uploadLibraryMedia: vi.fn(),
 }))
 
 const mockCreate = metaWhatsAppApi.createTemplate as ReturnType<typeof vi.fn>
@@ -228,5 +238,89 @@ describe('MetaTemplateCreateForm', () => {
       />,
     )
     expect((screen.getByRole('button', { name: 'Enviar para aprovação da Meta' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('MTC-11: imagem exige arquivo, mostra prévia e envia só o id da biblioteca', async () => {
+    const assetId = '11111111-1111-1111-1111-111111111111'
+    vi.mocked(mediaLibraryApi.getCompanyFolders).mockResolvedValue([
+      { id: '22222222-2222-2222-2222-222222222222', company_id: 'company-1', name: 'Templates', path: '/templates', icon: '', created_at: '' },
+    ])
+    vi.mocked(uploadLibraryMedia).mockResolvedValue({
+      ok: true,
+      data: {
+        id: assetId,
+        company_id: 'company-1',
+        folder_id: '22222222-2222-2222-2222-222222222222',
+        operation_id: 'op',
+        s3_key: 'key',
+        file_type: 'image',
+        mime_type: 'image/png',
+        file_size: 4,
+        original_filename: 'foto.png',
+        preview_url: 'https://cdn.example.test/foto.png',
+      },
+    })
+    vi.stubGlobal('URL', { createObjectURL: () => 'blob:foto', revokeObjectURL: () => {} })
+    render(
+      <MetaTemplateCreateForm companyId="company-1" instanceId="inst-1" onCancel={vi.fn()} onCreated={vi.fn()} />,
+    )
+    fireEvent.change(screen.getByLabelText('Tipo de cabeçalho'), { target: { value: 'image' } })
+    fillRequired()
+    fireEvent.change(await screen.findByLabelText('Mensagem · {{1}}'), { target: { value: 'João' } })
+    fireEvent.change(screen.getByLabelText('Mensagem · {{2}}'), { target: { value: 'ORD-1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar para aprovação da Meta' }))
+    expect(await screen.findByText(/Selecione o arquivo de exemplo/)).toBeTruthy()
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    const file = new File([Uint8Array.from([1, 2, 3, 4])], 'foto.png', { type: 'image/png' })
+    fireEvent.change(input, { target: { files: [file] } })
+    expect(await screen.findByText('Arquivo selecionado: foto.png')).toBeTruthy()
+    expect(document.querySelector('img')?.getAttribute('src')).toBe('blob:foto')
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar para aprovação da Meta' }))
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1))
+    expect(mockCreate.mock.calls[0][0]).toMatchObject({
+      header_format: 'IMAGE',
+      header_text: '',
+      header_media_asset_id: assetId,
+    })
+    expect(mockCreate.mock.calls[0][0].header_handle).toBeUndefined()
+  })
+
+  it('MTC-12: trocar o tipo limpa o arquivo e a biblioteca só oferece a empresa', async () => {
+    vi.mocked(metaWhatsAppApi.getMediaPicker).mockResolvedValue({
+      items: [
+        {
+          picker_id: 'cml:33333333-3333-3333-3333-333333333333',
+          source: 'company_media_library',
+          filename: 'video.mp4',
+          media_type: 'VIDEO',
+          mime_type: 'video/mp4',
+          file_size: 10,
+          preview_url: null,
+        },
+        {
+          picker_id: 'lmu:44444444-4444-4444-4444-444444444444',
+          source: 'lead_media_unified',
+          filename: 'outro.mp4',
+          media_type: 'VIDEO',
+          mime_type: 'video/mp4',
+          file_size: 10,
+          preview_url: null,
+        },
+      ],
+      truncated: false,
+    })
+    render(
+      <MetaTemplateCreateForm companyId="company-1" instanceId="inst-1" onCancel={vi.fn()} onCreated={vi.fn()} />,
+    )
+    fireEvent.change(screen.getByLabelText('Tipo de cabeçalho'), { target: { value: 'video' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Biblioteca' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'video.mp4' }))
+    expect(screen.getByText('Arquivo selecionado: video.mp4')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'outro.mp4' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Remover' }))
+    expect(screen.queryByText(/Arquivo selecionado/)).toBeNull()
+    fireEvent.change(screen.getByLabelText('Tipo de cabeçalho'), { target: { value: 'text' } })
+    expect(screen.getByLabelText('Cabeçalho (opcional)')).toBeTruthy()
+    expect(screen.queryByText(/Arquivo selecionado/)).toBeNull()
   })
 })

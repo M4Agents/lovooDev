@@ -392,14 +392,10 @@ export function MessageTemplatesPanel({ companyId }: MessageTemplatesPanelProps)
   return (
     <div className="space-y-6">
 
-      {/* ── Canal — aviso API Oficial ──────────────────────────────────────── */}
-      <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 flex items-start gap-3">
-        <div className="flex-1 text-sm text-amber-800">
-          <span className="font-medium">WhatsApp Life</span> está disponível.{' '}
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-amber-100 text-amber-700 rounded-full border border-amber-200 ml-1">
-            API Oficial — Em breve
-          </span>
-        </div>
+      <div className="rounded-lg bg-green-50 border border-green-200 p-3">
+        <p className="text-sm text-green-800">
+          <span className="font-medium">WhatsApp Life</span> está disponível.
+        </p>
       </div>
 
       {/* ── CTA: sem categorias ───────────────────────────────────────────── */}
@@ -545,7 +541,6 @@ export function MessageTemplatesPanel({ companyId }: MessageTemplatesPanelProps)
               </div>
               <div className="flex items-center gap-1.5 px-3 py-2 text-sm border border-slate-200 bg-slate-50 text-slate-400 rounded-lg flex-1 cursor-not-allowed">
                 API Oficial
-                <span className="ml-auto text-xs bg-amber-100 text-amber-600 px-1.5 py-0.5 rounded-full">Em breve</span>
               </div>
             </div>
 

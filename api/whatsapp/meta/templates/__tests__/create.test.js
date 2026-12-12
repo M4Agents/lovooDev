@@ -22,6 +22,30 @@ vi.mock('../../../../lib/meta-whatsapp/graphClient.js', () => ({
   createMessageTemplate: (...args) => mockCreateMessageTemplate(...args),
 }));
 
+const mockValidateMediaAsset = vi.fn();
+vi.mock('../../../../lib/meta-whatsapp/mediaAsset.js', () => ({
+  validateMediaAsset: (...args) => mockValidateMediaAsset(...args),
+}));
+
+const mockImportLeadMedia = vi.fn();
+vi.mock('../../../../lib/meta-whatsapp/importLeadMedia.js', () => ({
+  importLeadMediaToLibrary: (...args) => mockImportLeadMedia(...args),
+}));
+
+const mockUploadTemplateSample = vi.fn();
+vi.mock('../../../../lib/meta-whatsapp/templateSampleUpload.js', () => ({
+  uploadTemplateSample: (...args) => mockUploadTemplateSample(...args),
+}));
+
+vi.mock('../../../../lib/meta-whatsapp/config.js', () => ({
+  getMetaServerConfig: () => ({
+    appId: '1234567890',
+    appSecret: 'server-secret',
+    configId: 'cfg',
+    graphVersion: 'v26.0',
+  }),
+}));
+
 import handler from '../create.js';
 
 const FAKE_COMPANY_ID = 'aaaa0000-0000-0000-0000-000000000001';
@@ -43,7 +67,18 @@ function makeAuthOk(overrides = {}) {
   };
 }
 
-function setupDbMocks(instanceData = { id: FAKE_INSTANCE_ID, waba_id: FAKE_WABA_ID, status: 'connected' }, credData = { access_token_enc: FAKE_TOKEN_ENC }) {
+function leadChain(row, error = null) {
+  const maybeSingle = vi.fn().mockResolvedValue({ data: row, error });
+  const eqCompany = vi.fn().mockReturnValue({ maybeSingle });
+  const eqId = vi.fn().mockReturnValue({ eq: eqCompany });
+  return { select: vi.fn().mockReturnValue({ eq: eqId }) };
+}
+
+function setupDbMocks(
+  instanceData = { id: FAKE_INSTANCE_ID, waba_id: FAKE_WABA_ID, status: 'connected' },
+  credData = { access_token_enc: FAKE_TOKEN_ENC },
+  libraryRow = null,
+) {
   const maybeSingleInst = vi.fn().mockResolvedValue({ data: instanceData, error: null });
   const isInst = vi.fn().mockReturnValue({ maybeSingle: maybeSingleInst });
   const eqInst2 = vi.fn().mockReturnValue({ is: isInst });
@@ -52,10 +87,12 @@ function setupDbMocks(instanceData = { id: FAKE_INSTANCE_ID, waba_id: FAKE_WABA_
   const maybeSingleCred = vi.fn().mockResolvedValue({ data: credData, error: null });
   const eqCred = vi.fn().mockReturnValue({ maybeSingle: maybeSingleCred });
   const selectCred = vi.fn().mockReturnValue({ eq: eqCred });
+  const lead = leadChain(libraryRow);
 
   mockSvc.from.mockImplementation((table) => {
     if (table === 'meta_whatsapp_instances') return { select: selectInst };
     if (table === 'meta_whatsapp_credentials') return { select: selectCred };
+    if (table === 'lead_media_unified') return lead;
     return { select: vi.fn().mockReturnValue({ eq: vi.fn() }) };
   });
 
@@ -184,14 +221,27 @@ describe('POST /api/whatsapp/meta/templates/create', () => {
     expect(mockCreateMessageTemplate).not.toHaveBeenCalled();
   });
 
-  it('TPLB-07: botões e mídia rejeitados', async () => {
+  it('TPLB-07: components crus, botões inválidos e mídia sem arquivo são recusados', async () => {
     const buttonsRes = makeRes();
-    await handler(makeReq({ body: { buttons: [{ type: 'QUICK_REPLY', text: 'Ok' }] } }), buttonsRes);
+    await handler(makeReq({ body: { components: [{ type: 'BODY', text: 'x' }] } }), buttonsRes);
     expect(buttonsRes._body.error).toBe('buttons_not_supported');
+    const invalidButtons = makeRes();
+    await handler(makeReq({ body: { buttons: [{ type: 'FLOW', text: 'Abrir' }] } }), invalidButtons);
+    expect(invalidButtons._body.error).toBe('invalid_template_buttons');
+    const utilityCode = makeRes();
+    await handler(makeReq({ body: { buttons: [{ type: 'COPY_CODE', example: 'PROMO10' }] } }), utilityCode);
+    expect(utilityCode._body.error).toBe('copy_code_marketing_only');
     const mediaRes = makeRes();
     await handler(makeReq({ body: { header_format: 'IMAGE' } }), mediaRes);
-    expect(mediaRes._body.error).toBe('media_not_supported');
+    expect(mediaRes._body.error).toBe('media_sample_required');
+    const handleRes = makeRes();
+    await handler(makeReq({ body: { header_format: 'IMAGE', header_handle: '4::cliente' } }), handleRes);
+    expect(handleRes._body.error).toBe('invalid_request');
+    const urlRes = makeRes();
+    await handler(makeReq({ body: { header_format: 'IMAGE', header_media_asset_id: 'https://evil.test/a.jpg' } }), urlRes);
+    expect(urlRes._body.error).toBe('invalid_request');
     expect(mockCreateMessageTemplate).not.toHaveBeenCalled();
+    expect(mockUploadTemplateSample).not.toHaveBeenCalled();
   });
 
   it('TPLB-08: variáveis e exemplos inválidos', async () => {
@@ -233,6 +283,236 @@ describe('POST /api/whatsapp/meta/templates/create', () => {
     expect(res._status).toBe(400);
     expect(res._body.error).toBe('invalid_template_name');
     expect(mockCreateMessageTemplate).not.toHaveBeenCalled();
+  });
+
+  it('TPLB-13: imagem da própria empresa gera header_handle e a resposta não o devolve', async () => {
+    const assetId = 'eeee0000-0000-0000-0000-000000000005';
+    mockValidateMediaAsset.mockResolvedValue({
+      assetId,
+      blob: new Blob([Uint8Array.from([1, 2, 3])]),
+      mimeType: 'image/jpeg',
+      size: 3,
+      mediaType: 'IMAGE',
+    });
+    mockUploadTemplateSample.mockResolvedValue({ handle: '4::sample-handle' });
+    const res = makeRes();
+    await handler(makeReq({
+      body: {
+        header_format: 'IMAGE',
+        header_text: '',
+        header_media_asset_id: `cml:${assetId}`,
+      },
+    }), res);
+    expect(res._status).toBe(200);
+    expect(mockValidateMediaAsset).toHaveBeenCalledWith(expect.objectContaining({
+      companyId: FAKE_COMPANY_ID,
+      assetId,
+      expectedMediaType: 'IMAGE',
+    }));
+    const payload = mockCreateMessageTemplate.mock.calls[0][2];
+    expect(payload.components[0]).toEqual({
+      type: 'HEADER',
+      format: 'IMAGE',
+      example: { header_handle: ['4::sample-handle'] },
+    });
+    const serialized = JSON.stringify(res._body);
+    expect(serialized).not.toContain('4::sample-handle');
+    expect(serialized).not.toContain(FAKE_TOKEN_PLAIN);
+    expect(serialized).not.toContain('server-secret');
+    expect(mockCreateMessageTemplate).toHaveBeenCalledTimes(1);
+    expect(mockUploadTemplateSample).toHaveBeenCalledTimes(1);
+  });
+
+  it('TPLB-14: arquivo de outra empresa, MIME incompatível e falha de sessão não criam o modelo', async () => {
+    const assetId = 'eeee0000-0000-0000-0000-000000000005';
+    mockValidateMediaAsset.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'media_asset_not_found' }));
+    const missing = makeRes();
+    await handler(makeReq({ body: { header_format: 'IMAGE', header_media_asset_id: assetId } }), missing);
+    expect(missing._status).toBe(404);
+    expect(missing._body.error).toBe('media_asset_not_found');
+
+    mockValidateMediaAsset.mockResolvedValueOnce({
+      blob: new Blob([Uint8Array.from([1])]),
+      mimeType: 'video/3gpp',
+      size: 1,
+      mediaType: 'VIDEO',
+    });
+    const mime = makeRes();
+    await handler(makeReq({ body: { header_format: 'VIDEO', header_media_asset_id: assetId } }), mime);
+    expect(mime._body.error).toBe('media_asset_type_unsupported');
+
+    mockValidateMediaAsset.mockResolvedValueOnce({
+      blob: new Blob([Uint8Array.from([1])]),
+      mimeType: 'video/mp4',
+      size: 1,
+      mediaType: 'VIDEO',
+    });
+    mockUploadTemplateSample.mockRejectedValueOnce(Object.assign(new Error('session'), { code: 'sample_upload_session_failed' }));
+    const session = makeRes();
+    await handler(makeReq({ body: { header_format: 'VIDEO', header_media_asset_id: assetId } }), session);
+    expect(session._status).toBe(502);
+    expect(session._body.error).toBe('sample_upload_session_failed');
+    expect(mockCreateMessageTemplate).not.toHaveBeenCalled();
+  });
+
+  it('TPLB-15: vídeo e documento seguem o mesmo contrato e a falha de envio não cria o modelo', async () => {
+    const assetId = 'eeee0000-0000-0000-0000-000000000005';
+    for (const [format, mime] of [['VIDEO', 'video/mp4'], ['DOCUMENT', 'application/pdf']]) {
+      mockValidateMediaAsset.mockResolvedValueOnce({
+        blob: new Blob([Uint8Array.from([1, 2])]),
+        mimeType: mime,
+        size: 2,
+        mediaType: format,
+      });
+      mockUploadTemplateSample.mockResolvedValueOnce({ handle: `4::${format}` });
+      const res = makeRes();
+      await handler(makeReq({
+        body: { header_format: format, header_media_asset_id: assetId },
+      }), res);
+      expect(res._status).toBe(200);
+      expect(JSON.stringify(res._body)).not.toContain(`4::${format}`);
+      expect(mockCreateMessageTemplate.mock.calls.at(-1)[2].components[0].format).toBe(format);
+    }
+    mockValidateMediaAsset.mockResolvedValueOnce({
+      blob: new Blob([Uint8Array.from([1])]),
+      mimeType: 'image/png',
+      size: 1,
+      mediaType: 'IMAGE',
+    });
+    mockUploadTemplateSample.mockRejectedValueOnce(Object.assign(new Error('up'), { code: 'sample_upload_failed' }));
+    const failed = makeRes();
+    await handler(makeReq({ body: { header_format: 'IMAGE', header_media_asset_id: assetId } }), failed);
+    expect(failed._status).toBe(502);
+    expect(failed._body.error).toBe('sample_upload_failed');
+    mockUploadTemplateSample.mockRejectedValueOnce(Object.assign(new Error('slow'), { code: 'sample_upload_timeout' }));
+    mockValidateMediaAsset.mockResolvedValueOnce({
+      blob: new Blob([Uint8Array.from([1])]),
+      mimeType: 'image/png',
+      size: 1,
+      mediaType: 'IMAGE',
+    });
+    const slow = makeRes();
+    await handler(makeReq({ body: { header_format: 'IMAGE', header_media_asset_id: assetId } }), slow);
+    expect(slow._status).toBe(503);
+    expect(slow._body.error).toBe('sample_upload_timeout');
+  });
+
+  it('TPLB-16: upload local da biblioteca é registrado antes de criar o modelo', async () => {
+    const uploadId = 'eeee0000-0000-0000-0000-000000000005';
+    const libraryId = 'ffff0000-0000-0000-0000-000000000006';
+    const operationId = 'aaaa1111-0000-0000-0000-000000000007';
+    setupDbMocks(
+      { id: FAKE_INSTANCE_ID, waba_id: FAKE_WABA_ID, status: 'connected' },
+      { access_token_enc: FAKE_TOKEN_ENC },
+      {
+        id: uploadId,
+        s3_key: `clientes/${FAKE_COMPANY_ID}/library/2026/12/12/${operationId}/foto.png`,
+      },
+    );
+    mockValidateMediaAsset
+      .mockRejectedValueOnce(Object.assign(new Error('ausente'), { code: 'media_asset_not_found' }))
+      .mockResolvedValueOnce({
+        blob: new Blob([Uint8Array.from([1])]),
+        mimeType: 'image/png',
+        size: 1,
+        mediaType: 'IMAGE',
+      });
+    mockImportLeadMedia.mockResolvedValueOnce({ ok: true, id: libraryId });
+    mockUploadTemplateSample.mockResolvedValueOnce({ handle: '4::local-sample' });
+    const res = makeRes();
+    await handler(makeReq({
+      body: { header_format: 'IMAGE', header_text: '', header_media_asset_id: uploadId },
+    }), res);
+    expect(res._status).toBe(200);
+    expect(mockImportLeadMedia).toHaveBeenCalledWith({
+      svc: mockSvc,
+      companyId: FAKE_COMPANY_ID,
+      sourceId: uploadId,
+      createdBy: FAKE_USER_ID,
+    });
+    expect(mockValidateMediaAsset).toHaveBeenLastCalledWith(expect.objectContaining({
+      assetId: libraryId,
+      companyId: FAKE_COMPANY_ID,
+    }));
+    expect(JSON.stringify(res._body)).not.toContain('4::local-sample');
+  });
+
+  it('TPLB-17: mídia recebida na conversa não vira exemplo do modelo', async () => {
+    const inboundId = 'eeee0000-0000-0000-0000-000000000005';
+    setupDbMocks(
+      { id: FAKE_INSTANCE_ID, waba_id: FAKE_WABA_ID, status: 'connected' },
+      { access_token_enc: FAKE_TOKEN_ENC },
+      {
+        id: inboundId,
+        s3_key: `clientes/${FAKE_COMPANY_ID}/whatsapp/foto.png`,
+      },
+    );
+    mockValidateMediaAsset.mockRejectedValueOnce(Object.assign(new Error('ausente'), { code: 'media_asset_not_found' }));
+    const res = makeRes();
+    await handler(makeReq({
+      body: { header_format: 'IMAGE', header_media_asset_id: inboundId },
+    }), res);
+    expect(res._status).toBe(404);
+    expect(res._body.error).toBe('media_asset_not_found');
+    expect(mockImportLeadMedia).not.toHaveBeenCalled();
+    expect(mockCreateMessageTemplate).not.toHaveBeenCalled();
+  });
+
+  it('TPLB-18: falha do exemplo devolve só o id de correlação', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const assetId = 'eeee0000-0000-0000-0000-000000000005';
+    mockValidateMediaAsset.mockResolvedValueOnce({
+      blob: new Blob([Uint8Array.from([1])]),
+      mimeType: 'image/png',
+      size: 1,
+      mediaType: 'IMAGE',
+    });
+    mockUploadTemplateSample.mockResolvedValueOnce({ handle: '4::ok-handle' });
+    const created = makeRes();
+    await handler(makeReq({ body: { header_format: 'IMAGE', header_media_asset_id: assetId } }), created);
+    expect(created._status).toBe(200);
+    expect(created._body.diagnostic_id).toBeUndefined();
+    expect(JSON.stringify(created._body)).not.toContain('4::ok-handle');
+
+    mockValidateMediaAsset.mockResolvedValueOnce({
+      blob: new Blob([Uint8Array.from([1])]),
+      mimeType: 'image/png',
+      size: 1,
+      mediaType: 'IMAGE',
+    });
+    mockUploadTemplateSample.mockRejectedValueOnce(Object.assign(new Error(FAKE_TOKEN_PLAIN), {
+      code: 'sample_upload_failed',
+      publicMessage: 'A Meta recusou o arquivo de exemplo.',
+    }));
+    const failed = makeRes();
+    await handler(makeReq({ body: { header_format: 'IMAGE', header_media_asset_id: assetId } }), failed);
+    expect(failed._status).toBe(502);
+    expect(failed._body.error).toBe('provider_error');
+    expect(failed._body.message).toBe('A Meta recusou o arquivo de exemplo.');
+    expect(failed._body.diagnostic_id).toMatch(/^mtd_[a-f0-9]{24}$/);
+    expect(Object.keys(failed._body).sort()).toEqual(['diagnostic_id', 'error', 'message']);
+
+    mockValidateMediaAsset.mockResolvedValueOnce({
+      blob: new Blob([Uint8Array.from([1])]),
+      mimeType: 'image/png',
+      size: 1,
+      mediaType: 'IMAGE',
+    });
+    mockUploadTemplateSample.mockRejectedValueOnce(Object.assign(new Error('up'), {
+      code: 'sample_upload_failed',
+      publicMessage: `recusado ${FAKE_TOKEN_PLAIN}`,
+    }));
+    const leaked = makeRes();
+    await handler(makeReq({ body: { header_format: 'IMAGE', header_media_asset_id: assetId } }), leaked);
+    expect(leaked._status).toBe(502);
+    expect(leaked._body.error).toBe('sample_upload_failed');
+    expect(leaked._body.message).toBeUndefined();
+    expect(JSON.stringify(leaked._body)).not.toContain(FAKE_TOKEN_PLAIN);
+    const logs = info.mock.calls.map((call) => call.join(' ')).join('\n');
+    expect(logs).not.toContain(FAKE_TOKEN_PLAIN);
+    expect(logs).not.toContain('server-secret');
+    expect(logs).not.toContain('4::ok-handle');
+    info.mockRestore();
   });
 
   it('TPLB-12: timeout Graph não reenvia', async () => {

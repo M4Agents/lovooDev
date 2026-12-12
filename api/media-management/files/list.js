@@ -3,8 +3,8 @@
 // =====================================================
 // API para listar arquivos de uma pasta
 
-import { conversationPreviewUrl } from '../../lib/meta-whatsapp/metaChatMediaStore.js'
 import { assertMediaLibraryAccess } from '../lib/mediaAccess.js'
+import { conversationPreviewUrl } from '../../lib/meta-whatsapp/metaChatMediaStore.js'
 
 export default async function handler(req, res) {
   // Apenas GET permitido

@@ -73,11 +73,27 @@ function initParamValues(tmpl: MetaWhatsAppTemplate): MetaTemplateParameterValue
     else if (parameter.component === 'BODY') body[parameter.key] = ''
   }
   const base: MetaTemplateParameterValues = Object.keys(header).length > 0 ? { header, body } : { body }
-  const urlButton = findSendableDynamicUrlButton(tmpl.buttons)
-  if (urlButton) {
-    return { ...base, url: { [String(urlButton.index)]: '' } }
+  const urlButtons = listDynamicUrlButtons(tmpl.buttons)
+  const copyButtons = listCopyCodeButtons(tmpl.buttons)
+  return {
+    ...base,
+    ...(urlButtons.length > 0
+      ? { url: Object.fromEntries(urlButtons.map((button) => [String(button.index), ''])) }
+      : {}),
+    ...(copyButtons.length > 0
+      ? { coupon: Object.fromEntries(copyButtons.map((button) => [String(button.index), ''])) }
+      : {}),
   }
-  return base
+}
+
+function listDynamicUrlButtons(buttons: MetaTemplateButton[] | undefined): MetaTemplateButton[] {
+  if (!Array.isArray(buttons)) return []
+  return buttons.filter(isPickerPositionalDynamicUrl)
+}
+
+function listCopyCodeButtons(buttons: MetaTemplateButton[] | undefined): MetaTemplateButton[] {
+  if (!Array.isArray(buttons)) return []
+  return buttons.filter((button) => button.type === 'COPY_CODE' && Number.isInteger(button.index))
 }
 
 /**
@@ -254,10 +270,13 @@ function paramsComplete(tmpl: MetaWhatsAppTemplate, vals: MetaTemplateParameterV
     const v = p.component === 'HEADER' ? (vals.header?.[p.key] ?? '') : (vals.body[p.key] ?? '')
     if (!v.trim()) return false
   }
-  const urlButton = findSendableDynamicUrlButton(tmpl.buttons)
-  if (urlButton) {
+  for (const urlButton of listDynamicUrlButtons(tmpl.buttons)) {
     const suffix = vals.url?.[String(urlButton.index)] ?? ''
     if (typeof suffix !== 'string' || !suffix.trim()) return false
+  }
+  for (const copyButton of listCopyCodeButtons(tmpl.buttons)) {
+    const code = vals.coupon?.[String(copyButton.index)] ?? ''
+    if (!/^[A-Za-z0-9]{1,20}$/.test(code.trim())) return false
   }
   return true
 }
@@ -373,7 +392,11 @@ export function MetaTemplatePicker({
   }, [])
 
   const handleUrlSuffixChange = useCallback((indexKey: string, value: string) => {
-    setParamValues(prev => ({ ...prev, url: { [indexKey]: value } }))
+    setParamValues(prev => ({ ...prev, url: { ...(prev.url ?? {}), [indexKey]: value } }))
+  }, [])
+
+  const handleCouponChange = useCallback((indexKey: string, value: string) => {
+    setParamValues(prev => ({ ...prev, coupon: { ...(prev.coupon ?? {}), [indexKey]: value } }))
   }, [])
 
   // MVP4B: template tem HEADER media se header_media_format for IMAGE/VIDEO/DOCUMENT.
@@ -399,16 +422,17 @@ export function MetaTemplatePicker({
     body: Object.fromEntries(Object.entries(paramValues.body).map(([key, value]) => [key, previewParameterValue(value, automationVariables)])),
     ...(paramValues.header ? { header: Object.fromEntries(Object.entries(paramValues.header).map(([key, value]) => [key, previewParameterValue(value, automationVariables)])) } : {}),
     ...(paramValues.url ? { url: Object.fromEntries(Object.entries(paramValues.url).map(([key, value]) => [key, previewParameterValue(value, automationVariables)])) } : {}),
+    ...(paramValues.coupon ? { coupon: Object.fromEntries(Object.entries(paramValues.coupon).map(([key, value]) => [key, previewParameterValue(value, automationVariables)])) } : {}),
   } : paramValues
   const preview      = selected ? buildPreview(selected.components, selected.parameters, previewValues) : null
-  const previewUsesVariable = bindVariables && [paramValues.body, paramValues.header, paramValues.url]
+  const previewUsesVariable = bindVariables && [paramValues.body, paramValues.header, paramValues.url, paramValues.coupon]
     .some((group) => Object.values(group || {}).some((value) => previewParameterValue(value, automationVariables) !== value))
   const qrChips      = selected ? previewQuickReplies(selected.buttons) : []
-  const urlButton    = selected ? findSendableDynamicUrlButton(selected.buttons) : null
-  const urlPrefix    = urlButton ? visualUrlPrefix(urlButton.url) : null
+  const urlButtons   = selected ? listDynamicUrlButtons(selected.buttons) : []
+  const copyButtons  = selected ? listCopyCodeButtons(selected.buttons) : []
   const headerParams = selected?.parameters.filter(p => p.component === 'HEADER') ?? []
   const bodyParams   = selected?.parameters.filter(p => p.component === 'BODY')   ?? []
-  const showPreview  = !!(preview && (preview.header || preview.body || preview.footer || qrChips.length > 0 || urlButton))
+  const showPreview  = !!(preview && (preview.header || preview.body || preview.footer || qrChips.length > 0 || urlButtons.length > 0 || copyButtons.length > 0))
 
   return (
     <div
@@ -549,8 +573,11 @@ export function MetaTemplatePicker({
                   {preview.header && <p className="text-xs font-semibold text-slate-700 mb-1" data-testid="preview-header">{preview.header}</p>}
                   {preview.body   && <p className="text-sm text-slate-700 leading-relaxed break-words whitespace-pre-wrap" data-testid="preview-body">{preview.body}</p>}
                   {preview.footer && <p className="text-xs text-slate-400 mt-1 italic" data-testid="preview-footer">{preview.footer}</p>}
-                  {urlButton && (
+                  {urlButtons.map((urlButton) => {
+                    const urlPrefix = visualUrlPrefix(urlButton.url)
+                    return (
                     <div
+                      key={`url-${urlButton.index}`}
                       data-testid="preview-url-button"
                       className={`space-y-1.5${preview.header || preview.body || preview.footer ? ' mt-2' : ''}`}
                     >
@@ -591,7 +618,21 @@ export function MetaTemplatePicker({
                         )}
                       </div>
                     </div>
-                  )}
+                    )
+                  })}
+                  {copyButtons.map((copyButton) => (
+                    <label key={`copy-${copyButton.index}`} className="mt-2 block space-y-1">
+                      <span className="text-xs text-slate-500">Código promocional</span>
+                      <input
+                        type="text"
+                        aria-label={`Código do botão ${copyButton.index}`}
+                        maxLength={20}
+                        value={paramValues.coupon?.[String(copyButton.index)] ?? ''}
+                        onChange={(event) => handleCouponChange(String(copyButton.index), event.target.value)}
+                        className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs"
+                      />
+                    </label>
+                  ))}
                   {qrChips.length > 0 && (
                     <div
                       data-testid="preview-buttons"

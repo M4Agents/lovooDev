@@ -70,6 +70,7 @@ vi.mock('../../../lib/automation/metaAwaitingResume.js', () => ({
 }));
 
 import handler from '../webhook.js';
+import { resumeMetaAwaitingInput } from '../../../lib/automation/metaAwaitingResume.js';
 
 // =============================================================================
 // Fixtures — todos fictícios, nunca reais
@@ -2822,6 +2823,27 @@ describe('POST — inbound BUTTON / QUICK_REPLY (MVP4C.12)', () => {
       expectedTextRpcArgs(),
     );
     expect(mockSvc.from.mock.calls[0][0]).toBe('meta_whatsapp_instances');
+  });
+
+  it('BTN-01b: payload e context.id vão para a retomada; retry pede novo envio da Meta', async () => {
+    const message = {
+      ...makeButtonMessage(),
+      context: { id: 'wamid.OUTBOUND_TEMPLATE' },
+    };
+    mockReadRawBody.mockResolvedValue(Buffer.from(JSON.stringify(makeInboundPayload({ messages: [message] }))));
+    setupInboundDb();
+    resumeMetaAwaitingInput.mockResolvedValueOnce({ resumed: false, retry: true });
+    const res = makeRes();
+    await handler(makePostReq(), res);
+    expect(resumeMetaAwaitingInput).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      kind: 'button',
+      text: FAKE_BUTTON_TEXT,
+      payload: FAKE_QR_PAYLOAD,
+      contextId: 'wamid.OUTBOUND_TEMPLATE',
+      replay: false,
+    }));
+    expect(res._status).toBe(500);
+    expect(JSON.stringify(res._body)).not.toContain(FAKE_QR_PAYLOAD);
   });
 
   it('BTN-02: payload presente não altera body; payload ausente também persiste', async () => {

@@ -77,6 +77,38 @@ describe('createMessageTemplate', () => {
     }
   });
 
+  it('CRT-05: HTTP da criação guarda só códigos seguros', async () => {
+    fetch.mockResolvedValue({
+      ok: false,
+      status: 400,
+      json: async () => ({
+        error: {
+          message: `vazou ${FAKE_TOKEN}`,
+          code: 100,
+          error_subcode: 2388019,
+          type: 'OAuthException',
+          fbtrace_id: 'AbCdEf1234',
+        },
+      }),
+    });
+    await expect(createMessageTemplate(FAKE_TOKEN, FAKE_WABA, PAYLOAD)).rejects.toMatchObject({
+      code: 'graph_template_create_failed',
+      graphStatus: 400,
+      metaErrorCode: 100,
+      metaSubcode: 2388019,
+      metaErrorType: 'OAuthException',
+      fbtraceId: 'AbCdEf1234',
+    });
+    try {
+      await createMessageTemplate(FAKE_TOKEN, FAKE_WABA, PAYLOAD);
+    } catch (err) {
+      expect(JSON.stringify({
+        message: err.message,
+        publicMessage: err.publicMessage,
+      })).not.toContain(FAKE_TOKEN);
+    }
+  });
+
   it('CRT-04: timeout e rede', async () => {
     const abort = new Error('aborted');
     abort.name = 'AbortError';

@@ -47,6 +47,7 @@ import ActionMenu from './ActionMenu'
 
 // Message Config Modal
 import MessageConfigModal from './MessageConfigModal'
+import { templateWaitProblems } from './forms/templateWaitConfig'
 
 // Trigger Selector Modal
 import TriggerSelectorModal from './TriggerSelectorModal'
@@ -323,6 +324,9 @@ function FlowCanvasInner({
       } else if (params.sourceHandle === 'timeout') {
         label = '⏱ Sem resposta'
         color = '#f97316' // orange-500
+      } else if (params.sourceHandle === 'other') {
+        label = 'Outra resposta'
+        color = '#64748b'
       } else if (params.sourceHandle === 'error') {
         label = '✗ Erro'
         color = '#ef4444' // red-500
@@ -482,6 +486,11 @@ function FlowCanvasInner({
         return node
       })
 
+      const branchProblem = templateWaitProblems(updatedNodes, edges)
+      if (branchProblem && isActive) {
+        alert(branchProblem)
+        return
+      }
       await onSave(updatedNodes, edges)
     } catch (error) {
       console.error('Erro ao salvar fluxo:', error)
@@ -493,6 +502,13 @@ function FlowCanvasInner({
 
   const handleToggleActive = async () => {
     try {
+      if (!isActive) {
+        const branchProblem = templateWaitProblems(nodes, edges)
+        if (branchProblem) {
+          alert(branchProblem)
+          return
+        }
+      }
       await onToggleActive(!isActive)
     } catch (error) {
       console.error('Erro ao alterar status:', error)
@@ -773,6 +789,9 @@ function FlowCanvasInner({
         onSave={handleMessageConfigSave}
         activeTriggerType={flowTriggers[0]?.type}
         flowId={flowId}
+        branchHandles={edges
+          .filter((edge) => edge.source === editingMessageNode?.id)
+          .map((edge) => edge.sourceHandle)}
       />
 
       {/* Modal Seletor de Gatilho */}

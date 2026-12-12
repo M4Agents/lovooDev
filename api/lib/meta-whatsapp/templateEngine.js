@@ -239,7 +239,6 @@ function isQuickReplyOnlyReady(buttons) {
  * @private
  */
 function isSinglePositionalDynamicUrlSendReady(buttons, parameterFormat, headerMediaFormat) {
-  if (headerMediaFormat != null) return false;
   if (parameterFormat !== 'POSITIONAL') return false;
   if (!Array.isArray(buttons) || buttons.length !== 1) return false;
   const b = buttons[0];
@@ -258,7 +257,6 @@ function isSinglePositionalDynamicUrlSendReady(buttons, parameterFormat, headerM
  * @private
  */
 function isSingleStaticUrlSendReady(buttons, headerMediaFormat) {
-  if (headerMediaFormat != null) return false;
   if (!Array.isArray(buttons) || buttons.length !== 1) return false;
   const b = buttons[0];
   if (b?.type !== 'URL') return false;
@@ -278,7 +276,6 @@ function isSingleStaticUrlSendReady(buttons, headerMediaFormat) {
  * @private
  */
 function isSinglePhoneNumberSendReady(buttons, headerMediaFormat) {
-  if (headerMediaFormat != null) return false;
   if (!Array.isArray(buttons) || buttons.length !== 1) return false;
   const b = buttons[0];
   if (b?.type !== 'PHONE_NUMBER') return false;
@@ -295,7 +292,6 @@ function isSinglePhoneNumberSendReady(buttons, headerMediaFormat) {
  * @private
  */
 function isQuickReplyPlusStaticUrlSendReady(buttons, headerMediaFormat) {
-  if (headerMediaFormat != null) return false;
   if (!Array.isArray(buttons)) return false;
   const n = buttons.length;
   if (n < 2 || n > 10) return false;
@@ -345,7 +341,6 @@ function isQuickReplyPlusStaticUrlSendReady(buttons, headerMediaFormat) {
  * @private
  */
 function isQuickReplyPlusDynamicUrlSendReady(buttons, parameterFormat, headerMediaFormat) {
-  if (headerMediaFormat != null) return false;
   if (parameterFormat !== 'POSITIONAL') return false;
   if (!Array.isArray(buttons)) return false;
   const n = buttons.length;
@@ -396,7 +391,6 @@ function isQuickReplyPlusDynamicUrlSendReady(buttons, parameterFormat, headerMed
  * @private
  */
 function isQuickReplyPlusPhoneNumberSendReady(buttons, headerMediaFormat) {
-  if (headerMediaFormat != null) return false;
   if (!Array.isArray(buttons)) return false;
   const n = buttons.length;
   if (n < 2 || n > 10) return false;
@@ -442,7 +436,6 @@ function isQuickReplyPlusPhoneNumberSendReady(buttons, headerMediaFormat) {
  * @private
  */
 function isStaticUrlPlusPhoneNumberSendReady(buttons, headerMediaFormat) {
-  if (headerMediaFormat != null) return false;
   if (!Array.isArray(buttons) || buttons.length !== 2) return false;
 
   let urlCount = 0;
@@ -486,7 +479,6 @@ function isStaticUrlPlusPhoneNumberSendReady(buttons, headerMediaFormat) {
  * @private
  */
 function isDynamicUrlPlusPhoneNumberSendReady(buttons, parameterFormat, headerMediaFormat) {
-  if (headerMediaFormat != null) return false;
   if (parameterFormat !== 'POSITIONAL') return false;
   if (!Array.isArray(buttons) || buttons.length !== 2) return false;
 
@@ -725,6 +717,135 @@ function strictKeyMatch(expected, actual) {
 // =============================================================================
 
 /**
+ * Conjuntos que os slices antigos não expressam: duas URLs, código promocional
+ * e resposta rápida agrupada com URL e telefone. Mídia não entra na decisão.
+ * @private
+ */
+function isExtendedButtonSetReady(buttons, parameterFormat) {
+  if (!Array.isArray(buttons) || buttons.length < 1 || buttons.length > 10) return false;
+  let urls = 0;
+  let phones = 0;
+  let copies = 0;
+  const qrIndexes = [];
+  for (let i = 0; i < buttons.length; i += 1) {
+    const button = buttons[i];
+    if (!button || button.index !== i) return false;
+    if (button.type === 'QUICK_REPLY') {
+      if (typeof button.text !== 'string' || button.text.trim().length === 0 || button.text.trim().length > 25) {
+        return false;
+      }
+      qrIndexes.push(i);
+      continue;
+    }
+    if (button.type === 'URL') {
+      urls += 1;
+      if (urls > 2) return false;
+      if (typeof button.text !== 'string' || button.text.trim().length === 0 || button.text.length > 25) {
+        return false;
+      }
+      if (button.url_kind === 'static') {
+        if (typeof button.url !== 'string' || !isSafeHttpUrl(button.url)) return false;
+      } else if (button.url_kind === 'dynamic') {
+        if (parameterFormat !== 'POSITIONAL' || typeof button.url !== 'string' || !button.url.endsWith('{{1}}')) {
+          return false;
+        }
+        const inners = collectInners(button.url, RE_ANY_PLACEHOLDER);
+        if (inners.size !== 1 || !inners.has('1')) return false;
+      } else {
+        return false;
+      }
+      continue;
+    }
+    if (button.type === 'PHONE_NUMBER') {
+      phones += 1;
+      if (phones > 1) return false;
+      if (typeof button.text !== 'string' || button.text.trim().length === 0 || button.text.length > 25) {
+        return false;
+      }
+      if (!isSafePhoneNumber(button.phone_number)) return false;
+      continue;
+    }
+    if (button.type === 'COPY_CODE') {
+      copies += 1;
+      if (copies > 1) return false;
+      continue;
+    }
+    return false;
+  }
+  const mixedTrio = qrIndexes.length > 0 && urls === 1 && phones === 1;
+  if (urls < 2 && copies < 1 && !mixedTrio) return false;
+  if (qrIndexes.length > 0) {
+    for (let i = 1; i < qrIndexes.length; i += 1) {
+      if (qrIndexes[i] !== qrIndexes[i - 1] + 1) return false;
+    }
+    const first = qrIndexes[0];
+    const last = qrIndexes[qrIndexes.length - 1];
+    if (first !== 0 && last !== buttons.length - 1) return false;
+  }
+  return true;
+}
+
+function emitExtendedButtons(buttons, parameterValues, options, result) {
+  const hasQuickReply = buttons.some((button) => button.type === 'QUICK_REPLY');
+  const identity = hasQuickReply ? resolveTemplateIdentity(options) : null;
+  if (hasQuickReply && !identity) {
+    throw makeEngineError(
+      'build_qr_identity_missing',
+      'buildGraphComponents: templateIdentity required for QUICK_REPLY',
+    );
+  }
+  for (const button of buttons) {
+    if (button.type === 'QUICK_REPLY') {
+      const payload = buildQuickReplyPayload(identity.name, identity.language, button.index);
+      if (payload.length > LOVOO_QR_PAYLOAD_MAX_LEN) {
+        throw makeEngineError(
+          'build_qr_payload_too_long',
+          'buildGraphComponents: QUICK_REPLY payload exceeds Lovoo safety limit',
+        );
+      }
+      result.push({
+        type: 'button',
+        sub_type: 'quick_reply',
+        index: String(button.index),
+        parameters: [{ type: 'payload', payload }],
+      });
+      continue;
+    }
+    if (button.type === 'URL' && button.url_kind === 'dynamic') {
+      const suffix = parameterValues?.url?.[String(button.index)];
+      if (typeof suffix !== 'string') {
+        throw makeEngineError(
+          'build_buttons_unsupported',
+          'buildGraphComponents: BUTTONS type not enabled for send',
+        );
+      }
+      result.push({
+        type: 'button',
+        sub_type: 'url',
+        index: String(button.index),
+        parameters: [{ type: 'text', text: suffix }],
+      });
+      continue;
+    }
+    if (button.type === 'COPY_CODE') {
+      const code = parameterValues?.coupon?.[String(button.index)];
+      if (typeof code !== 'string' || code.trim().length === 0 || code.trim().length > 20) {
+        throw makeEngineError(
+          'build_buttons_unsupported',
+          'buildGraphComponents: BUTTONS type not enabled for send',
+        );
+      }
+      result.push({
+        type: 'button',
+        sub_type: 'copy_code',
+        index: String(button.index),
+        parameters: [{ type: 'coupon_code', coupon_code: code.trim() }],
+      });
+    }
+  }
+}
+
+/**
  * Analisa um template Meta bruto e retorna classificação e parâmetros esperados.
  *
  * Fonte canônica: component.text (não component.example).
@@ -863,7 +984,7 @@ export function analyzeTemplate(rawTemplate) {
     // 4C.7.A2: 1 URL estática + 1 PHONE_NUMBER, sem HEADER media → supported=true.
     // 4C.8.A2: 1 URL dinâmica POSITIONAL + 1 PHONE_NUMBER, sem HEADER media → supported=true.
     // 4C.11: 1 grupo QR + 1 URL dinâmica POSITIONAL, sem HEADER media → supported=true.
-    // QR separados / 2 URLs / NAMED dynamic / media+URL / media+PHONE / tipo desconhecido → false.
+    // QR intercalado, NAMED dynamic, {{1}} fora do final e tipo desconhecido → false.
     if (classifiedButtons !== null) {
       const qrReady         = isQuickReplyOnlyReady(classifiedButtons);
       const dynamicUrlReady = isSinglePositionalDynamicUrlSendReady(
@@ -901,6 +1022,7 @@ export function analyzeTemplate(rawTemplate) {
         fmt,
         headerMediaFormat,
       );
+      const extendedReady = isExtendedButtonSetReady(classifiedButtons, fmt);
       const ready = qrReady
         || dynamicUrlReady
         || staticUrlReady
@@ -909,7 +1031,8 @@ export function analyzeTemplate(rawTemplate) {
         || mixQrPhoneReady
         || mixStaticPhoneReady
         || mixDynamicPhoneReady
-        || mixQrDynamicReady;
+        || mixQrDynamicReady
+        || extendedReady;
       return {
         supported:          ready,
         unsupported_reason: ready ? null : buttonsBlockReason,
@@ -1065,6 +1188,57 @@ export function validateParameterValues(parameters, parameterValues, context = {
   );
   const urlReady = singleUrlReady || mixDynamicPhoneReady || mixQrDynamicReady;
   const hasOwnUrl = Object.prototype.hasOwnProperty.call(parameterValues, 'url');
+  const extendedReady = isExtendedButtonSetReady(ctx.buttons, ctx.parameterFormat);
+  if (extendedReady) {
+    const dynamicIndexes = ctx.buttons
+      .filter((button) => button.type === 'URL' && button.url_kind === 'dynamic')
+      .map((button) => String(button.index));
+    const copyIndexes = ctx.buttons
+      .filter((button) => button.type === 'COPY_CODE')
+      .map((button) => String(button.index));
+    if (dynamicIndexes.length > 0) {
+      const urlValues = parameterValues.url;
+      if (
+        !hasOwnUrl
+        || urlValues === null
+        || typeof urlValues !== 'object'
+        || Array.isArray(urlValues)
+        || !strictKeyMatch(dynamicIndexes, Object.keys(urlValues))
+      ) {
+        return { valid: false, error: 'template_params_mismatch' };
+      }
+      for (const key of dynamicIndexes) {
+        const value = urlValues[key];
+        if (typeof value !== 'string' || value.trim().length === 0 || isUnsafeDynamicUrlSuffix(value)) {
+          return { valid: false, error: 'template_params_mismatch' };
+        }
+      }
+    } else if (hasOwnUrl) {
+      return { valid: false, error: 'template_params_mismatch' };
+    }
+    const hasCoupon = Object.prototype.hasOwnProperty.call(parameterValues, 'coupon');
+    if (copyIndexes.length > 0) {
+      const couponValues = parameterValues.coupon;
+      if (
+        !hasCoupon
+        || couponValues === null
+        || typeof couponValues !== 'object'
+        || Array.isArray(couponValues)
+        || !strictKeyMatch(copyIndexes, Object.keys(couponValues))
+      ) {
+        return { valid: false, error: 'template_params_mismatch' };
+      }
+      for (const key of copyIndexes) {
+        const value = couponValues[key];
+        if (typeof value !== 'string' || !/^[A-Za-z0-9]{1,20}$/.test(value.trim())) {
+          return { valid: false, error: 'template_params_mismatch' };
+        }
+      }
+    } else if (hasCoupon) {
+      return { valid: false, error: 'template_params_mismatch' };
+    }
+    return { valid: true };
+  }
 
   // URL dinâmica (single 4C.3B, mix 4C.8.A2 ou mix 4C.11) exige parameter_values.url
   // com exatamente a chave do índice original da URL. URL estática (4C.5A)
@@ -1264,6 +1438,11 @@ export function buildGraphComponents(templateComponents, parameterFormat, parame
       }
       if (classified.buttons.length === 0) continue;
 
+      if (isExtendedButtonSetReady(classified.buttons, parameterFormat)) {
+        emitExtendedButtons(classified.buttons, parameterValues, options, result);
+        continue;
+      }
+
       if (isQuickReplyOnlyReady(classified.buttons)) {
         const identity = resolveTemplateIdentity(options);
         if (!identity) {
@@ -1291,7 +1470,7 @@ export function buildGraphComponents(templateComponents, parameterFormat, parame
         continue;
       }
 
-      const headerMediaHint = hasMediaHeader ? 'IMAGE' : null;
+      const headerMediaHint = null;
 
       // 4C.6.B1: QR no índice original; URL estática omitida (sem parameters: []).
       if (isQuickReplyPlusStaticUrlSendReady(classified.buttons, headerMediaHint)) {

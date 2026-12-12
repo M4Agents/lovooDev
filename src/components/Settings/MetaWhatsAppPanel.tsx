@@ -686,11 +686,6 @@ export function MetaWhatsAppPanel() {
             {isProcessing ? progressLabel : mw('empty.connectButton')}
           </button>
 
-          {/* comingSoon: somente idle sem erro de onboarding */}
-          {step === 'idle' && !onboardingError && (
-            <p className="text-xs text-slate-400">{mw('empty.comingSoon')}</p>
-          )}
-
           {/* Erro de onboarding — visualmente separado do erro de GET instances */}
           {onboardingError && (
             <div className="flex flex-col items-center gap-1.5">

@@ -7,6 +7,8 @@ import { updateConversationPreview } from './updateConversationPreview.js'
 import { nextOccurrence } from './metaScheduleTime.js'
 import { SCHEDULE_REASONS, classifySendError } from './metaScheduleReasons.js'
 import * as graph from './graphClient.js'
+import { analyzeTemplate, buildGraphComponents, validateParameterValues } from './templateEngine.js'
+import { resolveTemplateHeaderAsset } from './templateHeaderAsset.js'
 
 function fail(failureCode) {
   return { ok: false, failureCode, reason: SCHEDULE_REASONS[failureCode] }
@@ -72,7 +74,7 @@ async function templateApproved(token, wabaId, row) {
       const language = typeof item.language === 'string' ? item.language : item.language?.code
       return item.name === row.template_name && language === row.template_language
     })
-    if (found) return found.status === 'APPROVED'
+    if (found) return found.status === 'APPROVED' ? found : null
     if (!listed.nextCursor) return false
     cursor = listed.nextCursor
   }
@@ -122,17 +124,72 @@ async function prepare(svc, row) {
   } catch {
     return fail('instance_disconnected')
   }
+  let template = null
   if (row.message_kind === 'template') {
     try {
-      const approved = await templateApproved(token, instance.waba_id, row)
-      if (!approved) return fail('template_unavailable')
+      template = await templateApproved(token, instance.waba_id, row)
+      if (!template) return fail('template_unavailable')
     } catch (error) {
       const classified = classifySendError(error)
       if (classified.outcome === 'uncertain') throw error
       return fail('template_unavailable')
     }
   }
-  return { ok: true, token, phoneNumberId: instance.phone_number_id, to: String(conversation.wa_id).replace(/\D/g, '') }
+  return { ok: true, token, phoneNumberId: instance.phone_number_id, to: String(conversation.wa_id).replace(/\D/g, ''), template }
+}
+
+async function scheduledTemplateComponents(row, access) {
+  const stored = row.template_components
+  if (stored == null) return null
+  if (Array.isArray(stored)) return stored
+  if (typeof stored !== 'object' || !access.template) return fail('template_unavailable')
+  const parameterValues = stored.parameter_values && typeof stored.parameter_values === 'object'
+    ? stored.parameter_values
+    : { body: {} }
+  const analysis = analyzeTemplate(access.template)
+  if (!analysis.supported) return fail('template_unavailable')
+  const valid = validateParameterValues(analysis.parameters, parameterValues, {
+    buttons: analysis.buttons,
+    parameterFormat: analysis.parameter_format,
+    headerMediaFormat: analysis.headerMediaFormat,
+  })
+  if (!valid.valid) return fail('template_unavailable')
+  let headerMedia
+  if (analysis.headerMediaFormat) {
+    try {
+      const asset = await resolveTemplateHeaderAsset({
+        supabase: access.svc,
+        companyId: row.company_id,
+        headerMediaAssetId: stored.header_media_asset_id,
+        expectedMediaType: analysis.headerMediaFormat,
+      })
+      const uploaded = await graph.uploadMedia(
+        access.token,
+        access.phoneNumberId,
+        asset.blob,
+        asset.mimeType,
+        asset.filename,
+      )
+      headerMedia = { mediaId: uploaded.mediaId, mediaType: asset.mediaType, filename: asset.filename }
+    } catch (error) {
+      const classified = classifySendError(error)
+      if (classified.outcome === 'uncertain') throw error
+      return fail('template_unavailable')
+    }
+  }
+  try {
+    const language = typeof access.template.language === 'string'
+      ? access.template.language
+      : access.template.language?.code
+    return buildGraphComponents(access.template.components, analysis.parameter_format, parameterValues, {
+      templateIdentity: { name: access.template.name, language },
+      ...(headerMedia ? { headerMedia } : {}),
+    })
+  } catch (error) {
+    const classified = classifySendError(error)
+    if (classified.outcome === 'uncertain') throw error
+    return fail('template_unavailable')
+  }
 }
 
 async function deliver(row, access) {
@@ -140,10 +197,12 @@ async function deliver(row, access) {
     return graph.sendTextMessage(access.token, access.phoneNumberId, access.to, row.body)
   }
   if (row.message_kind === 'template') {
+    const components = await scheduledTemplateComponents(row, access)
+    if (components && components.ok === false) return components
     return graph.sendTemplateMessage(access.token, access.phoneNumberId, access.to, {
       name: row.template_name,
       language: { code: row.template_language },
-      ...(row.template_components ? { components: row.template_components } : {}),
+      ...(components ? { components } : {}),
     })
   }
   const { data: asset } = await access.svc.from('company_media_library')

@@ -1575,21 +1575,20 @@ describe('MetaTemplatePicker — MVP4C.8.A3 URL dinâmica + PHONE_NUMBER', () =>
     expect(onSend.mock.calls[0][1]).not.toHaveProperty('phone')
   })
 
-  it('FE-URL-PHONE-10: URL dinâmica + QR + PHONE não abre campo de sufixo', async () => {
+  it('FE-URL-PHONE-10: URL dinâmica + QR + PHONE pede o sufixo no índice original', async () => {
     const onSend = vi.fn().mockResolvedValue(undefined)
     mockListTemplates.mockResolvedValueOnce(makeListResp([TMPL_DYN_URL_PHONE_QR]))
     renderPicker({ onSend })
     await waitFor(() => screen.getByText('url_phone_with_qr'))
     fireEvent.click(screen.getByText('url_phone_with_qr'))
 
-    expect(screen.queryByTestId('preview-url-button')).toBeNull()
-    expect(screen.queryByLabelText(/Sufixo do botão URL/)).toBeNull()
+    expect(screen.getByTestId('preview-url-button')).toBeTruthy()
     expect(screen.getByTestId('preview-button-0')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Sufixo do botão URL 1'), { target: { value: 'pedido-1' } })
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /enviar template/i }))
     })
-    expect(onSend.mock.calls[0][1]).toEqual({ body: {} })
-    expect(onSend.mock.calls[0][1]).not.toHaveProperty('url')
+    expect(onSend.mock.calls[0][1]).toEqual({ body: {}, url: { '1': 'pedido-1' } })
   })
 })
 

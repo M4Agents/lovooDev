@@ -1013,15 +1013,22 @@ export const metaWhatsAppApi = {
         language: input.language,
         category: input.category,
         header_text: input.header_text ?? '',
+        header_format: input.header_format,
+        ...(input.header_media_asset_id ? { header_media_asset_id: input.header_media_asset_id } : {}),
         body_text: input.body_text,
         footer_text: input.footer_text ?? '',
+        ...(input.buttons && input.buttons.length > 0 ? { buttons: input.buttons } : {}),
         examples: input.examples,
       }),
     })
 
     const raw = await res.json().catch(() => ({})) as Record<string, unknown> & { error?: string }
     if (!res.ok) {
-      throw new Error(typeof raw.error === 'string' ? raw.error : 'Erro ao criar modelo Meta')
+      const code = typeof raw.error === 'string' ? raw.error : 'Erro ao criar modelo Meta'
+      if (code === 'provider_error' && typeof raw.message === 'string' && raw.message.trim()) {
+        throw new Error(raw.message.trim())
+      }
+      throw new Error(code)
     }
     if (typeof raw.id !== 'string' || !raw.id) throw new Error('Resposta inválida do servidor: id inválido')
     if (typeof raw.name !== 'string' || !raw.name) throw new Error('Resposta inválida do servidor: name inválido')

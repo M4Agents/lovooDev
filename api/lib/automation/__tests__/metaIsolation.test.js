@@ -11,6 +11,7 @@ import { scheduleEntityTypes, processMetaWaitTimeout } from '../../../automation
 import { delayResponseMarker, dueScheduleScopes, executionBelongsToRuntime, scheduleBelongsToRuntime, userInputMarker } from '../delaySchedule.js'
 import { metaDedupRecoveryEnabled } from '../metaExecutionDedup.js'
 import { dispatchMessageReceivedTrigger } from '../dispatchMessageReceivedTrigger.js'
+import { resumeMetaAwaitingInput } from '../metaAwaitingResume.js'
 import { createExecution, processFlowAsync } from '../executor.js'
 
 const FLOW = {
@@ -27,6 +28,8 @@ function chain(run) {
   const builder = {
     select: () => builder,
     eq: (column, value) => { query.filters.push([column, value]); return builder },
+    not: () => builder,
+    is: () => builder,
     gte: () => builder,
     limit: () => builder,
     update: (payload) => { query.payload = payload; return builder },
@@ -94,6 +97,54 @@ describe('isolamento dos crons', () => {
     expect(delayResponseMarker('meta')).toBe('_meta_awaiting_delay_response')
     expect(userInputMarker()).toBe('_awaiting_input')
     expect(metaDedupRecoveryEnabled()).toBe(true)
+  })
+
+  it('PROD não abre execução Meta ao receber mensagem', async () => {
+    process.env.CRON_ENABLED = 'true'
+    const supabase = { from() { throw new Error('não consulta') } }
+    const result = await dispatchMessageReceivedTrigger({
+      companyId: '11111111-1111-4111-8111-111111111111',
+      instanceId: '33333333-3333-4333-8333-333333333333',
+      messageId: 'wamid.1',
+      channel: 'meta',
+      text: 'oi',
+      direction: 'inbound',
+    }, supabase)
+    expect(result.createdExecutions).toBe(0)
+    expect(processFlowAsync).not.toHaveBeenCalled()
+  })
+
+  it('PROD retoma espera Meta do próprio runtime', async () => {
+    process.env.CRON_ENABLED = 'true'
+    const row = {
+      id: 'exec-1',
+      flow_id: 'flow-x',
+      company_id: '11111111-1111-4111-8111-111111111111',
+      current_node_id: 'node-1',
+      trigger_data: { channel: 'meta', runtime: 'prod' },
+      variables: { _meta_awaiting_input: { node_id: 'node-1' } },
+      timeout_at: null,
+    }
+    const builder = {
+      select: () => builder,
+      eq: () => builder,
+      not: () => builder,
+      in: () => builder,
+      update: () => builder,
+      limit: () => Promise.resolve({ data: [row], error: null }),
+      maybeSingle: () => Promise.resolve({
+        data: { id: row.flow_id, nodes: [], edges: [], company_id: row.company_id },
+        error: null,
+      }),
+      then: (ok, fail) => Promise.resolve({ error: null }).then(ok, fail),
+    }
+    const supabase = { from: () => builder }
+    await expect(resumeMetaAwaitingInput(supabase, {
+      companyId: row.company_id,
+      conversationId: 'conv-1',
+      instanceId: '33333333-3333-4333-8333-333333333333',
+      text: 'oi',
+    })).resolves.not.toEqual({ resumed: false, blocked: true })
   })
 })
 

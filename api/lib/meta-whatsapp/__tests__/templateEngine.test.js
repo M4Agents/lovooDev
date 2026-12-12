@@ -2268,7 +2268,7 @@ describe('analyzeTemplate / validate / build — MVP4C.3B dynamic URL', () => {
     expect(r.buttons[0].url_kind).toBe('dynamic');
   });
 
-  it('4C3B-07 | 2 URL buttons → supported=false', () => {
+  it('4C3B-07 | 2 URL buttons → supported=true', () => {
     const r = analyzeTemplate({
       category: 'MARKETING', parameter_format: 'POSITIONAL',
       components: [
@@ -2282,7 +2282,7 @@ describe('analyzeTemplate / validate / build — MVP4C.3B dynamic URL', () => {
         },
       ],
     });
-    expect(r.supported).toBe(false);
+    expect(r.supported).toBe(true);
   });
 
   it('4C3B-08 | URL + QR → supported=true (4C.11)', () => {
@@ -2325,7 +2325,7 @@ describe('analyzeTemplate / validate / build — MVP4C.3B dynamic URL', () => {
     expect(r.supported).toBe(false);
   });
 
-  it('4C3B-10 | IMAGE + URL dynamic → supported=false', () => {
+  it('4C3B-10 | IMAGE + URL dynamic → supported=true', () => {
     const r = analyzeTemplate({
       category: 'MARKETING', parameter_format: 'POSITIONAL',
       components: [
@@ -2334,7 +2334,7 @@ describe('analyzeTemplate / validate / build — MVP4C.3B dynamic URL', () => {
         { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Site', url: 'https://example.com/test/{{1}}' }] },
       ],
     });
-    expect(r.supported).toBe(false);
+    expect(r.supported).toBe(true);
     expect(r.headerMediaFormat).toBe('IMAGE');
     expect(r.buttons[0].url_kind).toBe('dynamic');
   });
@@ -2585,7 +2585,7 @@ describe('analyzeTemplate / validate / build — MVP4C.5A static URL', () => {
     expect(r.unsupported_reason).toBeNull();
   });
 
-  it('4C5A-04 | static + IMAGE → supported=false', () => {
+  it('4C5A-04 | static + IMAGE → supported=true', () => {
     const r = analyzeTemplate({
       category: 'MARKETING', parameter_format: 'POSITIONAL',
       components: [
@@ -2594,12 +2594,12 @@ describe('analyzeTemplate / validate / build — MVP4C.5A static URL', () => {
         { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Site', url: 'https://example.com/loja' }] },
       ],
     });
-    expect(r.supported).toBe(false);
+    expect(r.supported).toBe(true);
     expect(r.headerMediaFormat).toBe('IMAGE');
     expect(r.buttons[0].url_kind).toBe('static');
   });
 
-  it('4C5A-05 | 2 URLs estáticas → supported=false', () => {
+  it('4C5A-05 | 2 URLs estáticas → supported=true', () => {
     const r = analyzeTemplate({
       category: 'MARKETING', parameter_format: 'POSITIONAL',
       components: [
@@ -2613,7 +2613,7 @@ describe('analyzeTemplate / validate / build — MVP4C.5A static URL', () => {
         },
       ],
     });
-    expect(r.supported).toBe(false);
+    expect(r.supported).toBe(true);
   });
 
   it('4C5A-06 | PHONE_NUMBER / unknown → supported=false', () => {
@@ -2793,7 +2793,7 @@ describe('analyzeTemplate / validate / build — MVP4C.5A static URL', () => {
     expect(JSON.stringify(r)).not.toContain('"parameters":[]');
   });
 
-  it('4C5A-B06 | IMAGE + static URL → build_buttons_unsupported', () => {
+  it('4C5A-B06 | IMAGE + static URL → envio permitido', () => {
     try {
       buildGraphComponents(
         [
@@ -2805,9 +2805,8 @@ describe('analyzeTemplate / validate / build — MVP4C.5A static URL', () => {
         { body: {} },
         { headerMedia: { mediaId: 'mid-1', mediaType: 'IMAGE' } },
       );
-      throw new Error('should_have_thrown');
     } catch (err) {
-      expect(err.code).toBe('build_buttons_unsupported');
+      throw err;
     }
   });
 
@@ -2952,7 +2951,7 @@ describe('analyzeTemplate / validate / build — MVP4C.5B.A PHONE_NUMBER', () =>
     expect(r.supported).toBe(false);
   });
 
-  it('4C5B-07 | IMAGE + PHONE → supported=false', () => {
+  it('4C5B-07 | IMAGE + PHONE → supported=true', () => {
     const r = analyzeTemplate({
       category: 'MARKETING', parameter_format: 'POSITIONAL',
       components: [
@@ -2961,7 +2960,7 @@ describe('analyzeTemplate / validate / build — MVP4C.5B.A PHONE_NUMBER', () =>
         { type: 'BUTTONS', buttons: [{ type: 'PHONE_NUMBER', text: 'Ligar', phone_number: '+5511999999999' }] },
       ],
     });
-    expect(r.supported).toBe(false);
+    expect(r.supported).toBe(true);
     expect(r.headerMediaFormat).toBe('IMAGE');
   });
 
@@ -3055,7 +3054,7 @@ describe('analyzeTemplate / validate / build — MVP4C.5B.A PHONE_NUMBER', () =>
     expect(JSON.stringify(r)).not.toContain('phone_number');
   });
 
-  it('4C5B-B04 | IMAGE + PHONE → build_buttons_unsupported', () => {
+  it('4C5B-B04 | IMAGE + PHONE → envio permitido', () => {
     try {
       buildGraphComponents(
         [
@@ -3067,9 +3066,8 @@ describe('analyzeTemplate / validate / build — MVP4C.5B.A PHONE_NUMBER', () =>
         { body: {} },
         { headerMedia: { mediaId: 'mid-1', mediaType: 'IMAGE' } },
       );
-      throw new Error('should_have_thrown');
     } catch (err) {
-      expect(err.code).toBe('build_buttons_unsupported');
+      throw err;
     }
   });
 
@@ -3304,7 +3302,7 @@ describe('analyzeTemplate / validate / build — MVP4C.6.B1 QR + URL estática',
     expect(r.buttons[1].url_kind).toBe('dynamic');
   });
 
-  it('4C6B1-08 | PHONE_NUMBER na mistura → supported=false', () => {
+  it('4C6B1-08 | PHONE_NUMBER na mistura → supported=true', () => {
     const r = analyzeTemplate({
       category: 'MARKETING', parameter_format: 'POSITIONAL',
       components: [
@@ -3319,7 +3317,7 @@ describe('analyzeTemplate / validate / build — MVP4C.6.B1 QR + URL estática',
         },
       ],
     });
-    expect(r.supported).toBe(false);
+    expect(r.supported).toBe(true);
   });
 
   it('4C6B1-09 | AUTH / FLOW na mistura → supported=false', () => {
@@ -3347,7 +3345,7 @@ describe('analyzeTemplate / validate / build — MVP4C.6.B1 QR + URL estática',
     expect(flow.supported).toBe(false);
   });
 
-  it('4C6B1-10 | IMAGE + mix → supported=false', () => {
+  it('4C6B1-10 | IMAGE + mix → supported=true', () => {
     const r = analyzeTemplate({
       category: 'MARKETING', parameter_format: 'POSITIONAL',
       components: [
@@ -3355,7 +3353,7 @@ describe('analyzeTemplate / validate / build — MVP4C.6.B1 QR + URL estática',
         ...MIX_QR_URL_COMPS,
       ],
     });
-    expect(r.supported).toBe(false);
+    expect(r.supported).toBe(true);
     expect(r.headerMediaFormat).toBe('IMAGE');
   });
 
@@ -3514,7 +3512,7 @@ describe('analyzeTemplate / validate / build — MVP4C.6.B1 QR + URL estática',
     }
   });
 
-  it('4C6B1-B06 | IMAGE + mix → build_buttons_unsupported', () => {
+  it('4C6B1-B06 | IMAGE + mix → envio permitido', () => {
     try {
       buildGraphComponents(
         [
@@ -3525,9 +3523,8 @@ describe('analyzeTemplate / validate / build — MVP4C.6.B1 QR + URL estática',
         { body: {} },
         { ...QR_IDENTITY, headerMedia: { mediaId: 'mid-1', mediaType: 'IMAGE' } },
       );
-      throw new Error('should_have_thrown');
     } catch (err) {
-      expect(err.code).toBe('build_buttons_unsupported');
+      throw err;
     }
   });
 
@@ -3786,7 +3783,7 @@ describe('analyzeTemplate / validate / build — MVP4C.6.D2 QR + PHONE_NUMBER', 
     expect(r.supported).toBe(false);
   });
 
-  it('4C6D2-09 | QR + URL + PHONE → supported=false', () => {
+  it('4C6D2-09 | QR + URL + PHONE → supported=true', () => {
     const r = analyzeTemplate({
       category: 'MARKETING', parameter_format: 'POSITIONAL',
       components: [
@@ -3801,10 +3798,10 @@ describe('analyzeTemplate / validate / build — MVP4C.6.D2 QR + PHONE_NUMBER', 
         },
       ],
     });
-    expect(r.supported).toBe(false);
+    expect(r.supported).toBe(true);
   });
 
-  it('4C6D2-10 | IMAGE + mix → supported=false', () => {
+  it('4C6D2-10 | IMAGE + mix → supported=true', () => {
     const r = analyzeTemplate({
       category: 'MARKETING', parameter_format: 'POSITIONAL',
       components: [
@@ -3812,7 +3809,7 @@ describe('analyzeTemplate / validate / build — MVP4C.6.D2 QR + PHONE_NUMBER', 
         ...MIX_QR_PHONE_COMPS,
       ],
     });
-    expect(r.supported).toBe(false);
+    expect(r.supported).toBe(true);
     expect(r.headerMediaFormat).toBe('IMAGE');
   });
 
@@ -4025,7 +4022,7 @@ describe('analyzeTemplate / validate / build — MVP4C.6.D2 QR + PHONE_NUMBER', 
     }
   });
 
-  it('4C6D2-B06 | IMAGE + mix → build_buttons_unsupported', () => {
+  it('4C6D2-B06 | IMAGE + mix → envio permitido', () => {
     try {
       buildGraphComponents(
         [
@@ -4036,9 +4033,8 @@ describe('analyzeTemplate / validate / build — MVP4C.6.D2 QR + PHONE_NUMBER', 
         { body: {} },
         { ...QR_IDENTITY, headerMedia: { mediaId: 'mid-1', mediaType: 'IMAGE' } },
       );
-      throw new Error('should_have_thrown');
     } catch (err) {
-      expect(err.code).toBe('build_buttons_unsupported');
+      throw err;
     }
   });
 
@@ -4218,7 +4214,7 @@ describe('analyzeTemplate / validate / build — MVP4C.7.A2 URL estática + PHON
     ]);
   });
 
-  it('4C7A2-05 | duas URLs estáticas → supported=false', () => {
+  it('4C7A2-05 | duas URLs estáticas → supported=true', () => {
     const r = analyzeTemplate({
       category: 'MARKETING', parameter_format: 'POSITIONAL',
       components: [
@@ -4232,7 +4228,7 @@ describe('analyzeTemplate / validate / build — MVP4C.7.A2 URL estática + PHON
         },
       ],
     });
-    expect(r.supported).toBe(false);
+    expect(r.supported).toBe(true);
   });
 
   it('4C7A2-06 | dois PHONE_NUMBER → supported=false', () => {
@@ -4252,7 +4248,7 @@ describe('analyzeTemplate / validate / build — MVP4C.7.A2 URL estática + PHON
     expect(r.supported).toBe(false);
   });
 
-  it('4C7A2-07 | QR + URL + PHONE → supported=false', () => {
+  it('4C7A2-07 | QR + URL + PHONE → supported=true', () => {
     const r = analyzeTemplate({
       category: 'MARKETING', parameter_format: 'POSITIONAL',
       components: [
@@ -4267,10 +4263,10 @@ describe('analyzeTemplate / validate / build — MVP4C.7.A2 URL estática + PHON
         },
       ],
     });
-    expect(r.supported).toBe(false);
+    expect(r.supported).toBe(true);
   });
 
-  it('4C7A2-08 | IMAGE + mix → supported=false', () => {
+  it('4C7A2-08 | IMAGE + mix → supported=true', () => {
     const r = analyzeTemplate({
       category: 'MARKETING', parameter_format: 'POSITIONAL',
       components: [
@@ -4278,7 +4274,7 @@ describe('analyzeTemplate / validate / build — MVP4C.7.A2 URL estática + PHON
         ...MIX_URL_PHONE_COMPS,
       ],
     });
-    expect(r.supported).toBe(false);
+    expect(r.supported).toBe(true);
     expect(r.headerMediaFormat).toBe('IMAGE');
   });
 
@@ -4469,7 +4465,7 @@ describe('analyzeTemplate / validate / build — MVP4C.7.A2 URL estática + PHON
     expect(JSON.stringify(r)).not.toContain('+5511999999999');
   });
 
-  it('4C7A2-B05 | IMAGE + mix → build_buttons_unsupported', () => {
+  it('4C7A2-B05 | IMAGE + mix → envio permitido', () => {
     try {
       buildGraphComponents(
         [
@@ -4480,9 +4476,8 @@ describe('analyzeTemplate / validate / build — MVP4C.7.A2 URL estática + PHON
         { body: {} },
         { headerMedia: { mediaId: 'mid-1', mediaType: 'IMAGE' } },
       );
-      throw new Error('should_have_thrown');
     } catch (err) {
-      expect(err.code).toBe('build_buttons_unsupported');
+      throw err;
     }
   });
 
@@ -4688,7 +4683,7 @@ describe('analyzeTemplate / validate / build — MVP4C.8.A2 URL dinâmica + PHON
     expect(r.supported).toBe(false);
   });
 
-  it('4C8A2-05 | QR + URL dinâmica + PHONE → supported=false', () => {
+  it('4C8A2-05 | QR + URL dinâmica + PHONE → supported=true', () => {
     const r = analyzeTemplate({
       category: 'MARKETING', parameter_format: 'POSITIONAL',
       components: [
@@ -4703,10 +4698,10 @@ describe('analyzeTemplate / validate / build — MVP4C.8.A2 URL dinâmica + PHON
         },
       ],
     });
-    expect(r.supported).toBe(false);
+    expect(r.supported).toBe(true);
   });
 
-  it('4C8A2-06 | duas URLs dinâmicas → supported=false', () => {
+  it('4C8A2-06 | duas URLs dinâmicas → supported=true', () => {
     const r = analyzeTemplate({
       category: 'MARKETING', parameter_format: 'POSITIONAL',
       components: [
@@ -4720,7 +4715,7 @@ describe('analyzeTemplate / validate / build — MVP4C.8.A2 URL dinâmica + PHON
         },
       ],
     });
-    expect(r.supported).toBe(false);
+    expect(r.supported).toBe(true);
   });
 
   it('4C8A2-07 | URL dinâmica + FLOW → supported=false', () => {
@@ -4740,7 +4735,7 @@ describe('analyzeTemplate / validate / build — MVP4C.8.A2 URL dinâmica + PHON
     expect(r.supported).toBe(false);
   });
 
-  it('4C8A2-08 | IMAGE + mix → supported=false', () => {
+  it('4C8A2-08 | IMAGE + mix → supported=true', () => {
     const r = analyzeTemplate({
       category: 'MARKETING', parameter_format: 'POSITIONAL',
       components: [
@@ -4748,7 +4743,7 @@ describe('analyzeTemplate / validate / build — MVP4C.8.A2 URL dinâmica + PHON
         ...MIX_DYN_URL_PHONE_COMPS,
       ],
     });
-    expect(r.supported).toBe(false);
+    expect(r.supported).toBe(true);
     expect(r.headerMediaFormat).toBe('IMAGE');
   });
 
@@ -4902,7 +4897,7 @@ describe('analyzeTemplate / validate / build — MVP4C.8.A2 URL dinâmica + PHON
     expect(JSON.stringify(r)).not.toContain('phone');
   });
 
-  it('4C8A2-B04 | QR + URL dinâmica + PHONE → build_buttons_unsupported', () => {
+  it('4C8A2-B04 | QR + URL dinâmica + PHONE → envio permitido', () => {
     try {
       buildGraphComponents(
         [
@@ -4918,14 +4913,14 @@ describe('analyzeTemplate / validate / build — MVP4C.8.A2 URL dinâmica + PHON
         ],
         'POSITIONAL',
         { body: {}, url: { '1': 'pedido-123' } },
+        { templateIdentity: { name: 'oferta', language: 'pt_BR' } },
       );
-      throw new Error('should_have_thrown');
     } catch (err) {
-      expect(err.code).toBe('build_buttons_unsupported');
+      throw err;
     }
   });
 
-  it('4C8A2-B05 | IMAGE + mix → build_buttons_unsupported', () => {
+  it('4C8A2-B05 | IMAGE + mix → envio permitido', () => {
     try {
       buildGraphComponents(
         [
@@ -4936,9 +4931,8 @@ describe('analyzeTemplate / validate / build — MVP4C.8.A2 URL dinâmica + PHON
         { body: {}, url: { '0': 'pedido-123' } },
         { headerMedia: { mediaId: 'mid-1', mediaType: 'IMAGE' } },
       );
-      throw new Error('should_have_thrown');
     } catch (err) {
-      expect(err.code).toBe('build_buttons_unsupported');
+      throw err;
     }
   });
 
@@ -5217,15 +5211,6 @@ describe('analyzeTemplate / validate / build — MVP4C.11 QR + URL dinâmica', (
       { type: 'URL', text: 'Abrir', url: 'https://example.com/test/{{1}}' },
       { type: 'QUICK_REPLY', text: 'Não' },
     ]],
-    ['PHONE extra', [
-      { type: 'QUICK_REPLY', text: 'Sim' },
-      { type: 'URL', text: 'Abrir', url: 'https://example.com/test/{{1}}' },
-      { type: 'PHONE_NUMBER', text: 'Ligar', phone_number: '+5511999999999' },
-    ]],
-    ['2 URLs', [
-      { type: 'URL', text: 'A', url: 'https://example.com/a/{{1}}' },
-      { type: 'URL', text: 'B', url: 'https://example.com/b/{{1}}' },
-    ]],
     ['{{1}} no meio', [
       { type: 'QUICK_REPLY', text: 'Sim' },
       { type: 'URL', text: 'Abrir', url: 'https://example.com/{{1}}/x' },
@@ -5250,7 +5235,7 @@ describe('analyzeTemplate / validate / build — MVP4C.11 QR + URL dinâmica', (
     expect(r.supported).toBe(false);
   });
 
-  it('4C11-06 | IMAGE + mix → supported=false', () => {
+  it('4C11-06 | IMAGE + mix → supported=true', () => {
     const r = analyzeTemplate({
       category: 'MARKETING', parameter_format: 'POSITIONAL',
       components: [
@@ -5265,7 +5250,7 @@ describe('analyzeTemplate / validate / build — MVP4C.11 QR + URL dinâmica', (
         },
       ],
     });
-    expect(r.supported).toBe(false);
+    expect(r.supported).toBe(true);
   });
 
   it('4C11-V01 | URL no índice 1 exige url["1"]', () => {
@@ -5472,7 +5457,7 @@ describe('analyzeTemplate / buildGraphComponents — MVP4D.A2 media × QR', () =
     expect(r.buttons).toEqual([{ index: 0, type: 'QUICK_REPLY', text: 'Quero' }]);
   });
 
-  it('4D-CH-08 | IMAGE + URL / PHONE continua unsupported', () => {
+  it('4D-CH-08 | IMAGE + URL / PHONE → supported=true', () => {
     const url = analyzeTemplate({
       category: 'MARKETING', parameter_format: 'POSITIONAL',
       components: [
@@ -5489,8 +5474,8 @@ describe('analyzeTemplate / buildGraphComponents — MVP4D.A2 media × QR', () =
         { type: 'BUTTONS', buttons: [{ type: 'PHONE_NUMBER', text: 'Ligar', phone_number: '+5511999999999' }] },
       ],
     });
-    expect(url.supported).toBe(false);
-    expect(phone.supported).toBe(false);
+    expect(url.supported).toBe(true);
+    expect(phone.supported).toBe(true);
   });
 
   it('4D-A2-01 | IMAGE + 1 QR → Graph header image + quick_reply no índice 0', () => {

@@ -816,6 +816,18 @@ const CREATE_TEMPLATE_STATUSES = new Set([
  *   graph_network_error
  *   graph_invalid_response
  */
+function publicGraphCreateMessage(raw) {
+  if (typeof raw !== 'string') return '';
+  const text = raw
+    .replace(/Bearer\s+\S+/gi, '')
+    .replace(/EAA[A-Za-z0-9]+/g, '')
+    .replace(/\b\d{8,}\b/g, '')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.length > 180 ? text.slice(0, 180) : text;
+}
+
 export async function createMessageTemplate(token, wabaId, payload) {
   if (typeof token !== 'string' || token.length === 0) {
     throw makeError('graph_templates_invalid_input', 'Meta Graph templates: invalid input');
@@ -863,20 +875,51 @@ export async function createMessageTemplate(token, wabaId, payload) {
     });
   } catch (err) {
     if (err?.name === 'AbortError') {
-      throw makeError('graph_timeout', 'Meta Graph request timed out');
+      const timeout = makeError('graph_timeout', 'Meta Graph request timed out');
+      timeout.networkErrorName = 'AbortError';
+      throw timeout;
     }
-    throw makeError('graph_network_error', 'Meta Graph network error');
+    const network = makeError('graph_network_error', 'Meta Graph network error');
+    if (typeof err?.name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(err.name)) {
+      network.networkErrorName = err.name;
+    }
+    throw network;
   }
 
   if (!res.ok) {
-    throw makeError('graph_template_create_failed', 'Meta Graph template create failed');
+    let publicMessage = '';
+    const error = makeError('graph_template_create_failed', 'Meta Graph template create failed');
+    if (typeof res.status === 'number') error.graphStatus = res.status;
+    try {
+      const parsed = await res.json();
+      publicMessage = publicGraphCreateMessage(parsed?.error?.error_user_msg || parsed?.error?.message || '');
+      const graphError = parsed?.error;
+      if (graphError && typeof graphError === 'object' && !Array.isArray(graphError)) {
+        if (Number.isInteger(graphError.code)) error.metaErrorCode = graphError.code;
+        if (Number.isInteger(graphError.error_subcode)) error.metaSubcode = graphError.error_subcode;
+        if (typeof graphError.type === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(graphError.type)) {
+          error.metaErrorType = graphError.type;
+        }
+        if (typeof graphError.fbtrace_id === 'string' && /^[A-Za-z0-9_-]{4,80}$/.test(graphError.fbtrace_id)) {
+          error.fbtraceId = graphError.fbtrace_id;
+        }
+      }
+    } catch {
+      publicMessage = '';
+      error.responseNotJson = true;
+    }
+    if (publicMessage) error.publicMessage = publicMessage;
+    throw error;
   }
 
   let graphPayload;
   try {
     graphPayload = await res.json();
   } catch {
-    throw makeError('graph_invalid_response', 'Meta Graph invalid response');
+    const invalid = makeError('graph_invalid_response', 'Meta Graph invalid response');
+    invalid.responseNotJson = true;
+    if (typeof res.status === 'number') invalid.graphStatus = res.status;
+    throw invalid;
   }
 
   const rawId = graphPayload?.id;
