@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const migrationSql = readFileSync(resolve(
   here,
-  '../../../../../supabase/migrations/20261214193000_whatsapp_instance_sync_state.sql',
+  '../../../../../supabase/migrations/20261214201837_whatsapp_instance_sync_state.sql',
 ), 'utf8')
 const { default: EmbeddedPostgres } = await import(pathToFileURL(
   '/tmp/lovoo-s12-pgkit/node_modules/embedded-postgres/dist/index.js',

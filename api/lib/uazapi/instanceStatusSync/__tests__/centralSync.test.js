@@ -751,7 +751,7 @@ describe('endpoint com a flag ligada, ainda em mock', () => {
 
 describe('contrato da migration, sem executar no banco', () => {
   const sql = readFileSync(
-    new URL('../../../../../supabase/migrations/20261214193000_whatsapp_instance_sync_state.sql', import.meta.url),
+    new URL('../../../../../supabase/migrations/20261214201837_whatsapp_instance_sync_state.sql', import.meta.url),
     'utf8',
   )
 
