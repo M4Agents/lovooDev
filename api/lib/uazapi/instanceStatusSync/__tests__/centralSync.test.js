@@ -56,7 +56,7 @@ function createSyncModel(rows) {
           if (!['connected', 'disconnected', 'connecting'].includes(row.status)) return false
           if (state.company_id !== row.company_id) return false
           if (p_company_id && state.company_id !== p_company_id) return false
-          if (!p_company_id && state.next_check_at > now) return false
+          if (state.next_check_at > now) return false
           if (state.locked_until != null && state.locked_until > now) return false
           if (pass === 1 && companies.includes(state.company_id)) return false
           return true
@@ -541,6 +541,42 @@ describe('motor com reserva simulada', () => {
   })
 })
 
+describe('atualização manual respeita backoff', () => {
+  it('espera o intervalo após sucesso, o Retry-After e a reserva da outra aba', () => {
+    const model = createSyncModel([
+      row('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1', COMPANY_A),
+    ])
+    const first = model.reserve({ p_limit: 1, p_ttl_seconds: 12, p_company_id: COMPANY_A })
+    const secondTab = model.reserve({ p_limit: 1, p_ttl_seconds: 12, p_company_id: COMPANY_A })
+    expect(first.data).toHaveLength(1)
+    expect(secondTab.data).toHaveLength(0)
+    model.apply({
+      p_instance_id: first.data[0].instance_id,
+      p_company_id: COMPANY_A,
+      p_lock_token: first.data[0].lock_token,
+      p_observed_status: 'connected',
+      p_error_code: null,
+      p_retry_seconds: 30,
+    })
+    expect(model.reserve({ p_limit: 1, p_ttl_seconds: 12, p_company_id: COMPANY_A }).data).toHaveLength(0)
+    model.setNow(model.now() + 59_000)
+    expect(model.reserve({ p_limit: 1, p_ttl_seconds: 12, p_company_id: COMPANY_A }).data).toHaveLength(0)
+    model.setNow(model.now() + 300_000)
+    const renewed = model.reserve({ p_limit: 1, p_ttl_seconds: 12, p_company_id: COMPANY_A })
+    expect(renewed.data).toHaveLength(1)
+    model.apply({
+      p_instance_id: renewed.data[0].instance_id,
+      p_company_id: COMPANY_A,
+      p_lock_token: renewed.data[0].lock_token,
+      p_observed_status: null,
+      p_error_code: 'http_429',
+      p_retry_seconds: 864_000,
+    })
+    model.setNow(model.now() + 120_000)
+    expect(model.reserve({ p_limit: 1, p_ttl_seconds: 12, p_company_id: COMPANY_A }).data).toHaveLength(0)
+  })
+})
+
 describe('gravação de cada resultado sem esperar o lote', () => {
   it('grava o resultado rápido enquanto outra verificação ainda está no HTTP', async () => {
     const model = createSyncModel([
@@ -720,7 +756,10 @@ describe('contrato da migration, sem executar no banco', () => {
   )
 
   it('exige reserva curta, integridade e revogação de anon e authenticated', () => {
-    expect(sql).toContain('FOR UPDATE OF s SKIP LOCKED')
+    expect(sql).toContain('FOR UPDATE SKIP LOCKED')
+    expect(sql).toContain("SET LOCAL lock_timeout = '3s'")
+    expect(sql).toContain("SET LOCAL statement_timeout = '30s'")
+    expect(sql).not.toMatch(/p_company_id IS NOT NULL\s+OR s\.next_check_at/)
     expect(sql).toContain('ENABLE ROW LEVEL SECURITY')
     expect(sql).toContain('FORCE ROW LEVEL SECURITY')
     expect(sql).toContain('REVOKE ALL ON TABLE public.whatsapp_instance_sync_state FROM PUBLIC')
