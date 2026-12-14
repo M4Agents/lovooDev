@@ -497,6 +497,202 @@ try {
   await sessionB.end()
   await authInsert.end()
 
+  await query(version, `
+    INSERT INTO public.whatsapp_life_instances
+      (id, company_id, instance_name, status, provider_type, provider_token)
+    VALUES
+      ('a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1', '${COMPANY_A}', 'manual-60', 'connected', 'uazapi', 'synthetic-manual'),
+      ('a2a2a2a2-a2a2-42a2-82a2-a2a2a2a2a2a2', '${COMPANY_A}', 'aba', 'connected', 'uazapi', 'synthetic-tab'),
+      ('b1b1b1b1-b1b1-41b1-81b1-b1b1b1b1b1b1', '${COMPANY_B}', 'corrida-token', 'connected', 'uazapi', 'synthetic-race-token'),
+      ('b2b2b2b2-b2b2-42b2-82b2-b2b2b2b2b2b2', '${COMPANY_B}', 'corrida-empresa', 'connected', 'uazapi', 'synthetic-race-company'),
+      ('b3b3b3b3-b3b3-43b3-83b3-b3b3b3b3b3b3', '${COMPANY_B}', 'corrida-exclusao', 'connected', 'uazapi', 'synthetic-race-delete'),
+      ('b4b4b4b4-b4b4-44b4-84b4-b4b4b4b4b4b4', '${COMPANY_A}', 'corrida-qr', 'disconnected', 'uazapi', 'synthetic-race-qr'),
+      ('b5b5b5b5-b5b5-45b5-85b5-b5b5b5b5b5b5', '${COMPANY_A}', 'espera-lock', 'connected', 'uazapi', 'synthetic-wait'),
+      ('b6b6b6b6-b6b6-46b6-86b6-b6b6b6b6b6b6', '${COMPANY_C}', 'reserva-nova', 'connected', 'uazapi', 'synthetic-later')
+  `)
+  await query(version, `
+    UPDATE public.whatsapp_instance_sync_state
+       SET next_check_at = clock_timestamp() + interval '1 day',
+           lock_token = NULL, locked_until = NULL
+  `)
+
+  const manualFirst = await reserveOne('a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1')
+  await query(version, `
+    SELECT result_code FROM public.apply_whatsapp_instance_sync_result($1, $2, $3, 'connected', NULL, 30)
+  `, [manualFirst.instance_id, manualFirst.company_id, manualFirst.lock_token])
+  const manualGap = await query(version, `
+    SELECT extract(epoch FROM (next_check_at - clock_timestamp()))::int AS seconds
+    FROM public.whatsapp_instance_sync_state
+    WHERE instance_id = 'a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1'
+  `)
+  const manualAgain = await query(version, `
+    SELECT instance_id FROM public.reserve_whatsapp_instance_sync(5, 12, '${COMPANY_A}')
+    WHERE instance_id = 'a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1'
+  `)
+  check(manualGap.rows[0].seconds >= 60, 'sucesso manual ficou abaixo de 60 segundos')
+  check(manualAgain.rows.length === 0, 'atualização manual repetiu a consulta após sucesso')
+
+  const retryManual = await reserveOne('a2a2a2a2-a2a2-42a2-82a2-a2a2a2a2a2a2')
+  await query(version, `
+    SELECT public.apply_whatsapp_instance_sync_result($1, $2, $3, NULL, 'http_429', 864000)
+  `, [retryManual.instance_id, retryManual.company_id, retryManual.lock_token])
+  const retryBlocked = await query(version, `
+    SELECT instance_id FROM public.reserve_whatsapp_instance_sync(5, 12, '${COMPANY_A}')
+    WHERE instance_id = 'a2a2a2a2-a2a2-42a2-82a2-a2a2a2a2a2a2'
+  `)
+  check(retryBlocked.rows.length === 0, 'atualização manual ignorou Retry-After')
+
+  await query(version, `
+    UPDATE public.whatsapp_instance_sync_state
+       SET next_check_at = clock_timestamp() + interval '1 day',
+           lock_token = NULL, locked_until = NULL
+  `)
+  await query(version, `
+    UPDATE public.whatsapp_instance_sync_state
+       SET next_check_at = clock_timestamp(), lock_token = NULL, locked_until = NULL
+     WHERE instance_id = 'b5b5b5b5-b5b5-45b5-85b5-b5b5b5b5b5b5'
+  `)
+  const tabLeft = await connect(55432)
+  const tabRight = await connect(55432)
+  const [tabA, tabB] = await Promise.all([
+    query(tabLeft, `SELECT instance_id FROM public.reserve_whatsapp_instance_sync(1, 12, '${COMPANY_A}')`),
+    query(tabRight, `SELECT instance_id FROM public.reserve_whatsapp_instance_sync(1, 12, '${COMPANY_A}')`),
+  ])
+  const tabIds = [...tabA.rows, ...tabB.rows].map((row) => row.instance_id)
+  check(tabIds.length === 1, 'duas abas reservaram a mesma instância')
+  await tabLeft.end()
+  await tabRight.end()
+
+  async function race(id, mutation) {
+    await query(version, `
+      UPDATE public.whatsapp_instance_sync_state
+         SET next_check_at = clock_timestamp(), lock_token = NULL, locked_until = NULL,
+             reserved_status = NULL, reserved_token_hash = NULL, reserved_updated_at = NULL
+       WHERE instance_id = $1
+    `, [id])
+    const reserved = await query(version, `
+      SELECT instance_id, company_id, lock_token, instance_status
+      FROM public.reserve_whatsapp_instance_sync(10, 12, NULL)
+      WHERE instance_id = $1
+    `, [id])
+    check(reserved.rows.length === 1, `não reservou ${id}`)
+    if (!reserved.rows[0]) return
+    const before = await query(version, `SELECT status FROM public.whatsapp_life_instances WHERE id = $1`, [id])
+    const left = await connect(55432)
+    const right = await connect(55432)
+    const started = Date.now()
+    const results = await Promise.allSettled([
+      query(left, `
+        SELECT result_code FROM public.apply_whatsapp_instance_sync_result($1, $2, $3, 'disconnected', NULL, 30)
+      `, [reserved.rows[0].instance_id, reserved.rows[0].company_id, reserved.rows[0].lock_token]),
+      mutation(right, id),
+    ])
+    check(Date.now() - started < 8000, `concorrência de ${id} excedeu 8 segundos`)
+    check(results.every((item) => item.status === 'fulfilled'), `deadlock ou falha em ${id}: ${results.filter((item) => item.status === 'rejected').map((item) => item.reason?.message).join(' | ')}`)
+    const after = await query(version, `SELECT status FROM public.whatsapp_life_instances WHERE id = $1`, [id])
+    check(after.rows[0].status === 'connected' || after.rows[0].status === 'disconnected', `status inesperado após corrida ${id}: ${after.rows[0].status}`)
+    await left.end()
+    await right.end()
+  }
+
+  await race('b1b1b1b1-b1b1-41b1-81b1-b1b1b1b1b1b1', (client, id) => query(client, `
+    UPDATE public.whatsapp_life_instances SET provider_token = 'synthetic-race-token-2' WHERE id = $1
+  `, [id]))
+  await race('b2b2b2b2-b2b2-42b2-82b2-b2b2b2b2b2b2', (client, id) => query(client, `
+    UPDATE public.whatsapp_life_instances SET company_id = '${COMPANY_C}' WHERE id = $1
+  `, [id]))
+  await race('b3b3b3b3-b3b3-43b3-83b3-b3b3b3b3b3b3', (client, id) => query(client, `
+    UPDATE public.whatsapp_life_instances SET deleted_at = clock_timestamp() WHERE id = $1
+  `, [id]))
+  await race('b4b4b4b4-b4b4-44b4-84b4-b4b4b4b4b4b4', (client, id) => query(client, `
+    UPDATE public.whatsapp_life_instances SET status = 'connected' WHERE id = $1
+  `, [id]))
+
+  const cronSide = await connect(55432)
+  const manualSide = await connect(55432)
+  const [cronRows, manualRows] = await Promise.all([
+    query(cronSide, 'SELECT instance_id FROM public.reserve_whatsapp_instance_sync(5, 12, NULL)'),
+    query(manualSide, `SELECT instance_id, company_id FROM public.reserve_whatsapp_instance_sync(5, 12, '${COMPANY_B}')`),
+  ])
+  const mixed = [...cronRows.rows, ...manualRows.rows].map((row) => row.instance_id)
+  check(new Set(mixed).size === mixed.length, 'cron e atualização manual reservaram a mesma instância')
+  check(manualRows.rows.every((row) => row.company_id === COMPANY_B), 'manual concorrente saiu da empresa')
+  await cronSide.end()
+  await manualSide.end()
+
+  await query(version, `
+    UPDATE public.whatsapp_instance_sync_state
+       SET next_check_at = clock_timestamp() + interval '1 day',
+           lock_token = NULL, locked_until = NULL
+  `)
+  await query(version, `
+    UPDATE public.whatsapp_instance_sync_state
+       SET next_check_at = clock_timestamp(), lock_token = NULL, locked_until = NULL
+     WHERE instance_id = 'b5b5b5b5-b5b5-45b5-85b5-b5b5b5b5b5b5'
+  `)
+  const waiting = await query(version, `
+    SELECT instance_id, company_id, lock_token
+    FROM public.reserve_whatsapp_instance_sync(1, 8, NULL)
+    WHERE instance_id = 'b5b5b5b5-b5b5-45b5-85b5-b5b5b5b5b5b5'
+  `)
+  check(waiting.rows.length === 1, 'não reservou a instância da espera')
+  const statusWhileWaiting = await query(version, `
+    SELECT status FROM public.whatsapp_life_instances
+    WHERE id = 'b5b5b5b5-b5b5-45b5-85b5-b5b5b5b5b5b5'
+  `)
+  const locker = await connect(55432)
+  const applier = await connect(55432)
+  await query(locker, 'BEGIN')
+  await query(locker, `
+    SELECT id FROM public.whatsapp_life_instances
+    WHERE id = 'b5b5b5b5-b5b5-45b5-85b5-b5b5b5b5b5b5'
+    FOR UPDATE
+  `)
+  const lateApply = query(applier, `
+    SELECT result_code FROM public.apply_whatsapp_instance_sync_result($1, $2, $3, 'disconnected', NULL, 30)
+  `, [waiting.rows[0].instance_id, waiting.rows[0].company_id, waiting.rows[0].lock_token])
+  await query(version, 'SELECT pg_sleep(9)')
+  await query(locker, 'COMMIT')
+  const lateResult = await lateApply
+  const statusAfterWait = await query(version, `
+    SELECT status FROM public.whatsapp_life_instances
+    WHERE id = 'b5b5b5b5-b5b5-45b5-85b5-b5b5b5b5b5b5'
+  `)
+  check(lateResult.rows[0].result_code === 'expired_lock', 'reserva vencida durante o bloqueio foi aplicada')
+  check(statusAfterWait.rows[0].status === statusWhileWaiting.rows[0].status, 'status mudou com reserva vencida na espera')
+  await locker.end()
+  await applier.end()
+
+  await query(version, `
+    UPDATE public.whatsapp_instance_sync_state
+       SET next_check_at = clock_timestamp() + interval '1 day'
+     WHERE instance_id <> 'b6b6b6b6-b6b6-46b6-86b6-b6b6b6b6b6b6'
+       AND lock_token IS NULL
+  `)
+  const later = await reserveOne('b6b6b6b6-b6b6-46b6-86b6-b6b6b6b6b6b6')
+  await query(version, `
+    UPDATE public.whatsapp_instance_sync_state
+       SET locked_until = clock_timestamp() - interval '1 second'
+     WHERE instance_id = $1
+  `, [later.instance_id])
+  const replacement = await query(version, `
+    SELECT lock_token FROM public.reserve_whatsapp_instance_sync(10, 12, NULL)
+    WHERE instance_id = $1
+  `, [later.instance_id])
+  const stale = await query(version, `
+    SELECT result_code FROM public.apply_whatsapp_instance_sync_result($1, $2, $3, 'disconnected', NULL, 30)
+  `, [later.instance_id, later.company_id, later.lock_token])
+  const kept = await query(version, `
+    SELECT lock_token, status
+    FROM public.whatsapp_instance_sync_state s
+    JOIN public.whatsapp_life_instances i ON i.id = s.instance_id
+    WHERE s.instance_id = $1
+  `, [later.instance_id])
+  check(replacement.rows.length === 1, 'fila não recuperou a reserva vencida')
+  check(stale.rows[0].result_code === 'lock_mismatch', 'resultado antigo sobrescreveu a reserva nova')
+  check(kept.rows[0].lock_token === replacement.rows[0].lock_token, 'reserva posterior foi apagada')
+  check(kept.rows[0].status === 'connected', 'resultado antigo alterou o status')
+
   const sizes = [31, 100, 500, 1000, 2500]
   let existing = Number((await query(version, 'SELECT count(*)::int AS n FROM public.whatsapp_life_instances')).rows[0].n)
   for (const size of sizes) {
