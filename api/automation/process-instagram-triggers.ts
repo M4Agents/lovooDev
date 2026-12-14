@@ -427,7 +427,9 @@ async function releaseStuckSchedules(supabase: any, now: string) {
 //
 // Orçamento: performance.now() é monotônico. Nenhuma leitura ou atualização
 // nova começa depois de 3s. A primeira condição para aos 1,5s para a segunda
-// ainda ter reserva. A operação já iniciada é aguardada até o fim.
+// ainda ter reserva. O restante é medido de novo imediatamente antes do
+// AbortSignal. Se o orçamento fechou enquanto a consulta era montada, a
+// leitura não começa. A escrita já enviada continua até o fim.
 // Leituras recebem AbortSignal quando o builder expõe abortSignal. O
 // @supabase/postgrest-js usado aqui repassa esse sinal ao fetch. Cancelar a
 // leitura não grava. Atualizações não são canceladas: abortar o HTTP não
@@ -492,10 +494,12 @@ async function recoverAbandonedClass(
 
   let candidates: AbandonedCandidate[] = []
   try {
+    const built = selectAbandoned(supabase, scope.stuckBefore, scope.runtime, scope.lockThreshold)
     const remaining = scope.limitMs - recoveryElapsed(scope.started)
-    let query = selectAbandoned(supabase, scope.stuckBefore, scope.runtime, scope.lockThreshold)
-    const timer = attachReadAbort(query, remaining)
-    if (timer) query = timer.query
+    if (remaining <= 0) return
+    const timer = attachReadAbort(built, remaining)
+    if (!timer && !recoveryOpen(scope.started, scope.limitMs)) return
+    const query = timer?.query ?? built
     try {
       const result = await query
       if (result?.error) {
