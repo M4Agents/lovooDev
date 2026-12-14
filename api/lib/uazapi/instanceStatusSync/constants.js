@@ -11,7 +11,8 @@ export const RESERVATION_TTL_SECONDS = 12
 export const MAX_DURATION_SECONDS = 30
 export const MAX_DURATION_BUDGET_MS = 25000
 export const BACKOFF_SECONDS = [30, 60, 120, 240, 900]
-export const RETRY_AFTER_CAP_SECONDS = 7 * 24 * 60 * 60
+// Teto do parâmetro integer do PostgreSQL. Não encurta um Retry-After real.
+export const MAX_RETRY_SECONDS = 2147483647
 export const TERMINAL_BACKOFF_SECONDS = 900
 
 export const ELIGIBLE_STATUSES = ['connected', 'disconnected', 'connecting']

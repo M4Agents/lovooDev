@@ -194,7 +194,18 @@ describe('travas do motor', () => {
     expect(syncEngineDecision({ UAZAPI_STATUS_SYNC_ENABLED: 'true', CRON_SECRET: 's', VERCEL_ENV: 'production' }).reason).toBe('cron_disabled')
     expect(syncEngineDecision({ UAZAPI_STATUS_SYNC_ENABLED: 'true', CRON_ENABLED: 'true', VERCEL_ENV: 'production' }).reason).toBe('missing_secret')
     expect(syncEngineDecision({ UAZAPI_STATUS_SYNC_ENABLED: 'true', CRON_ENABLED: 'true', CRON_SECRET: 's', VERCEL_ENV: 'preview' }).reason).toBe('environment')
-    expect(syncEngineDecision({ UAZAPI_STATUS_SYNC_ENABLED: 'true', CRON_ENABLED: 'true', CRON_SECRET: 's', VERCEL_ENV: 'production' }).run).toBe(true)
+    const production = {
+      UAZAPI_STATUS_SYNC_ENABLED: 'true',
+      CRON_ENABLED: 'true',
+      CRON_SECRET: 's',
+      VERCEL_ENV: 'production',
+      VERCEL_GIT_REPO_OWNER: 'M4Agents',
+      VERCEL_GIT_REPO_SLUG: 'loovocrm',
+    }
+    expect(syncEngineDecision(production).run).toBe(true)
+    expect(syncEngineDecision({ ...production, VERCEL_GIT_REPO_SLUG: 'lovooDev' }).reason).toBe('project')
+    expect(syncEngineDecision({ ...production, VERCEL_GIT_REPO_OWNER: 'other' }).reason).toBe('project')
+    expect(syncEngineDecision({ ...production, VERCEL_GIT_REPO_SLUG: undefined, VERCEL_GIT_REPO_OWNER: undefined }).reason).toBe('project')
     expect(manualEngineEnabled({})).toBe(false)
     expect(manualEngineEnabled({ UAZAPI_STATUS_SYNC_ENABLED: 'true' })).toBe(true)
   })
@@ -233,6 +244,13 @@ describe('classificação e backoff com mocks', () => {
       nowMs: 0,
       random: () => 0,
     })).toBe(1800)
+    expect(retryDelaySeconds({
+      code: 'http_429',
+      failureCount: 1,
+      retryAfter: String(10 * 24 * 60 * 60),
+      nowMs: 0,
+      random: () => 0,
+    })).toBe(10 * 24 * 60 * 60)
   })
 })
 
@@ -523,6 +541,45 @@ describe('motor com reserva simulada', () => {
   })
 })
 
+describe('gravação de cada resultado sem esperar o lote', () => {
+  it('grava o resultado rápido enquanto outra verificação ainda está no HTTP', async () => {
+    const model = createSyncModel([
+      row('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1', COMPANY_A, { provider_token: 'fast' }),
+      row('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1', COMPANY_B, { provider_token: 'slow' }),
+    ])
+    let slowFinished = false
+    let appliedWhileSlowOpen = false
+    let releaseSlow
+    const slowGate = new Promise((resolve) => { releaseSlow = resolve })
+    const running = runCentralSync({
+      mode: 'cron',
+      concurrency: 2,
+      fetchImpl: async (_url, options) => {
+        if (options.headers.token === 'slow') {
+          await slowGate
+          slowFinished = true
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          json: async () => ({ status: { connected: false } }),
+        }
+      },
+      reserve: model.reserve,
+      apply: async (args) => {
+        if (!slowFinished) appliedWhileSlowOpen = true
+        return model.apply(args)
+      },
+      now: model.now,
+      random: () => 0,
+    })
+    await vi.waitFor(() => expect(appliedWhileSlowOpen).toBe(true))
+    releaseSlow()
+    await running
+  })
+})
+
 describe('resposta inválida no motor simulado', () => {
   it('não desconecta quando o JSON do provedor não pode ser lido', async () => {
     const model = createSyncModel([
@@ -565,6 +622,8 @@ describe('endpoint com a flag ligada, ainda em mock', () => {
     CRON_ENABLED: 'true',
     CRON_SECRET: 'cron-secret-value',
     VERCEL_ENV: 'production',
+    VERCEL_GIT_REPO_OWNER: 'M4Agents',
+    VERCEL_GIT_REPO_SLUG: 'loovocrm',
     SUPABASE_ANON_KEY: 'anon-test-key',
   }
 
@@ -582,6 +641,23 @@ describe('endpoint com a flag ligada, ainda em mock', () => {
     })
     expect(res.statusCode).toBe(200)
     expect(res.body).toEqual({ success: true, mode: 'cron', scan: 'disabled', reason: 'environment' })
+    expect(admin).toBe(false)
+  })
+
+  it('não varre o projeto DEV mesmo quando a Vercel chama o ambiente de production', async () => {
+    let admin = false
+    const res = response()
+    await handleSyncWhatsappStatus({
+      method: 'GET',
+      headers: { authorization: 'Bearer cron-secret-value' },
+      query: {},
+    }, res, {
+      env: { ...enabled, VERCEL_GIT_REPO_SLUG: 'lovooDev' },
+      createAdmin() { admin = true },
+      fetchImpl: async () => { throw new Error('não deveria consultar') },
+    })
+    expect(res.statusCode).toBe(200)
+    expect(res.body.reason).toBe('project')
     expect(admin).toBe(false)
   })
 
@@ -659,6 +735,10 @@ describe('contrato da migration, sem executar no banco', () => {
     expect(sql).toContain("result_code := 'unchanged'")
     expect(sql).toContain('connected_at = CASE')
     expect(sql).toContain('SET search_path = \'\'')
+    expect(sql).toContain("SET lock_timeout = '3s'")
+    expect(sql).toContain('reserved_updated_at')
+    expect(sql).not.toContain('604800')
+    expect(sql).not.toContain('GRANT EXECUTE ON FUNCTION public.sync_whatsapp_instance_state_from_instance()')
   })
 
   it('prepara o cron local sem ligar a flag', () => {

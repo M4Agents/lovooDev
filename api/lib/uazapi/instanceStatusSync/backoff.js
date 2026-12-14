@@ -1,6 +1,6 @@
 import {
   BACKOFF_SECONDS,
-  RETRY_AFTER_CAP_SECONDS,
+  MAX_RETRY_SECONDS,
   TERMINAL_BACKOFF_SECONDS,
 } from './constants.js'
 
@@ -16,14 +16,15 @@ export function retryAfterSeconds(header, nowMs) {
   if (header == null) return null
   const trimmed = String(header).trim()
   if (!trimmed) return null
-  if (/^\d+$/.test(trimmed)) {
-    return Math.min(Number(trimmed), RETRY_AFTER_CAP_SECONDS)
-  }
+  if (/^\d+$/.test(trimmed)) return boundRetry(Number(trimmed))
   const parsed = Date.parse(trimmed)
   if (Number.isNaN(parsed)) return null
-  const seconds = Math.ceil((parsed - nowMs) / 1000)
-  if (seconds < 0) return 0
-  return Math.min(seconds, RETRY_AFTER_CAP_SECONDS)
+  return boundRetry(Math.ceil((parsed - nowMs) / 1000))
+}
+
+function boundRetry(seconds) {
+  if (!Number.isFinite(seconds)) return null
+  return Math.min(Math.max(Math.floor(seconds), 0), MAX_RETRY_SECONDS)
 }
 
 export function retryDelaySeconds({ code, failureCount, retryAfter, nowMs, random }) {
