@@ -22,7 +22,7 @@ const { mockOrder, mockEq2, mockEq1, mockSelect, mockFrom, mockRpc } = vi.hoiste
   const mockEq1    = vi.fn(() => ({ eq: mockEq2 }))
   const mockSelect = vi.fn(() => ({ eq: mockEq1 }))
   const mockFrom   = vi.fn(() => ({ select: mockSelect }))
-  // rpc é chamado por syncInstancesStatusBackground — devolvemos sucesso silencioso
+  // A abertura do chat não dispara mais a RPC antiga.
   const mockRpc    = vi.fn().mockResolvedValue({ data: null, error: null })
   return { mockOrder, mockEq2, mockEq1, mockSelect, mockFrom, mockRpc }
 })
@@ -96,9 +96,21 @@ describe('chatApi.getCompanyInstances — MVP3C.3 Etapa 0 (SELECT explícito)', 
     expect(mockEq2).toHaveBeenCalledWith('status', 'connected')
   })
 
-  it('CI-05: a abertura ainda dispara a RPC antiga antes do S2', async () => {
+  it('CI-05: abrir o chat, o painel e o agendamento não dispara a RPC antiga', async () => {
     await chatApi.getCompanyInstances('company-test-001')
-    expect(mockRpc).toHaveBeenCalledWith('sync_all_instances_status', { p_company_id: 'company-test-001' })
+    expect(mockRpc).not.toHaveBeenCalled()
+    const chat = await import('node:fs').then((fs) => fs.readFileSync(
+      new URL('../chatApi.ts', import.meta.url),
+      'utf8',
+    ))
+    const lead = await import('node:fs').then((fs) => fs.readFileSync(
+      new URL('../../../components/WhatsAppChat/LeadPanel/LeadPanel.tsx', import.meta.url),
+      'utf8',
+    ))
+    expect(chat).not.toContain('sync_all_instances_status')
+    expect(lead).toContain('getCompanyInstances')
+    expect(lead).toContain('scheduleMessage')
+    expect(lead).not.toContain('sync_all_instances_status')
   })
 
   it('CI-06: a leitura direta do banco não dispara a RPC', async () => {

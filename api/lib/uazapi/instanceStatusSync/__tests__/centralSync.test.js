@@ -888,6 +888,6 @@ describe('contrato da migration, sem executar no banco', () => {
     expect(vercel).toContain('"schedule": "* * * * *"')
     expect(vercel).toContain('"api/sync-whatsapp-status.js": { "maxDuration": 30 }')
     const chat = readFileSync(new URL('../../../../../src/services/chat/chatApi.ts', import.meta.url), 'utf8')
-    expect(chat).toContain('sync_all_instances_status')
+    expect(chat).not.toContain('sync_all_instances_status')
   })
 })
