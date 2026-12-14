@@ -3,6 +3,10 @@
 -- A impressão do token existe só enquanto a reserva está aberta e é apagada
 -- ao concluí-la. A tabela não entra no Realtime.
 -- Não aplicar no banco compartilhado sem autorização própria.
+-- lock_timeout limita a espera por whatsapp_life_instances. A migration
+-- inteira precisa correr numa transação: qualquer erro desfaz a tabela.
+
+SET lock_timeout = '3s';
 
 CREATE TABLE public.whatsapp_instance_sync_state (
   instance_id uuid PRIMARY KEY REFERENCES public.whatsapp_life_instances(id) ON DELETE CASCADE,
@@ -16,6 +20,7 @@ CREATE TABLE public.whatsapp_instance_sync_state (
   last_error_code text,
   reserved_status text,
   reserved_token_hash text,
+  reserved_updated_at timestamp,
   CONSTRAINT whatsapp_instance_sync_state_failure_count_check CHECK (failure_count >= 0),
   CONSTRAINT whatsapp_instance_sync_state_error_code_check CHECK (
     last_error_code IS NULL OR char_length(last_error_code) <= 32
@@ -69,7 +74,7 @@ BEGIN
           lock_token = NULL,
           locked_until = NULL,
           reserved_status = NULL,
-          reserved_token_hash = NULL;
+          reserved_token_hash = NULL, reserved_updated_at = NULL;
     RETURN NEW;
   END IF;
 
@@ -128,6 +133,7 @@ DECLARE
   v_name text;
   v_provider_token text;
   v_failures integer;
+  v_row_updated timestamp;
   v_lock uuid;
   v_until timestamptz;
 BEGIN
@@ -135,8 +141,9 @@ BEGIN
     LOOP
       EXIT WHEN v_picked >= v_limit;
 
-      SELECT s.instance_id, s.company_id, i.status, i.instance_name, i.provider_token, s.failure_count
-        INTO v_id, v_company, v_status, v_name, v_provider_token, v_failures
+      SELECT s.instance_id, s.company_id, i.status, i.instance_name, i.provider_token,
+             s.failure_count, i.updated_at
+        INTO v_id, v_company, v_status, v_name, v_provider_token, v_failures, v_row_updated
       FROM public.whatsapp_instance_sync_state s
       JOIN public.whatsapp_life_instances i
         ON i.id = s.instance_id
@@ -165,13 +172,14 @@ BEGIN
       v_lock := pg_catalog.gen_random_uuid();
       v_until := pg_catalog.clock_timestamp() + pg_catalog.make_interval(secs => v_ttl);
 
-      UPDATE public.whatsapp_instance_sync_state
+      UPDATE public.whatsapp_instance_sync_state AS reserved_row
          SET lock_token = v_lock,
              locked_until = v_until,
              last_attempt_at = pg_catalog.clock_timestamp(),
              reserved_status = v_status,
-             reserved_token_hash = pg_catalog.md5(v_provider_token)
-       WHERE instance_id = v_id;
+             reserved_token_hash = pg_catalog.md5(v_provider_token),
+             reserved_updated_at = v_row_updated
+       WHERE reserved_row.instance_id = v_id;
 
       instance_id := v_id;
       company_id := v_company;
@@ -213,6 +221,8 @@ DECLARE
   v_company uuid;
   v_reserved_status text;
   v_hash text;
+  v_reserved_updated timestamp;
+  v_live_updated timestamp;
   v_live_company uuid;
   v_live_status text;
   v_live_hash text;
@@ -220,13 +230,14 @@ DECLARE
   v_provider text;
   v_observed text := p_observed_status;
   v_error text := left(COALESCE(p_error_code, ''), 32);
-  v_retry integer := LEAST(GREATEST(COALESCE(p_retry_seconds, 30), 0), 604800);
+  v_retry integer := GREATEST(COALESCE(p_retry_seconds, 30), 0);
   v_updated integer := 0;
 BEGIN
   status_changed := false;
 
-  SELECT s.lock_token, s.locked_until, s.company_id, s.reserved_status, s.reserved_token_hash
-    INTO v_lock, v_until, v_company, v_reserved_status, v_hash
+  SELECT s.lock_token, s.locked_until, s.company_id, s.reserved_status, s.reserved_token_hash,
+         s.reserved_updated_at
+    INTO v_lock, v_until, v_company, v_reserved_status, v_hash, v_reserved_updated
   FROM public.whatsapp_instance_sync_state s
   WHERE s.instance_id = p_instance_id
   FOR UPDATE;
@@ -248,7 +259,7 @@ BEGIN
        SET lock_token = NULL,
            locked_until = NULL,
            reserved_status = NULL,
-           reserved_token_hash = NULL,
+           reserved_token_hash = NULL, reserved_updated_at = NULL,
            last_error_code = 'expired_lock',
            next_check_at = pg_catalog.clock_timestamp() + pg_catalog.make_interval(secs => 30)
      WHERE instance_id = p_instance_id
@@ -259,8 +270,8 @@ BEGIN
   END IF;
 
   SELECT i.company_id, i.status, i.deleted_at, i.provider_type,
-         pg_catalog.md5(COALESCE(i.provider_token, ''))
-    INTO v_live_company, v_live_status, v_deleted, v_provider, v_live_hash
+         pg_catalog.md5(COALESCE(i.provider_token, '')), i.updated_at
+    INTO v_live_company, v_live_status, v_deleted, v_provider, v_live_hash, v_live_updated
   FROM public.whatsapp_life_instances i
   WHERE i.id = p_instance_id
   FOR UPDATE;
@@ -270,7 +281,7 @@ BEGIN
        SET lock_token = NULL,
            locked_until = NULL,
            reserved_status = NULL,
-           reserved_token_hash = NULL
+           reserved_token_hash = NULL, reserved_updated_at = NULL
      WHERE instance_id = p_instance_id
        AND lock_token = p_lock_token;
     result_code := 'not_found';
@@ -284,7 +295,7 @@ BEGIN
        SET lock_token = NULL,
            locked_until = NULL,
            reserved_status = NULL,
-           reserved_token_hash = NULL,
+           reserved_token_hash = NULL, reserved_updated_at = NULL,
            next_check_at = pg_catalog.clock_timestamp()
      WHERE instance_id = p_instance_id
        AND lock_token = p_lock_token;
@@ -298,7 +309,7 @@ BEGIN
        SET lock_token = NULL,
            locked_until = NULL,
            reserved_status = NULL,
-           reserved_token_hash = NULL
+           reserved_token_hash = NULL, reserved_updated_at = NULL
      WHERE instance_id = p_instance_id
        AND lock_token = p_lock_token;
     result_code := 'deleted';
@@ -311,7 +322,7 @@ BEGIN
        SET lock_token = NULL,
            locked_until = NULL,
            reserved_status = NULL,
-           reserved_token_hash = NULL,
+           reserved_token_hash = NULL, reserved_updated_at = NULL,
            next_check_at = pg_catalog.clock_timestamp()
      WHERE instance_id = p_instance_id
        AND lock_token = p_lock_token;
@@ -325,7 +336,7 @@ BEGIN
        SET lock_token = NULL,
            locked_until = NULL,
            reserved_status = NULL,
-           reserved_token_hash = NULL,
+           reserved_token_hash = NULL, reserved_updated_at = NULL,
            next_check_at = pg_catalog.clock_timestamp()
      WHERE instance_id = p_instance_id
        AND lock_token = p_lock_token;
@@ -339,7 +350,21 @@ BEGIN
        SET lock_token = NULL,
            locked_until = NULL,
            reserved_status = NULL,
-           reserved_token_hash = NULL,
+           reserved_token_hash = NULL, reserved_updated_at = NULL,
+           next_check_at = pg_catalog.clock_timestamp()
+     WHERE instance_id = p_instance_id
+       AND lock_token = p_lock_token;
+    result_code := 'instance_changed';
+    RETURN NEXT;
+    RETURN;
+  END IF;
+
+  IF v_live_updated IS DISTINCT FROM v_reserved_updated THEN
+    UPDATE public.whatsapp_instance_sync_state
+       SET lock_token = NULL,
+           locked_until = NULL,
+           reserved_status = NULL,
+           reserved_token_hash = NULL, reserved_updated_at = NULL,
            next_check_at = pg_catalog.clock_timestamp()
      WHERE instance_id = p_instance_id
        AND lock_token = p_lock_token;
@@ -358,7 +383,7 @@ BEGIN
        SET lock_token = NULL,
            locked_until = NULL,
            reserved_status = NULL,
-           reserved_token_hash = NULL,
+           reserved_token_hash = NULL, reserved_updated_at = NULL,
            failure_count = failure_count + 1,
            last_error_code = NULLIF(v_error, ''),
            next_check_at = pg_catalog.clock_timestamp() + pg_catalog.make_interval(secs => v_retry)
@@ -374,7 +399,7 @@ BEGIN
        SET lock_token = NULL,
            locked_until = NULL,
            reserved_status = NULL,
-           reserved_token_hash = NULL,
+           reserved_token_hash = NULL, reserved_updated_at = NULL,
            failure_count = 0,
            last_error_code = NULL,
            last_success_at = pg_catalog.clock_timestamp(),
@@ -405,7 +430,7 @@ BEGIN
      SET lock_token = NULL,
          locked_until = NULL,
          reserved_status = NULL,
-         reserved_token_hash = NULL,
+         reserved_token_hash = NULL, reserved_updated_at = NULL,
          failure_count = CASE WHEN v_updated > 0 THEN 0 ELSE failure_count END,
          last_error_code = NULL,
          last_success_at = CASE WHEN v_updated > 0 THEN pg_catalog.clock_timestamp() ELSE last_success_at END,
@@ -487,7 +512,7 @@ BEGIN
     GRANT EXECUTE ON FUNCTION public.reserve_whatsapp_instance_sync(integer, integer, uuid) TO service_role;
     GRANT EXECUTE ON FUNCTION public.apply_whatsapp_instance_sync_result(uuid, uuid, uuid, text, text, integer) TO service_role;
     GRANT EXECUTE ON FUNCTION public.whatsapp_instance_sync_queue_stats() TO service_role;
-    GRANT EXECUTE ON FUNCTION public.sync_whatsapp_instance_state_from_instance() TO service_role;
+    REVOKE ALL ON FUNCTION public.sync_whatsapp_instance_state_from_instance() FROM service_role;
   END IF;
 
   FOREACH role_name IN ARRAY ARRAY['anon', 'authenticated']
@@ -504,8 +529,5 @@ BEGIN
     END IF;
   END LOOP;
 
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-    GRANT EXECUTE ON FUNCTION public.sync_whatsapp_instance_state_from_instance() TO authenticated;
-  END IF;
 END;
 $privileges$;
