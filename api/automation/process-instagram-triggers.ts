@@ -25,8 +25,10 @@
 //
 // Stuck recovery:
 //   - Schedules processing > STUCK_THRESHOLD_MS → pending
-//   - Executions Instagram running > EXEC_STUCK_THRESHOLD_MS → failed
-//     (apenas se execution não tiver locked_at recente)
+//   - Executions Instagram running >= EXEC_STUCK_THRESHOLD_MS → failed
+//     Lock nulo, ou locked_at estritamente anterior a STUCK_THRESHOLD_MS
+//   - No máximo 10 candidatas por condição, 20 updates e 3s de orçamento
+//   - Runtime ausente não entra nesta recuperação
 //
 // Separação de responsabilidades:
 //   - Este arquivo: lock, lease, retry, stuck
@@ -38,6 +40,9 @@
 import { getSupabaseAdmin } from '../lib/automation/supabaseAdmin.js'
 // @ts-expect-error -- módulo JS sem tipos declarados
 import { dispatchMessageReceivedTrigger } from '../lib/automation/dispatchMessageReceivedTrigger.js'
+// @ts-expect-error -- módulo JS sem tipos declarados
+import { executionRuntime } from '../lib/automation/delaySchedule.js'
+import { performance } from 'node:perf_hooks'
 
 // ── Constantes ────────────────────────────────────────────────────────────────
 
@@ -45,6 +50,10 @@ const BATCH_LIMIT           = 3    // homologação: reduzido para medir tempo r
 const MAX_ATTEMPTS          = 3    // tentativas sistêmicas antes de marcar failed
 const STUCK_THRESHOLD_MS    = 10 * 60 * 1000  // 10 min — schedule processing preso
 const EXEC_STUCK_THRESHOLD_MS = 20 * 60 * 1000 // 20 min — execution running abandonada
+const EXEC_STUCK_RECOVERY_BATCH = 10            // teto por condição de lock
+const EXEC_STUCK_RECOVERY_MAX_UPDATES = 20      // 10 sem lock + 10 com lock expirado
+const EXEC_STUCK_RECOVERY_BUDGET_MS = 3_000     // teto para iniciar leitura ou update
+const EXEC_STUCK_RECOVERY_PHASE_RESERVE_MS = 1_500 // reserva da segunda condição
 const LEASE_DURATION_SEC    = 180  // 3 min por conversa
 const POSTPONE_DELAY_SEC    = 35   // adiamento por conversa ocupada
 
@@ -407,38 +416,188 @@ async function releaseStuckSchedules(supabase: any, now: string) {
   }
 }
 
-// Executions Instagram em 'running' por mais de EXEC_STUCK_THRESHOLD_MS,
-// sem lock ativo recente — considera abandono e marca como failed.
-// Não toca executions com locked_at recente (processamento ativo).
-// Não toca executions com status 'paused'.
-async function markAbandonedExecutionsFailed(supabase: any, now: string) {
+// Execuções Instagram em running com idade mínima de EXEC_STUCK_THRESHOLD_MS.
+// A idade usa <= : o instante exato de 20 minutos entra.
+// O lock expirado usa < , igual a acquireLock: o instante exato de 10 minutos
+// ainda é lock válido e esta rotina não o toma.
+// Lock nulo e lock expirado são duas leituras. .or() no UPDATE deste PostgREST
+// gera 42703 em locked_at. Cada UPDATE repete id, company_id, status, canal,
+// idade, runtime e o par locked_at/locked_by lido. NULL compara com .is().
+// Zero linhas significa que a execução mudou depois da leitura.
+//
+// Orçamento: performance.now() é monotônico. Nenhuma leitura ou atualização
+// nova começa depois de 3s. A primeira condição para aos 1,5s para a segunda
+// ainda ter reserva. A operação já iniciada é aguardada até o fim.
+// Leituras recebem AbortSignal quando o builder expõe abortSignal. O
+// @supabase/postgrest-js usado aqui repassa esse sinal ao fetch. Cancelar a
+// leitura não grava. Atualizações não são canceladas: abortar o HTTP não
+// garante que o Postgres deixou de confirmar a linha. O limite efetivo é
+// 3s para iniciar trabalho, mais a duração de uma escrita já despachada.
+//
+// Runtime ausente fica de fora. executionRuntime() continua sendo
+// CRON_ENABLED === 'true'. Separar habilitação de cron e identidade de
+// ambiente fica como pendência arquitetural; este arquivo não muda o helper.
+//
+// Riscos que este escopo não elimina:
+// - acquireLock e completeExecution não foram alterados. completeExecution
+//   grava status só por id. Um caller que já tenha a execução em memória
+//   pode adquirir um lock expirado depois do failed.
+// - Se o lock voltar ao mesmo locked_at e locked_by lidos, com status ainda
+//   running, o UPDATE casa. Aquisição seguida de liberação para o mesmo NULL
+//   não deixa vestígio sem coluna de versão.
+type AbandonedCandidate = {
+  id?: string
+  company_id?: string
+  locked_at?: string | null
+  locked_by?: string | null
+}
+
+export async function markAbandonedExecutionsFailed(supabase: any, now: string) {
+  const started = performance.now()
+  const usage = { updates: 0 }
+  const stuckBefore = new Date(new Date(now).getTime() - EXEC_STUCK_THRESHOLD_MS).toISOString()
+  const lockThreshold = new Date(new Date(now).getTime() - STUCK_THRESHOLD_MS).toISOString()
+  const runtime = executionRuntime()
+  const firstLimit = EXEC_STUCK_RECOVERY_BUDGET_MS - EXEC_STUCK_RECOVERY_PHASE_RESERVE_MS
+
+  await recoverAbandonedClass(supabase, {
+    started, limitMs: firstLimit, stuckBefore, runtime, lockThreshold: null, now, usage,
+  })
+  await recoverAbandonedClass(supabase, {
+    started, limitMs: EXEC_STUCK_RECOVERY_BUDGET_MS, stuckBefore, runtime, lockThreshold, now, usage,
+  })
+}
+
+function recoveryElapsed(started: number) {
+  return performance.now() - started
+}
+
+function recoveryOpen(started: number, limitMs: number) {
+  return recoveryElapsed(started) < limitMs
+}
+
+async function recoverAbandonedClass(
+  supabase: any,
+  scope: {
+    started: number
+    limitMs: number
+    stuckBefore: string
+    runtime: string
+    lockThreshold: string | null
+    now: string
+    usage: { updates: number }
+  },
+) {
+  if (!recoveryOpen(scope.started, scope.limitMs)) return
+
+  let candidates: AbandonedCandidate[] = []
   try {
-    const stuckBefore   = new Date(new Date(now).getTime() - EXEC_STUCK_THRESHOLD_MS).toISOString()
-    const lockThreshold = new Date(new Date(now).getTime() - (STUCK_THRESHOLD_MS)).toISOString()
-
-    const { data: stuck, error } = await supabase
-      .from('automation_executions')
-      .update({
-        status:        'failed',
-        error_message: 'ig_triggers_stuck_recovery: execution running abandonada',
-        completed_at:  now,
-      })
-      .eq('status', 'running')
-      .eq('trigger_data->>channel', 'instagram')
-      .lte('started_at', stuckBefore)
-      .or(`locked_at.is.null,locked_at.lte.${lockThreshold}`)
-      .select('id, flow_id, company_id')
-
-    if (error) {
-      console.warn('[ig-triggers] exec-cleanup: erro:', error.message)
-      return
+    const remaining = scope.limitMs - recoveryElapsed(scope.started)
+    let query = selectAbandoned(supabase, scope.stuckBefore, scope.runtime, scope.lockThreshold)
+    const timer = attachReadAbort(query, remaining)
+    if (timer) query = timer.query
+    try {
+      const result = await query
+      if (result?.error) {
+        console.warn('[ig-triggers] exec-cleanup: falha na leitura')
+        return
+      }
+      candidates = Array.isArray(result?.data) ? result.data : []
+    } finally {
+      if (timer) clearTimeout(timer.timeout)
     }
+  } catch {
+    console.warn('[ig-triggers] exec-cleanup: exceção na leitura')
+    return
+  }
 
-    if (stuck && stuck.length > 0) {
-      console.warn(`[ig-triggers] exec-cleanup: ${stuck.length} execution(s) abandonada(s) marcada(s) como failed`)
+  await failAbandoned(supabase, candidates, scope)
+}
+
+function attachReadAbort(query: any, remainingMs: number) {
+  if (remainingMs <= 0 || typeof query?.abortSignal !== 'function') return null
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), Math.max(1, Math.ceil(remainingMs)))
+  if (typeof timeout.unref === 'function') timeout.unref()
+  return { query: query.abortSignal(controller.signal), timeout }
+}
+
+function selectAbandoned(supabase: any, stuckBefore: string, runtime: string, lockThreshold: string | null) {
+  let query = supabase
+    .from('automation_executions')
+    .select('id, company_id, locked_at, locked_by')
+    .eq('status', 'running')
+    .eq('trigger_data->>channel', 'instagram')
+    .eq('trigger_data->>runtime', runtime)
+    .lte('started_at', stuckBefore)
+    .order('started_at', { ascending: true })
+    .order('id', { ascending: true })
+    .limit(EXEC_STUCK_RECOVERY_BATCH)
+
+  query = lockThreshold === null
+    ? query.is('locked_at', null)
+    : query.lt('locked_at', lockThreshold)
+
+  return query
+}
+
+async function failAbandoned(
+  supabase: any,
+  candidates: AbandonedCandidate[],
+  scope: {
+    started: number
+    limitMs: number
+    stuckBefore: string
+    runtime: string
+    lockThreshold: string | null
+    now: string
+    usage: { updates: number }
+  },
+) {
+  let updated = 0
+
+  for (const exec of candidates) {
+    if (!exec?.id || !exec?.company_id) continue
+    if (!recoveryOpen(scope.started, scope.limitMs)) break
+    if (scope.usage.updates >= EXEC_STUCK_RECOVERY_MAX_UPDATES) break
+    scope.usage.updates += 1
+
+    try {
+      let query = supabase
+        .from('automation_executions')
+        .update({
+          status:        'failed',
+          error_message: 'ig_triggers_stuck_recovery: execution running abandonada',
+          completed_at:  scope.now,
+        })
+        .eq('id', exec.id)
+        .eq('company_id', exec.company_id)
+        .eq('status', 'running')
+        .eq('trigger_data->>channel', 'instagram')
+        .eq('trigger_data->>runtime', scope.runtime)
+        .lte('started_at', scope.stuckBefore)
+
+      query = exec.locked_at == null
+        ? query.is('locked_at', null)
+        : query.eq('locked_at', exec.locked_at)
+      query = exec.locked_by == null
+        ? query.is('locked_by', null)
+        : query.eq('locked_by', exec.locked_by)
+      if (scope.lockThreshold !== null) query = query.lt('locked_at', scope.lockThreshold)
+
+      const { data, error } = await query.select('id')
+      if (error) {
+        console.warn('[ig-triggers] exec-cleanup: falha ao atualizar execução')
+        continue
+      }
+      if (data && data.length > 0) updated += data.length
+    } catch {
+      console.warn('[ig-triggers] exec-cleanup: exceção ao atualizar execução')
     }
-  } catch (err: any) {
-    console.warn('[ig-triggers] exec-cleanup: exceção:', err?.message)
+  }
+
+  if (updated > 0) {
+    console.warn(`[ig-triggers] exec-cleanup: ${updated} execution(s) abandonada(s) marcada(s) como failed`)
   }
 }
 
