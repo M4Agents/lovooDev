@@ -6,15 +6,27 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { Smartphone, Plus, Crown } from 'lucide-react';
 import { useWhatsAppInstancesWebhook100 } from '../../hooks/useWhatsAppInstances_webhook100';
+import { useInstanceStatusBroadcast } from '../../hooks/chat/useInstanceStatusBroadcast';
 import { usePlanLimits } from '../../hooks/usePlanLimits';
 import { useCompany } from '../../hooks/useCompany';
 import { useAccessControl } from '../../hooks/useAccessControl';
+import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
 import { AddInstanceModal } from './AddInstanceModal';
 import { QRCodeModal } from './QRCodeModal';
 import { InstanceCard } from './InstanceCard';
 import { funnelApi } from '../../services/funnelApi';
+import { chatApi } from '../../services/chat/chatApi';
 import { requestInstanceStatusSync } from '../../services/whatsapp/instanceStatusSyncApi';
+import {
+  requestInstanceSyncFreshness,
+  type InstanceSyncFreshness,
+} from '../../services/whatsapp/instanceSyncFreshnessApi';
+import {
+  reduceInstanceStatus,
+  subscriptionInstanceIds,
+  type InstanceStatusEvent,
+} from '../../services/whatsapp/instanceStatusBroadcast';
 import type { SalesFunnel } from '../../types/sales-funnel';
 
 // =====================================================
@@ -22,6 +34,7 @@ import type { SalesFunnel } from '../../types/sales-funnel';
 // =====================================================
 export const WhatsAppLifeModule: React.FC = () => {
   const { company } = useCompany();
+  const { companyTimezone } = useAuth();
   
   // Estados dos modais
   const [showAddModal, setShowAddModal] = useState(false);
@@ -63,6 +76,8 @@ export const WhatsAppLifeModule: React.FC = () => {
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [companyFunnels, setCompanyFunnels] = useState<SalesFunnel[]>([]);
   const [loadingFunnels, setLoadingFunnels] = useState(false);
+  const [syncFreshness, setSyncFreshness] = useState<Record<string, InstanceSyncFreshness>>({});
+  const [manualSyncing, setManualSyncing] = useState(false);
   
   const { 
     planLimits, 
@@ -108,6 +123,54 @@ export const WhatsAppLifeModule: React.FC = () => {
 
     return () => { cancelled = true; };
   }, [company?.id, fetchInstances]);
+
+  const loadFreshness = useCallback(async () => {
+    if (!company?.id) return;
+    const result = await requestInstanceSyncFreshness(company.id);
+    if (!result.ok) return;
+    const next: Record<string, InstanceSyncFreshness> = {};
+    for (const row of result.instances) next[row.instanceId] = row;
+    setSyncFreshness(next);
+  }, [company?.id]);
+
+  useEffect(() => {
+    void loadFreshness();
+  }, [loadFreshness]);
+
+  const managementVersions = useRef(new Map<string, { status: string; version: string }>());
+
+  const getStatusInstanceIds = useCallback(async () => {
+    if (!company?.id) return [];
+    const rows = await chatApi.listInstancePresence(company.id);
+    return subscriptionInstanceIds(rows, undefined);
+  }, [company?.id]);
+
+  const handleBroadcastStatus = useCallback((event: InstanceStatusEvent) => {
+    const previous = managementVersions.current.get(event.instanceId);
+    const reduced = reduceInstanceStatus(previous, event);
+    if (!reduced.accept) return;
+    managementVersions.current.set(event.instanceId, reduced.next);
+    void fetchInstances();
+    void loadFreshness();
+  }, [fetchInstances, loadFreshness]);
+
+  useInstanceStatusBroadcast({
+    companyId: company?.id || '',
+    getInstanceIds: getStatusInstanceIds,
+    onStatus: handleBroadcastStatus,
+  });
+
+  const handleManualStatusSync = async () => {
+    if (!company?.id || !canOperateWhatsAppInstance || manualSyncing) return;
+    setManualSyncing(true);
+    try {
+      const result = await requestInstanceStatusSync(company.id);
+      if (result.ok && result.updatedCount > 0) await fetchInstances();
+      await loadFreshness();
+    } finally {
+      setManualSyncing(false);
+    }
+  };
 
   // Handler para abrir modal de criação
   const handleOpenAddModal = () => {
@@ -691,7 +754,19 @@ export const WhatsAppLifeModule: React.FC = () => {
 
         {/* Lista de Instâncias */}
         <div className="border-t pt-6">
-          <h3 className="text-lg font-medium text-gray-900 mb-4">Instâncias WhatsApp</h3>
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-medium text-gray-900">Instâncias WhatsApp</h3>
+            {canOperateWhatsAppInstance && (
+              <button
+                type="button"
+                onClick={handleManualStatusSync}
+                disabled={manualSyncing}
+                className="text-sm text-blue-600 hover:text-blue-800 disabled:opacity-50"
+              >
+                {manualSyncing ? 'Atualizando…' : 'Atualizar status'}
+              </button>
+            )}
+          </div>
           
           {loading ? (
             <div className="flex items-center justify-center h-32">
@@ -735,6 +810,8 @@ export const WhatsAppLifeModule: React.FC = () => {
                   onSyncProfile={handleSyncProfile}
                   onEdit={handleEditInstance}
                   onDelete={handleDeleteInstance}
+                  syncFreshness={syncFreshness[instance.id] || null}
+                  timeZone={companyTimezone}
                 />
               ))}
             </div>

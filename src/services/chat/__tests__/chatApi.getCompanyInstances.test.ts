@@ -95,4 +95,14 @@ describe('chatApi.getCompanyInstances — MVP3C.3 Etapa 0 (SELECT explícito)', 
     expect(mockEq1).toHaveBeenCalledWith('company_id', 'company-test-001')
     expect(mockEq2).toHaveBeenCalledWith('status', 'connected')
   })
+
+  it('CI-05: a abertura ainda dispara a RPC antiga antes do S2', async () => {
+    await chatApi.getCompanyInstances('company-test-001')
+    expect(mockRpc).toHaveBeenCalledWith('sync_all_instances_status', { p_company_id: 'company-test-001' })
+  })
+
+  it('CI-06: a leitura direta do banco não dispara a RPC', async () => {
+    await chatApi.listConnectedInstances('company-test-001')
+    expect(mockRpc).not.toHaveBeenCalled()
+  })
 })

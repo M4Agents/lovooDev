@@ -8,6 +8,13 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { chatApi } from '../../services/chat/chatApi'
 import { supabase } from '../../lib/supabase'
 import { useChatRealtime } from './useChatRealtime'
+import { useInstanceStatusBroadcast } from './useInstanceStatusBroadcast'
+import {
+  filterVisibleInstances,
+  reduceInstanceStatus,
+  subscriptionInstanceIds,
+  type InstanceStatusEvent,
+} from '../../services/whatsapp/instanceStatusBroadcast'
 import { ChatEventBus, useChatEvent } from '../../services/chat/chatEventBus'
 import { ChatFeatureManager } from '../../config/chatFeatures'
 import { isConversationVisibleForUser, normalizeRealtimeAssignedTo } from '../../utils/chatVisibility'
@@ -138,17 +145,7 @@ export const useChatData = (
       // FASE 5ZE: seller restrito vê instâncias atribuídas a ele OU available_to_all = true.
       // Admin/manager/system_admin/super_admin: sem filtro.
       // A visibilidade de conversas continua definida por assigned_to (não alterado).
-      const filtered =
-        visibilityContext?.flag &&
-        visibilityContext?.role === 'seller'
-          ? instancesData.filter(
-              (i: any) =>
-                i.assigned_user_id === visibilityContext.userId ||
-                i.available_to_all === true
-            )
-          : instancesData
-
-      setInstances(filtered)
+      setInstances(filterVisibleInstances(instancesData, visibilityContext))
     } catch (error) {
       console.error('Error fetching instances:', error)
       setInstances([])
@@ -222,39 +219,62 @@ export const useChatData = (
     fallbackToLegacy: ChatFeatureManager.shouldFallbackToLegacy()
   })
 
-  // Ref para evitar stale closure no listener de instâncias
-  const fetchConversationsRef = useRef(fetchConversations)
+  const statusVersionsRef = useRef(new Map<string, { status: string; version: string }>())
+  const instanceRefreshRef = useRef(0)
+
   useEffect(() => {
-    fetchConversationsRef.current = fetchConversations
-  }, [fetchConversations])
-
-  // Subscription para mudanças de status em whatsapp_life_instances.
-  // Quando uma instância reconecta (ou é desconectada), refaz o fetch da lista de
-  // conversas para que os campos instance_status e instance_deleted venham frescos
-  // do JOIN da RPC — eliminando badges "Desconectada"/"Deletada" desatualizados.
-  useEffect(() => {
-    if (!companyId) return
-
-    const channel = supabase
-      .channel(`instance-status-${companyId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'whatsapp_life_instances',
-          filter: `company_id=eq.${companyId}`
-        },
-        () => {
-          fetchConversationsRef.current()
-        }
-      )
-      .subscribe()
-
-    return () => {
-      channel.unsubscribe()
-    }
+    statusVersionsRef.current = new Map()
   }, [companyId])
+
+  const handleInstanceStatus = useCallback((event: InstanceStatusEvent) => {
+    if (!companyId || event.companyId !== companyId) return
+    const previous = statusVersionsRef.current.get(event.instanceId)
+    const reduced = reduceInstanceStatus(previous, event)
+    if (!reduced.accept) return
+    statusVersionsRef.current.set(event.instanceId, reduced.next)
+
+    setConversations((prev) => prev.map((conversation) => (
+      conversation.instance_id === event.instanceId
+        ? { ...conversation, instance_status: event.status }
+        : conversation
+    )))
+
+    const instanceName = event.instanceName || 'WhatsApp'
+    if (event.status === 'disconnected') {
+      window.dispatchEvent(new CustomEvent('whatsapp-instance-disconnected', {
+        detail: {
+          instanceName,
+          instanceId: event.instanceId,
+          oldStatus: previous?.status || 'connected',
+          newStatus: event.status,
+        },
+      }))
+    }
+    if (event.status === 'connected') {
+      window.dispatchEvent(new CustomEvent('whatsapp-instance-reconnected', {
+        detail: { instanceName, instanceId: event.instanceId },
+      }))
+    }
+
+    const generation = ++instanceRefreshRef.current
+    void chatApi.listConnectedInstances(companyId)
+      .then((rows) => {
+        if (generation !== instanceRefreshRef.current) return
+        setInstances(filterVisibleInstances(rows, visibilityContext))
+      })
+      .catch(() => {})
+  }, [companyId, visibilityContext])
+
+  const getStatusInstanceIds = useCallback(async () => {
+    const rows = await chatApi.listInstancePresence(companyId)
+    return subscriptionInstanceIds(rows, visibilityContext)
+  }, [companyId, visibilityContext])
+
+  useInstanceStatusBroadcast({
+    companyId,
+    getInstanceIds: getStatusInstanceIds,
+    onStatus: handleInstanceStatus,
+  })
 
   // Listener para novas conversas criadas
   useChatEvent('chat:conversation:created', (conversation: ChatConversation) => {

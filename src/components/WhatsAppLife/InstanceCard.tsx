@@ -11,6 +11,10 @@ import { InstanceAvatar } from './InstanceAvatar';
 import { UserSelector } from '../WhatsAppChat/UserSelector';
 import { InstanceFunnelConfigPanel } from './InstanceFunnelConfigPanel';
 import type { SalesFunnel } from '../../types/sales-funnel';
+import {
+  formatCompanyVerification,
+  type InstanceSyncFreshness,
+} from '../../services/whatsapp/instanceSyncFreshnessApi';
 
 // =====================================================
 // TIPOS
@@ -42,6 +46,8 @@ interface InstanceCardProps {
   onSyncProfile: (instance: WhatsAppLifeInstance) => void;
   onEdit: (instance: WhatsAppLifeInstance) => void;
   onDelete: (instance: WhatsAppLifeInstance) => void;
+  syncFreshness?: InstanceSyncFreshness | null;
+  timeZone?: string;
 }
 
 // =====================================================
@@ -63,6 +69,8 @@ export const InstanceCard: React.FC<InstanceCardProps> = ({
   onSyncProfile,
   onEdit,
   onDelete,
+  syncFreshness = null,
+  timeZone = 'America/Sao_Paulo',
 }) => {
   const [isSaving, setIsSaving]                     = useState(false);
   const [assignmentError, setAssignmentError]         = useState<string | null>(null);
@@ -145,6 +153,18 @@ export const InstanceCard: React.FC<InstanceCardProps> = ({
                   </p>
                 )}
               </div>
+            )}
+
+            {syncFreshness?.checking && (
+              <p className="text-xs text-gray-500 mt-1">Verificando status…</p>
+            )}
+            {syncFreshness && !syncFreshness.checking && syncFreshness.stale && (
+              <p className="text-xs text-amber-700 mt-1">Status desatualizado</p>
+            )}
+            {syncFreshness?.lastSuccessAt && (
+              <p className="text-xs text-gray-500 mt-1">
+                Última verificação {formatCompanyVerification(syncFreshness.lastSuccessAt, timeZone)}
+              </p>
             )}
 
             {instance.connected_at && (

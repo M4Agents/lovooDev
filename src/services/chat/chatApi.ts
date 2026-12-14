@@ -733,21 +733,34 @@ export class ChatApi {
   // INTEGRAÇÃO COM WHATSAPP LIFE (READ-ONLY)
   // =====================================================
 
+  static async listConnectedInstances(companyId: string) {
+    const { data, error } = await supabase
+      .from('whatsapp_life_instances')
+      .select('id, instance_name, phone_number, profile_name, profile_picture_url, status, assigned_user_id, available_to_all')
+      .eq('company_id', companyId)
+      .eq('status', 'connected')
+      .order('created_at', { ascending: false })
+
+    if (error) throw error
+    return data || []
+  }
+
+  static async listInstancePresence(companyId: string) {
+    const { data, error } = await supabase
+      .from('whatsapp_life_instances')
+      .select('id, instance_name, status, assigned_user_id, available_to_all, provider_type')
+      .eq('company_id', companyId)
+      .is('deleted_at', null)
+
+    if (error) throw error
+    return data || []
+  }
+
   static async getCompanyInstances(companyId: string) {
     try {
-      const { data, error } = await supabase
-        .from('whatsapp_life_instances')
-        .select('id, instance_name, phone_number, profile_name, profile_picture_url, status, assigned_user_id, available_to_all')
-        .eq('company_id', companyId)
-        .eq('status', 'connected')
-        .order('created_at', { ascending: false })
-
-      if (error) throw error
-
-      // Sincronizar status em background (não bloqueia)
+      const data = await this.listConnectedInstances(companyId)
       this.syncInstancesStatusBackground(companyId)
-
-      return data || []
+      return data
     } catch (error) {
       console.error('Error fetching company instances:', error)
       throw error

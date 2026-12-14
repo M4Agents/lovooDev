@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { AlertCircle, X } from 'lucide-react'
 
 interface DisconnectedInstance {
+  instanceId?: string
   instanceName: string
   oldStatus: string
   newStatus: string
@@ -14,19 +15,40 @@ export const InstanceDisconnectedNotification: React.FC = () => {
 
   useEffect(() => {
     const handleInstanceDisconnected = (event: CustomEvent) => {
-      const { instanceName, oldStatus, newStatus } = event.detail
-      
-      setNotifications(prev => [...prev, { instanceName, oldStatus, newStatus }])
+      const { instanceName, oldStatus, newStatus, instanceId } = event.detail || {}
+      if (typeof instanceName !== 'string' || typeof newStatus !== 'string') return
+      setNotifications(prev => {
+        const duplicate = prev.some((item) => (
+          item.newStatus === newStatus
+          && ((instanceId && item.instanceId === instanceId) || item.instanceName === instanceName)
+        ))
+        if (duplicate) return prev
+        return [...prev, { instanceId, instanceName, oldStatus, newStatus }]
+      })
       
       setTimeout(() => {
-        setNotifications(prev => prev.slice(1))
+        setNotifications(prev => prev.filter((item) => !(
+          item.newStatus === newStatus
+          && ((instanceId && item.instanceId === instanceId) || item.instanceName === instanceName)
+        )))
       }, 5000)
     }
 
+    const handleInstanceReconnected = (event: CustomEvent) => {
+      const { instanceName, instanceId } = event.detail || {}
+      setNotifications(prev => prev.filter((item) => {
+        if (instanceId && item.instanceId === instanceId) return false
+        if (instanceName && item.instanceName === instanceName) return false
+        return true
+      }))
+    }
+
     window.addEventListener('whatsapp-instance-disconnected', handleInstanceDisconnected as EventListener)
+    window.addEventListener('whatsapp-instance-reconnected', handleInstanceReconnected as EventListener)
 
     return () => {
       window.removeEventListener('whatsapp-instance-disconnected', handleInstanceDisconnected as EventListener)
+      window.removeEventListener('whatsapp-instance-reconnected', handleInstanceReconnected as EventListener)
     }
   }, [])
 
@@ -36,7 +58,7 @@ export const InstanceDisconnectedNotification: React.FC = () => {
     <div className="fixed top-4 right-4 z-50 space-y-2">
       {notifications.map((notification, index) => (
         <div
-          key={index}
+          key={`${notification.instanceId || notification.instanceName}-${index}`}
           className="bg-red-50 border-l-4 border-red-400 p-4 rounded-lg shadow-lg max-w-md animate-slide-in"
         >
           <div className="flex items-start">
