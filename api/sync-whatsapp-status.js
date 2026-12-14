@@ -1,7 +1,6 @@
-// Sincronização manual do status das instâncias Uazapi.
-// Usuário autenticado sincroniza só a empresa autorizada.
-// Cron com segredo é reconhecido e não varre instâncias nesta etapa.
-// Chamada sem identidade não abre a service role.
+// Sincronização de status das instâncias Uazapi.
+// Sem a flag UAZAPI_STATUS_SYNC_ENABLED o cron não varre e a tela usa
+// o fluxo autenticado do S1.1. Com a flag, cron e tela compartilham a reserva.
 
 import { createClient } from './lib/supabaseClient.js'
 import {
@@ -11,24 +10,21 @@ import {
   isUuid,
 } from './lib/uazapi/instanceOperationAuth.js'
 import { checkAndSyncRestriction } from './lib/uazapi/syncInstanceRestriction.js'
+import { syncConnectedInstances } from './lib/uazapi/legacyInstanceStatusSync.js'
+import { isSyncEligible } from './lib/uazapi/instanceStatusSync/eligibility.js'
+import { manualEngineEnabled, syncEngineDecision } from './lib/uazapi/instanceStatusSync/gates.js'
+import { runCentralSync } from './lib/uazapi/instanceStatusSync/engine.js'
 
 const SUPABASE_URL = 'https://etzdsywunlpbgxkphuil.supabase.co'
 const SENSITIVE_KEY = /token|authorization|secret|apikey|api_key|credential|password/i
 
-export function isSyncEligible(instance, companyId) {
-  return Boolean(instance)
-    && instance.company_id === companyId
-    && instance.status === 'connected'
-    && instance.provider_type === 'uazapi'
-    && instance.deleted_at == null
-    && typeof instance.provider_token === 'string'
-    && instance.provider_token.length > 0
-}
+export { isSyncEligible }
 
 function publicResult(row) {
   const safe = {}
-  for (const [key, value] of Object.entries(row)) {
+  for (const [key, value] of Object.entries(row || {})) {
     if (SENSITIVE_KEY.test(key)) continue
+    if (value === undefined) continue
     safe[key] = value
   }
   return safe
@@ -75,7 +71,54 @@ function defaultDeps() {
       })
     },
     fetchImpl: (...args) => fetch(...args),
+    now: () => Date.now(),
+    random: Math.random,
   }
+}
+
+function rpcPorts(supabase, deps) {
+  const call = deps.rpc || ((fn, args) => supabase.rpc(fn, args))
+  return {
+    reserve: (args) => call('reserve_whatsapp_instance_sync', args),
+    apply: (args) => call('apply_whatsapp_instance_sync_result', args),
+    stats: () => call('whatsapp_instance_sync_queue_stats'),
+  }
+}
+
+function logRun(mode, metrics) {
+  console.info(JSON.stringify({
+    level: 'info',
+    event: 'uazapi_status_sync',
+    mode,
+    eligible: metrics.eligible,
+    reserved: metrics.reserved,
+    checked: metrics.checked,
+    status_changes: metrics.status_changes,
+    failures: metrics.failures,
+    timeouts: metrics.timeouts,
+    discarded: metrics.discarded,
+    expired: metrics.expired,
+    pending: metrics.pending,
+    lag_seconds: metrics.lag_seconds,
+    duration_ms: metrics.duration_ms,
+  }))
+}
+
+async function runEngine({ deps, supabase, mode, companyId }) {
+  const ports = rpcPorts(supabase, deps)
+  return runCentralSync({
+    mode,
+    companyId,
+    fetchImpl: deps.fetchImpl,
+    reserve: ports.reserve,
+    apply: ports.apply,
+    stats: ports.stats,
+    now: deps.now,
+    random: deps.random,
+    onChecked: mode === 'manual'
+      ? (instance) => checkAndSyncRestriction(instance, supabase, [], deps.fetchImpl)
+      : null,
+  })
 }
 
 export async function handleSyncWhatsappStatus(req, res, deps = defaultDeps()) {
@@ -95,7 +138,39 @@ export async function handleSyncWhatsappStatus(req, res, deps = defaultDeps()) {
   }
 
   if (bearerMatchesSecret(bearer, deps.env.CRON_SECRET)) {
-    res.status(200).json({ success: true, mode: 'cron', scan: 'disabled' })
+    const decision = syncEngineDecision(deps.env)
+    if (!decision.run) {
+      const body = { success: true, mode: 'cron', scan: 'disabled' }
+      if (decision.reason !== 'disabled') body.reason = decision.reason
+      res.status(200).json(body)
+      return
+    }
+
+    let supabase
+    try {
+      supabase = deps.createAdmin()
+    } catch {
+      res.status(503).json({ success: false, error: 'Não foi possível validar o acesso' })
+      return
+    }
+
+    try {
+      const outcome = await runEngine({ deps, supabase, mode: 'cron' })
+      logRun('cron', outcome.metrics)
+      if (outcome.unavailable) {
+        res.status(200).json({ success: false, mode: 'cron', scan: 'unavailable' })
+        return
+      }
+      res.status(200).json({
+        success: true,
+        mode: 'cron',
+        scan: 'completed',
+        metrics: publicResult(outcome.metrics),
+      })
+    } catch {
+      console.error('[sync-whatsapp-status] falha no motor')
+      res.status(200).json({ success: false, mode: 'cron', scan: 'unavailable' })
+    }
     return
   }
 
@@ -129,111 +204,30 @@ export async function handleSyncWhatsappStatus(req, res, deps = defaultDeps()) {
     return
   }
 
+  if (!manualEngineEnabled(deps.env)) {
+    try {
+      const legacy = await syncConnectedInstances({ supabase, fetchImpl: deps.fetchImpl, companyId })
+      res.status(legacy.status).json(legacy.body)
+    } catch {
+      console.error('[sync-whatsapp-status] falha na sincronização')
+      res.status(500).json({ success: false, error: 'Erro na sincronização' })
+    }
+    return
+  }
+
   try {
-    const { data: instances, error: fetchError } = await supabase
-      .from('whatsapp_life_instances')
-      .select('id, company_id, instance_name, provider_instance_id, provider_token, status, provider_type, deleted_at')
-      .eq('company_id', companyId)
-      .eq('status', 'connected')
-      .eq('provider_type', 'uazapi')
-      .is('deleted_at', null)
-
-    if (fetchError) {
-      console.error('[sync-whatsapp-status] falha ao ler instâncias')
-      res.status(500).json({ success: false, error: 'Erro ao buscar instâncias' })
+    const outcome = await runEngine({ deps, supabase, mode: 'manual', companyId })
+    logRun('manual', outcome.metrics)
+    if (outcome.unavailable) {
+      res.status(503).json({ success: false, error: 'Não foi possível sincronizar' })
       return
     }
-
-    const eligible = (instances || []).filter((instance) => isSyncEligible(instance, companyId))
-    if (eligible.length === 0) {
-      res.status(200).json({
-        success: true,
-        message: 'Nenhuma instância conectada para sincronizar',
-        updated_count: 0,
-      })
-      return
-    }
-
-    let updatedCount = 0
-    const results = []
-
-    for (const instance of eligible) {
-      try {
-        const uazapiResponse = await deps.fetchImpl(
-          'https://lovoo.uazapi.com/instance/status',
-          {
-            method: 'GET',
-            headers: {
-              token: instance.provider_token,
-              'Content-Type': 'application/json',
-            },
-          },
-        )
-
-        if (!uazapiResponse.ok) {
-          results.push({
-            instance_name: instance.instance_name,
-            success: false,
-            error: `HTTP ${uazapiResponse.status}`,
-          })
-          continue
-        }
-
-        const uazapiData = await uazapiResponse.json()
-        const isConnected = uazapiData?.status?.connected
-
-        if (isConnected === false) {
-          const { error: updateError } = await supabase
-            .from('whatsapp_life_instances')
-            .update({
-              status: 'disconnected',
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', instance.id)
-            .eq('company_id', companyId)
-            .eq('provider_type', 'uazapi')
-            .eq('status', 'connected')
-            .is('deleted_at', null)
-
-          if (updateError) {
-            results.push({
-              instance_name: instance.instance_name,
-              success: false,
-              error: 'Falha ao atualizar status',
-            })
-          } else {
-            updatedCount += 1
-            results.push({
-              instance_name: instance.instance_name,
-              success: true,
-              old_status: 'connected',
-              new_status: 'disconnected',
-            })
-          }
-        } else {
-          results.push({
-            instance_name: instance.instance_name,
-            success: true,
-            status: 'still_connected',
-          })
-        }
-
-        await checkAndSyncRestriction(instance, supabase, results, deps.fetchImpl)
-      } catch {
-        results.push({
-          instance_name: instance.instance_name,
-          success: false,
-          error: 'Falha temporária',
-        })
-      }
-    }
-
     res.status(200).json({
       success: true,
       message: 'Sincronização concluída',
-      total_instances: eligible.length,
-      updated_count: updatedCount,
-      results: results.map(publicResult),
+      total_instances: outcome.metrics.reserved,
+      updated_count: outcome.updatedCount,
+      results: outcome.results.map(publicResult),
     })
   } catch {
     console.error('[sync-whatsapp-status] falha na sincronização')
