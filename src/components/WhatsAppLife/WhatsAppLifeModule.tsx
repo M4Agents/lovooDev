@@ -14,6 +14,7 @@ import { AddInstanceModal } from './AddInstanceModal';
 import { QRCodeModal } from './QRCodeModal';
 import { InstanceCard } from './InstanceCard';
 import { funnelApi } from '../../services/funnelApi';
+import { requestInstanceStatusSync } from '../../services/whatsapp/instanceStatusSyncApi';
 import type { SalesFunnel } from '../../types/sales-funnel';
 
 // =====================================================
@@ -84,24 +85,28 @@ export const WhatsAppLifeModule: React.FC = () => {
   // =====================================================
   useEffect(() => {
     if (!company?.id) return;
-    
-    console.log('[WhatsAppLifeModule] 🔄 Sincronizando status das instâncias com Uazapi...');
-    
-    // Chamar endpoint de sincronização
-    fetch(`/api/sync-whatsapp-status?company_id=${company.id}`)
-      .then(response => response.json())
-      .then(data => {
-        console.log('[WhatsAppLifeModule] ✅ Sincronização concluída:', data);
-        
-        // Se houve atualizações, recarregar instâncias
-        if (data.success && data.updated_count > 0) {
-          console.log(`[WhatsAppLifeModule] 📊 ${data.updated_count} instâncias atualizadas - Recarregando...`);
-          fetchInstances();
+    let cancelled = false;
+
+    requestInstanceStatusSync(company.id)
+      .then((result) => {
+        if (cancelled) return;
+        if (!result.ok) {
+          if (result.status === 401) {
+            console.error('[WhatsAppLifeModule] Sessão expirada ou não autenticada.');
+          } else if (result.status === 403) {
+            console.error('[WhatsAppLifeModule] Sem permissão para sincronizar as instâncias.');
+          } else {
+            console.error('[WhatsAppLifeModule] Falha temporária na sincronização.');
+          }
+          return;
         }
+        if (result.updatedCount > 0) fetchInstances();
       })
-      .catch(error => {
-        console.error('[WhatsAppLifeModule] ❌ Erro na sincronização:', error);
+      .catch(() => {
+        if (!cancelled) console.error('[WhatsAppLifeModule] Falha temporária na sincronização.');
       });
+
+    return () => { cancelled = true; };
   }, [company?.id, fetchInstances]);
 
   // Handler para abrir modal de criação
