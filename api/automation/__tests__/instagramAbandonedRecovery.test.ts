@@ -46,6 +46,7 @@ type DbOptions = {
   afterFirstSelect?: (rows: Row[]) => void
   afterSelect?: (kind: 'null' | 'expired', rows: Row[]) => void
   onOperation?: () => void
+  onBuild?: () => void
   hangUntilAbort?: 'null' | 'expired'
   throwRead?: 'null' | 'expired'
 }
@@ -172,6 +173,7 @@ function createDb(initial: Row[], options: DbOptions = {}) {
     appliedUpdates: () => appliedUpdates,
     client: {
       from(table: string) {
+        options.onBuild?.()
         if (table !== 'automation_executions') throw new Error(`unexpected table ${table}`)
         const state = {
           op: 'select',
@@ -609,6 +611,29 @@ describe('markAbandonedExecutionsFailed', () => {
 
     expect(db.rows.filter((item) => item.id.startsWith('n-') && item.status === 'failed')).toHaveLength(3)
     expect(db.rows.find((item) => item.id === 'expired')?.status).toBe('failed')
+  })
+
+  it('não inicia a leitura se o orçamento acaba antes do AbortSignal', async () => {
+    const clock = useClock()
+    let builds = 0
+    const db = createDb([
+      row({ id: 'late-null' }),
+      row({ id: 'late-expired', locked_at: EXPIRED_LOCK, locked_by: 'lk_old' }),
+    ], {
+      onBuild: () => {
+        builds += 1
+        if (builds === 1) clock.advance(1_600)
+      },
+    })
+
+    await markAbandonedExecutionsFailed(db.client, NOW)
+
+    expect(db.rows.find((item) => item.id === 'late-null')?.status).toBe('running')
+    expect(db.rows.find((item) => item.id === 'late-expired')?.status).toBe('failed')
+    const selects = db.operations.filter((operation) => operation.op === 'select')
+    expect(selects).toHaveLength(1)
+    expect(selects[0].filters.some((filter) => filter.op === 'lt' && filter.column === 'locked_at')).toBe(true)
+    expect(selects[0].signal instanceof AbortSignal).toBe(true)
   })
 
   it('uma leitura lenta não inicia updates nem a segunda leitura', async () => {
