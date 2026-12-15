@@ -194,6 +194,7 @@ export async function runCentralSync({
         p_error_code: code,
         p_retry_seconds: delay,
       })
+      if (applied?.error) throw new Error('apply_failed')
       if (reading.httpOk && onChecked) {
         try {
           await onChecked({
@@ -209,7 +210,32 @@ export async function runCentralSync({
       }
       return { row, applied: firstRow(applied?.data), fetched: true, code, observed }
       } catch {
-        return { row, applied: null, fetched: false, code: 'network' }
+        try {
+          const diagnosed = await apply({
+            p_instance_id: row.instance_id,
+            p_company_id: row.company_id,
+            p_lock_token: row.lock_token,
+            p_observed_status: null,
+            p_error_code: 'worker_failed',
+            p_retry_seconds: retryDelaySeconds({
+              code: 'network',
+              failureCount: row.failure_count || 0,
+              nowMs: now(),
+              random,
+            }),
+          })
+          if (diagnosed?.error) {
+            return { row, applied: null, fetched: false, code: 'worker_failed' }
+          }
+          return {
+            row,
+            applied: firstRow(diagnosed?.data),
+            fetched: false,
+            code: 'worker_failed',
+          }
+        } catch {
+          return { row, applied: null, fetched: false, code: 'worker_failed' }
+        }
       }
     })
 
