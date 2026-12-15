@@ -322,6 +322,7 @@
       "leadDefaultName": "Lead",
       "tags": "Tags",
       "noTags": "Nenhuma tag",
+      "tagsLoadError": "Não foi possível carregar as tags.",
       "addTag": "+ Tag",
       "tagManageTitle": "Gerenciar tags",
       "tagManageDisabledTitle": "Associe um lead para gerenciar tags",

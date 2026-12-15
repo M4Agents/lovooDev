@@ -27,6 +27,7 @@ import data from '@emoji-mart/data'
 import Picker from '@emoji-mart/react'
 import { ActivityModal } from '../../Calendar/ActivityModal'
 import { TagSelectorPopover } from '../../TagSelectorPopover'
+import { tagsApi } from '../../../services/tagsApi'
 import { InternalNotes } from '../../InternalNotes'
 import type { 
   ChatContact, 
@@ -616,6 +617,8 @@ const ContactInfo: React.FC<ContactInfoProps> = ({
   })
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false)
   const tagButtonRef = useRef<HTMLButtonElement>(null)
+  const [leadTagNames, setLeadTagNames] = useState<string[]>([])
+  const [leadTagLoad, setLeadTagLoad] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
 
   // Estados para seletor de instância
   const [availableInstances, setAvailableInstances] = useState<any[]>([])
@@ -660,6 +663,37 @@ const ContactInfo: React.FC<ContactInfoProps> = ({
       })
     }
   }, [contact])
+
+  // Tags visíveis vêm do lead já resolvido, a mesma leitura do modal.
+  // Não entram no formulário salvo em chat_contacts.
+  useEffect(() => {
+    let active = true
+    if (!associatedLeadId) {
+      setLeadTagNames([])
+      setLeadTagLoad('idle')
+      return () => {
+        active = false
+      }
+    }
+
+    setLeadTagNames([])
+    setLeadTagLoad('loading')
+    tagsApi.getLeadTags(associatedLeadId)
+      .then((tags) => {
+        if (!active) return
+        setLeadTagNames(tags.map((tag) => tag.name).filter((name) => name.length > 0))
+        setLeadTagLoad('ready')
+      })
+      .catch(() => {
+        if (!active) return
+        setLeadTagNames([])
+        setLeadTagLoad('error')
+      })
+
+    return () => {
+      active = false
+    }
+  }, [associatedLeadId, companyId])
 
   // Carregar instâncias disponíveis
   useEffect(() => {
@@ -1098,19 +1132,20 @@ const ContactInfo: React.FC<ContactInfoProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {formData.tags && formData.tags.length > 0
-              ? formData.tags.map((tagName, idx) => (
-                  <span
-                    key={idx}
-                    className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-blue-50 text-blue-700"
-                  >
-                    {tagName}
-                  </span>
-                ))
-              : (
-                <span className="text-xs text-gray-400 italic">{t('leadPanel.contact.noTags')}</span>
-              )
-            }
+            {leadTagLoad === 'error' ? (
+              <span className="text-xs text-gray-400 italic">{t('leadPanel.contact.tagsLoadError')}</span>
+            ) : leadTagLoad === 'ready' && leadTagNames.length > 0 ? (
+              leadTagNames.map((tagName) => (
+                <span
+                  key={tagName}
+                  className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-blue-50 text-blue-700"
+                >
+                  {tagName}
+                </span>
+              ))
+            ) : leadTagLoad === 'loading' ? null : (
+              <span className="text-xs text-gray-400 italic">{t('leadPanel.contact.noTags')}</span>
+            )}
 
             <button
               ref={tagButtonRef}
@@ -1130,7 +1165,8 @@ const ContactInfo: React.FC<ContactInfoProps> = ({
               companyId={companyId}
               anchorRef={tagButtonRef}
               onTagsChanged={(names) => {
-                setFormData(prev => ({ ...prev, tags: names }))
+                setLeadTagNames(names)
+                setLeadTagLoad('ready')
               }}
               onClose={() => setTagPopoverOpen(false)}
             />

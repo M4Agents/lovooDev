@@ -180,6 +180,7 @@
       "leadDefaultName": "Lead",
       "tags": "Etiquetas",
       "noTags": "Sin etiquetas",
+      "tagsLoadError": "No se pudieron cargar las etiquetas.",
       "addTag": "+ Etiqueta",
       "tagManageTitle": "Gestionar etiquetas",
       "tagManageDisabledTitle": "Asocie un lead para gestionar etiquetas",
