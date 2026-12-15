@@ -49,6 +49,8 @@ DECLARE
   v_due timestamptz;
   v_held timestamptz;
   v_existing_lock uuid;
+  v_previous_error text;
+  v_keep_terminal boolean;
   v_backoff integer;
   v_lock uuid;
   v_until timestamptz;
@@ -103,8 +105,8 @@ BEGIN
         CONTINUE;
       END IF;
 
-      SELECT s.failure_count, s.next_check_at, s.locked_until, s.lock_token
-        INTO v_failures, v_due, v_held, v_existing_lock
+      SELECT s.failure_count, s.next_check_at, s.locked_until, s.lock_token, s.last_error_code
+        INTO v_failures, v_due, v_held, v_existing_lock, v_previous_error
       FROM public.whatsapp_instance_sync_state s
       WHERE s.instance_id = v_id
         AND s.company_id = v_company
@@ -117,7 +119,9 @@ BEGIN
       END IF;
 
       IF v_existing_lock IS NOT NULL THEN
+        v_keep_terminal := v_previous_error IN ('invalid_token', 'instance_not_found');
         v_backoff := CASE
+          WHEN v_keep_terminal THEN 900
           WHEN COALESCE(v_failures, 0) <= 0 THEN 30
           WHEN v_failures = 1 THEN 60
           WHEN v_failures = 2 THEN 120
@@ -132,7 +136,10 @@ BEGIN
                reserved_token_hash = NULL,
                reserved_updated_at = NULL,
                failure_count = reserved_row.failure_count + 1,
-               last_error_code = 'abandoned_reservation',
+               last_error_code = CASE
+                 WHEN v_keep_terminal THEN v_previous_error
+                 ELSE 'abandoned_reservation'
+               END,
                next_check_at = pg_catalog.clock_timestamp()
                  + pg_catalog.make_interval(secs => v_backoff)
          WHERE reserved_row.instance_id = v_id
