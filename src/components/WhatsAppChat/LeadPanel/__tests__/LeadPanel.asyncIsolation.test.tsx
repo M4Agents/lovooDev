@@ -9,6 +9,7 @@ import { UAZAPI_CHANNEL_CAPABILITIES } from '../uazapiChannelAdapter'
 
 const saveMode = vi.hoisted(() => ({ double: false }))
 const createUazapiChannelAdapterMock = vi.hoisted(() => vi.fn())
+const tagsByLeadId = vi.hoisted(() => new Map<number, string>())
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -115,6 +116,23 @@ vi.mock('../uazapiChannelAdapter', async (importOriginal) => {
   return { ...actual, createUazapiChannelAdapter: createUazapiChannelAdapterMock }
 })
 
+vi.mock('../../../../services/tagsApi', () => ({
+  tagsApi: {
+    getLeadTags: (leadId: number) => {
+      const name = tagsByLeadId.get(leadId)
+      return Promise.resolve(name ? [{
+        id: String(leadId),
+        name,
+        is_active: true,
+        company_id: 'company-test-001',
+        color: '#000000',
+        created_at: '',
+        updated_at: '',
+      }] : [])
+    },
+  },
+}))
+
 import { LeadPanel } from '../LeadPanel'
 
 const COMPANY_A = 'company-test-001'
@@ -147,6 +165,7 @@ function deferred<T>(): Deferred<T> {
 }
 
 function snapshot(partial: Snapshot) {
+  tagsByLeadId.set(partial.leadId, partial.tag)
   return {
     tag: partial.tag,
     name: partial.name,

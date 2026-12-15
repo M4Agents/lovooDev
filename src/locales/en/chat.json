@@ -184,6 +184,7 @@
       "leadDefaultName": "Lead",
       "tags": "Tags",
       "noTags": "No tags",
+      "tagsLoadError": "Could not load tags.",
       "addTag": "+ Tag",
       "tagManageTitle": "Manage tags",
       "tagManageDisabledTitle": "Link a lead to manage tags",
