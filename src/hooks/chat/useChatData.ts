@@ -270,8 +270,11 @@ export const useChatData = (
     return subscriptionInstanceIds(rows, visibilityContext)
   }, [companyId, visibilityContext])
 
+  const statusDirectoryKey = `${visibilityContext?.flag ? '1' : '0'}:${visibilityContext?.role ?? ''}:${visibilityContext?.userId ?? ''}`
+
   useInstanceStatusBroadcast({
     companyId,
+    directoryKey: statusDirectoryKey,
     getInstanceIds: getStatusInstanceIds,
     onStatus: handleInstanceStatus,
   })

@@ -5,6 +5,12 @@ const SENSITIVE_KEY = /token|secret|phone|authorization|credential|lock_token|ha
 export const INSTANCE_STATUS_BROADCAST = 'instance_status'
 export const DISCONNECTED_EVENT = 'whatsapp-instance-disconnected'
 export const RECONNECTED_EVENT = 'whatsapp-instance-reconnected'
+export const INSTANCE_DIRECTORY_CHANGED = 'lovoo:instance-directory-changed'
+
+export function notifyInstanceDirectoryChanged(): void {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new Event(INSTANCE_DIRECTORY_CHANGED))
+}
 
 export interface InstanceStatusEvent {
   instanceId: string

@@ -869,7 +869,7 @@ describe('contrato da migration, sem executar no banco', () => {
 
   it('recupera reserva expirada na migration corretiva, sem alterar a migration já aplicada', () => {
     const corrective = readFileSync(
-      new URL('../../../../../supabase/migrations/20261215120000_whatsapp_sync_abandoned_reservation.sql', import.meta.url),
+      new URL('../../../../../supabase/migrations/20261215134638_whatsapp_sync_abandoned_reservation.sql', import.meta.url),
       'utf8',
     )
     expect(sql).not.toContain('abandoned_reservation')

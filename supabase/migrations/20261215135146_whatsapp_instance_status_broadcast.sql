@@ -1,8 +1,8 @@
 -- S1.3 — broadcast privado de mudança real de status Uazapi.
 -- Não publica whatsapp_life_instances nem whatsapp_instance_sync_state.
 -- Não grava token, telefone, hash, lock_token nem corpo do provedor.
--- Arquivo local. Não aplicar no banco compartilhado nesta entrega.
--- A migration inteira precisa correr numa transação.
+-- Versão registrada no banco compartilhado: 20261215135146.
+-- A migration inteira correu numa transação.
 
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '15s';

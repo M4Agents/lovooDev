@@ -9,7 +9,7 @@ const baseSql = readFileSync(resolve(
 ), 'utf8')
 const fixSql = readFileSync(resolve(
   here,
-  '../../../../../supabase/migrations/20261215120000_whatsapp_sync_abandoned_reservation.sql',
+  '../../../../../supabase/migrations/20261215134638_whatsapp_sync_abandoned_reservation.sql',
 ), 'utf8')
 const { default: EmbeddedPostgres } = await import(pathToFileURL(
   '/tmp/lovoo-s12-pgkit/node_modules/embedded-postgres/dist/index.js',

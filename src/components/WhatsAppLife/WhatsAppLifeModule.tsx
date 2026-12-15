@@ -23,6 +23,7 @@ import {
   type InstanceSyncFreshness,
 } from '../../services/whatsapp/instanceSyncFreshnessApi';
 import {
+  notifyInstanceDirectoryChanged,
   reduceInstanceStatus,
   subscriptionInstanceIds,
   type InstanceStatusEvent,
@@ -154,8 +155,17 @@ export const WhatsAppLifeModule: React.FC = () => {
     void loadFreshness();
   }, [fetchInstances, loadFreshness]);
 
+  const instanceDirectoryKey = instances
+    .map((item) => `${item.id}:${item.assigned_user_id ?? ''}:${item.available_to_all ? 1 : 0}`)
+    .join('|');
+
+  useEffect(() => {
+    notifyInstanceDirectoryChanged();
+  }, [instanceDirectoryKey]);
+
   useInstanceStatusBroadcast({
     companyId: company?.id || '',
+    directoryKey: instanceDirectoryKey,
     getInstanceIds: getStatusInstanceIds,
     onStatus: handleBroadcastStatus,
   });
