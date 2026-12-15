@@ -68,6 +68,15 @@ function createSyncModel(rows) {
         if (candidates.length === 0) break
         const [id, state] = candidates[0]
         const row = instances.get(id)
+        if (state.lock_token != null && (state.locked_until == null || state.locked_until <= now)) {
+          const steps = [30, 60, 120, 240, 900]
+          const failures = state.failure_count || 0
+          state.failure_count = failures + 1
+          state.last_error_code = 'abandoned_reservation'
+          state.next_check_at = now + (steps[Math.min(failures, steps.length - 1)] * 1000)
+          release(state)
+          continue
+        }
         state.lock_token = `lock-${id}-${picked.length}`
         state.locked_until = now + ttl
         state.reserved_status = row.status
@@ -616,6 +625,65 @@ describe('gravação de cada resultado sem esperar o lote', () => {
   })
 })
 
+describe('reserva abandonada', () => {
+  it('grava worker_failed quando a conclusão da reserva falha', async () => {
+    const calls = []
+    const outcome = await runCentralSync({
+      mode: 'cron',
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ status: { connected: true } }),
+      }),
+      reserve: async () => ({
+        data: [{
+          instance_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
+          company_id: COMPANY_A,
+          lock_token: 'lock',
+          instance_status: 'connected',
+          instance_name: 'Comercial',
+          provider_token: TOKEN_A,
+          failure_count: 0,
+        }],
+        error: null,
+      }),
+      apply: async (args) => {
+        calls.push(args.p_error_code)
+        if (calls.length === 1) return { data: null, error: { code: '57014' } }
+        expect(args.p_observed_status).toBeNull()
+        expect(args.p_retry_seconds).toBe(30)
+        return { data: [{ result_code: 'retry', status_changed: false }], error: null }
+      },
+      now: () => 0,
+      random: () => 0,
+    })
+    expect(calls).toEqual([null, 'worker_failed'])
+    expect(outcome.updatedCount).toBe(0)
+    expect(JSON.stringify(outcome)).not.toContain(TOKEN_A)
+  })
+
+  it('não reserva de novo uma trava expirada e aplica backoff', () => {
+    const model = createSyncModel([
+      row('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1', COMPANY_A, { instance_name: 'presa' }),
+      row('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1', COMPANY_B, { instance_name: 'livre' }),
+    ])
+    const first = model.reserve({ p_limit: 1, p_ttl_seconds: 12, p_company_id: null })
+    expect(first.data).toHaveLength(1)
+    const stuckId = first.data[0].instance_id
+    model.states.get(stuckId).locked_until = model.now() - 1000
+    const next = model.reserve({ p_limit: 1, p_ttl_seconds: 12, p_company_id: null })
+    expect(next.data).toHaveLength(1)
+    expect(next.data[0].instance_id).not.toBe(stuckId)
+    const stuck = model.states.get(stuckId)
+    expect(stuck.lock_token).toBeNull()
+    expect(stuck.last_error_code).toBe('abandoned_reservation')
+    expect(stuck.failure_count).toBe(1)
+    expect(stuck.next_check_at).toBe(model.now() + 30_000)
+    expect(model.instances.get(stuckId).status).toBe('connected')
+  })
+})
+
 describe('resposta inválida no motor simulado', () => {
   it('não desconecta quando o JSON do provedor não pode ser lido', async () => {
     const model = createSyncModel([
@@ -778,6 +846,21 @@ describe('contrato da migration, sem executar no banco', () => {
     expect(sql).toContain('reserved_updated_at')
     expect(sql).not.toContain('604800')
     expect(sql).not.toContain('GRANT EXECUTE ON FUNCTION public.sync_whatsapp_instance_state_from_instance()')
+  })
+
+  it('recupera reserva expirada na migration corretiva, sem alterar a migration já aplicada', () => {
+    const corrective = readFileSync(
+      new URL('../../../../../supabase/migrations/20261215120000_whatsapp_sync_abandoned_reservation.sql', import.meta.url),
+      'utf8',
+    )
+    expect(sql).not.toContain('abandoned_reservation')
+    expect(corrective).toContain('abandoned_reservation')
+    expect(corrective).toContain('CREATE OR REPLACE FUNCTION public.reserve_whatsapp_instance_sync')
+    expect(corrective).toContain('REVOKE ALL ON FUNCTION public.reserve_whatsapp_instance_sync(integer, integer, uuid) FROM PUBLIC')
+    expect(corrective).toContain('GRANT EXECUTE ON FUNCTION public.reserve_whatsapp_instance_sync(integer, integer, uuid) TO service_role')
+    expect(corrective).not.toContain('ALTER TABLE public.whatsapp_life_instances')
+    expect(corrective).not.toContain('UPDATE public.whatsapp_life_instances')
+    expect(corrective).not.toContain('phone_number')
   })
 
   it('prepara o cron local sem ligar a flag', () => {
