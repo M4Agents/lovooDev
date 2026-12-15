@@ -164,6 +164,43 @@ try {
   `)
   check(active.rows[0].has_lock === true, 'a reserva válida da outra instância foi substituída')
 
+  await db.query(`
+    UPDATE public.whatsapp_instance_sync_state
+       SET last_error_code = 'invalid_token',
+           failure_count = 4,
+           lock_token = pg_catalog.gen_random_uuid(),
+           locked_until = pg_catalog.clock_timestamp() - interval '1 second',
+           next_check_at = pg_catalog.clock_timestamp() - interval '1 second'
+     WHERE instance_id = '${STUCK}'
+  `)
+  await db.query('SELECT instance_id FROM public.reserve_whatsapp_instance_sync(1, 12, NULL)')
+  const kept = await db.query(`
+    SELECT last_error_code, failure_count, lock_token IS NOT NULL AS has_lock,
+           floor(extract(epoch FROM (next_check_at - pg_catalog.clock_timestamp())))::int AS wait_seconds,
+           (SELECT status FROM public.whatsapp_life_instances WHERE id = '${STUCK}') AS status
+    FROM public.whatsapp_instance_sync_state
+    WHERE instance_id = '${STUCK}'
+  `)
+  check(kept.rows[0].last_error_code === 'invalid_token', `token inválido substituído por ${kept.rows[0]?.last_error_code}`)
+  check(kept.rows[0].failure_count === 5, `falha preservada ${kept.rows[0]?.failure_count}`)
+  check(kept.rows[0].has_lock === false, 'preservação manteve a trava expirada')
+  check(kept.rows[0].wait_seconds >= 899 && kept.rows[0].wait_seconds <= 901, `backoff terminal ${kept.rows[0]?.wait_seconds}`)
+  check(kept.rows[0].status === 'connected', 'preservação alterou o status')
+
+  await db.query(`
+    UPDATE public.whatsapp_instance_sync_state
+       SET lock_token = NULL, locked_until = NULL, next_check_at = pg_catalog.clock_timestamp() - interval '1 second'
+     WHERE instance_id IN ('${STUCK}', '${OTHER}')
+  `)
+  const holder = await connect(55434)
+  await holder.query('BEGIN')
+  await holder.query(`SELECT id FROM public.whatsapp_life_instances WHERE id = '${STUCK}' FOR UPDATE`)
+  const concurrent = await db.query(
+    'SELECT instance_id FROM public.reserve_whatsapp_instance_sync(1, 12, NULL)',
+  )
+  check(concurrent.rows.length === 1 && concurrent.rows[0].instance_id === OTHER, 'a sessão concorrente reservou a instância bloqueada')
+  await holder.query('ROLLBACK')
+
   await db.query('BEGIN')
   await db.query('SET LOCAL ROLE authenticated')
   let denied = false

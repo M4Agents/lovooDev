@@ -71,9 +71,10 @@ function createSyncModel(rows) {
         if (state.lock_token != null && (state.locked_until == null || state.locked_until <= now)) {
           const steps = [30, 60, 120, 240, 900]
           const failures = state.failure_count || 0
+          const terminal = state.last_error_code === 'invalid_token' || state.last_error_code === 'instance_not_found'
           state.failure_count = failures + 1
-          state.last_error_code = 'abandoned_reservation'
-          state.next_check_at = now + (steps[Math.min(failures, steps.length - 1)] * 1000)
+          if (!terminal) state.last_error_code = 'abandoned_reservation'
+          state.next_check_at = now + ((terminal ? 900 : steps[Math.min(failures, steps.length - 1)]) * 1000)
           release(state)
           continue
         }
@@ -681,6 +682,24 @@ describe('reserva abandonada', () => {
     expect(stuck.failure_count).toBe(1)
     expect(stuck.next_check_at).toBe(model.now() + 30_000)
     expect(model.instances.get(stuckId).status).toBe('connected')
+  })
+
+  it('preserva invalid_token quando a reserva seguinte expira sem conclusão', () => {
+    const model = createSyncModel([
+      row('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1', COMPANY_A),
+    ])
+    const state = model.states.get('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1')
+    state.last_error_code = 'invalid_token'
+    state.failure_count = 4
+    state.lock_token = 'lock-antigo'
+    state.locked_until = model.now() - 1000
+    const next = model.reserve({ p_limit: 1, p_ttl_seconds: 12, p_company_id: null })
+    expect(next.data).toHaveLength(0)
+    expect(state.last_error_code).toBe('invalid_token')
+    expect(state.failure_count).toBe(5)
+    expect(state.lock_token).toBeNull()
+    expect(state.next_check_at).toBe(model.now() + 900_000)
+    expect(model.instances.get('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1').status).toBe('connected')
   })
 })
 
