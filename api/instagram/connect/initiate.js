@@ -22,13 +22,19 @@ import { validateInstagramCaller,
          CONNECT_ROLES }                from '../../lib/instagram/validateInstagramCaller.js';
 import { signState }                    from '../../lib/instagram/instagramState.js';
 
-// Scopes aprovados no App Review (Live mode).
-// instagram_business_manage_comments removido: Not approved no App Review atual.
-// Pode ser readicionado após nova submissão e aprovação pela Meta.
-const IG_SCOPES = [
-  'instagram_business_basic',
-  'instagram_business_manage_messages',
-].join(',');
+// basic e messages têm acesso avançado e são sempre pedidos.
+// instagram_business_manage_comments está em acesso padrão (App Review pendente)
+// e só entra com INSTAGRAM_REQUEST_COMMENTS_SCOPE === 'true', usado para a
+// gravação e análise da Meta. Contas testadoras do app conseguem concedê-lo.
+// Após a aprovação, este escopo passa a ser fixo e a variável pode ser removida.
+export function buildInstagramOauthScopes(flag) {
+  const scopes = [
+    'instagram_business_basic',
+    'instagram_business_manage_messages',
+  ];
+  if (flag === 'true') scopes.push('instagram_business_manage_comments');
+  return scopes.join(',');
+}
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -82,12 +88,13 @@ export default async function handler(req, res) {
 
   // Gerar state JWT anti-CSRF (10 minutos de validade)
   const state = signState({ user_id: auth.userId, company_id: companyId });
+  const igScopes = buildInstagramOauthScopes(process.env.INSTAGRAM_REQUEST_COMMENTS_SCOPE);
 
   const params = new URLSearchParams({
     client_id:     appId,
     redirect_uri:  redirectUri,
     response_type: 'code',
-    scope:         IG_SCOPES,
+    scope:         igScopes,
     state,
   });
 
@@ -98,7 +105,7 @@ export default async function handler(req, res) {
     appId,
     appId?.length ?? 0,
     redirectUri,
-    IG_SCOPES
+    igScopes
   );
   // #endregion
 
