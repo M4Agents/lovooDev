@@ -33,6 +33,7 @@
 //   - SELECT explícito: sem company_id, updated_at, SELECT *
 //   - media_asset_id e meta_message_id: selecionados internamente; não expostos no DTO
 //   - delivery_status: enriquecido via tracking outbound; inbound e ausência → null
+//   - failure_code: inteiro não negativo só quando delivery_status=failed; nunca error_code, texto ou wamid
 //   - asset lookup: filtra company_id = auth.companyId (tenant-safe); s3_key nunca exposto
 //   - Respostas 500 nunca expõem stack, erro bruto Supabase, PII ou credentials
 //   - Zero logging de Authorization, token ou segredos
@@ -55,6 +56,7 @@ import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { getSupabaseAdmin }                   from '../../../../lib/automation/supabaseAdmin.js';
 import { validateMetaCaller, META_VIEW_ROLES } from '../../../../lib/meta-whatsapp/validateMetaCaller.js';
+import { publicFailureCode } from '../../../../lib/meta-whatsapp/metaOfficialSendFailure.js';
 import {
   applyMetaConversationFilters,
   resolveMetaConversationVisibility,
@@ -594,7 +596,7 @@ export default async function handler(req, res) {
   if (outboundWamids.length > 0) {
     const { data: trackingRows, error: trackingErr } = await svc
       .from('meta_whatsapp_messages')
-      .select('meta_message_id, status')
+      .select('meta_message_id, status, error_code')
       .eq('company_id', auth.companyId)
       .eq('instance_id', conversation.instance_id)
       .in('meta_message_id', outboundWamids);
@@ -609,7 +611,10 @@ export default async function handler(req, res) {
         typeof row?.meta_message_id === 'string'
         && ALLOWED_DELIVERY_STATUS.has(row.status)
       ) {
-        statusByWamid.set(row.meta_message_id, row.status);
+        statusByWamid.set(row.meta_message_id, {
+          status: row.status,
+          errorCode: row.error_code,
+        });
       }
     }
   }
@@ -678,15 +683,18 @@ export default async function handler(req, res) {
       }
     }
 
-    const deliveryStatus = msg.direction === 'outbound'
-      ? (statusByWamid.get(meta_message_id) ?? null)
+    const tracked = msg.direction === 'outbound'
+      ? statusByWamid.get(meta_message_id)
       : null;
+    const deliveryStatus = tracked?.status ?? null;
+    const failureCode = publicFailureCode(deliveryStatus, tracked?.errorCode);
 
     return {
       ...msg,
       media,
       template_buttons: sanitizeTemplateButtonsSnapshot(template_buttons),
       delivery_status:  deliveryStatus,
+      ...(failureCode !== null ? { failure_code: failureCode } : {}),
       ...presented[index],
     };
   });

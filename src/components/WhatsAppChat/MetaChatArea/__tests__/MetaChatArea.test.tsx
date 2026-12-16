@@ -68,6 +68,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react'
 import { MetaChatArea, formatTime }                                from '../MetaChatArea'
+import { META_FAILURE_HINT_CLOSE_MS, META_FAILURE_HINT_OPEN_MS } from '../MetaSendFailureHint'
 import type {
   MetaChatConversation,
   MetaChatMessage,
@@ -2240,12 +2241,13 @@ describe('MetaChatArea — delivery ticks (MVP5.B1.1)', () => {
     expect(svgClass).not.toContain('text-blue-100')
   })
 
-  it('DS-UI-04: failed → indicador de falha acessível', () => {
+  it('DS-UI-04: failed → indicador de falha acessível sem tooltip nativo', () => {
     renderOutbound('failed')
     const tick = screen.getByTestId('meta-delivery-status')
+    expect(tick.tagName).toBe('BUTTON')
     expect(tick.getAttribute('data-status')).toBe('failed')
     expect(tick.getAttribute('aria-label')).toBe('Falha no envio')
-    expect(tick.getAttribute('title')).toBe('Falha no envio')
+    expect(tick.getAttribute('title')).toBeNull()
     expect(tick.querySelector('svg')).not.toBeNull()
   })
 
@@ -2294,8 +2296,10 @@ describe('MetaChatArea — delivery ticks (MVP5.B1.1)', () => {
     for (const status of statuses) {
       cleanup()
       renderOutbound(status)
-      const tick = screen.getByRole('img', { name: labels[status] })
-      expect(tick.getAttribute('title')).toBe(labels[status])
+      const tick = status === 'failed'
+        ? screen.getByRole('button', { name: labels[status] })
+        : screen.getByRole('img', { name: labels[status] })
+      expect(tick.getAttribute('title')).toBe(status === 'failed' ? null : labels[status])
       expect(tick.getAttribute('aria-label')).toBe(labels[status])
     }
   })
@@ -2324,6 +2328,154 @@ describe('MetaChatArea — delivery ticks (MVP5.B1.1)', () => {
     expect(screen.getByTestId('msg-media-image').getAttribute('src')).toBe(media.url)
     expect(screen.getByTestId('meta-delivery-status').getAttribute('data-status')).toBe('delivered')
     expect(screen.queryByText(FAKE_WAMID)).toBeNull()
+  })
+
+  function mockPointer(fine: boolean) {
+    window.matchMedia = vi.fn().mockImplementation(() => ({
+      matches: fine,
+      media: '(hover: hover) and (pointer: fine)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+  }
+
+  function rect(values: Partial<DOMRect>): DOMRect {
+    return {
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      width: 0,
+      height: 0,
+      toJSON() { return {} },
+      ...values,
+    }
+  }
+
+  it('DS-UI-11: hover na bolha e no X mostra 131042 sem title nativo', () => {
+    mockPointer(true)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const body = renderOutbound('failed', { failure_code: 131042 })
+    const bubble = body.closest('[data-direction]')!
+    const mark = screen.getByTestId('meta-delivery-status')
+
+    expect(mark.getAttribute('title')).toBeNull()
+    expect(body.className).not.toContain('select-none')
+    fireEvent.mouseEnter(bubble)
+    act(() => { vi.advanceTimersByTime(META_FAILURE_HINT_OPEN_MS - 1) })
+    expect(screen.queryByTestId('meta-send-failure-hint')).toBeNull()
+    act(() => { vi.advanceTimersByTime(1) })
+
+    const hint = screen.getByTestId('meta-send-failure-hint')
+    expect(hint.textContent).toContain('Problema de pagamento')
+    expect(hint.textContent).toContain('A Meta não conseguiu validar a forma de pagamento')
+    expect(hint.textContent).toContain('Como resolver')
+    expect(hint.textContent).toContain('Verifique as configurações de cobrança e pagamento')
+    expect(hint.textContent).toContain('Código do erro 131042')
+
+    fireEvent.mouseLeave(bubble)
+    fireEvent.mouseEnter(mark)
+    act(() => { vi.advanceTimersByTime(META_FAILURE_HINT_CLOSE_MS) })
+    expect(screen.getByTestId('meta-send-failure-hint')).toBeTruthy()
+
+    fireEvent.mouseLeave(bubble)
+    fireEvent.mouseEnter(hint)
+    act(() => { vi.advanceTimersByTime(META_FAILURE_HINT_CLOSE_MS) })
+    expect(screen.getByTestId('meta-send-failure-hint')).toBeTruthy()
+
+    fireEvent.mouseLeave(hint)
+    act(() => { vi.advanceTimersByTime(META_FAILURE_HINT_CLOSE_MS) })
+    expect(screen.queryByTestId('meta-send-failure-hint')).toBeNull()
+    vi.useRealTimers()
+  })
+
+  it('DS-UI-12: código ausente, zero e desconhecido não inventam causa', () => {
+    mockPointer(true)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+    renderOutbound('failed')
+    fireEvent.mouseEnter(screen.getByText('Olá outbound').closest('[data-direction]')!)
+    act(() => { vi.advanceTimersByTime(META_FAILURE_HINT_OPEN_MS) })
+    expect(screen.getByTestId('meta-send-failure-hint').textContent).toContain('Falha no envio')
+    expect(screen.getByTestId('meta-send-failure-hint').textContent).not.toContain('Código do erro')
+    cleanup()
+
+    renderOutbound('failed', { failure_code: 0 })
+    fireEvent.mouseEnter(screen.getByText('Olá outbound').closest('[data-direction]')!)
+    act(() => { vi.advanceTimersByTime(META_FAILURE_HINT_OPEN_MS) })
+    expect(screen.getByTestId('meta-send-failure-hint').textContent).toContain('Falha de autenticação')
+    expect(screen.getByTestId('meta-send-failure-hint').textContent).toContain('Código do erro 0')
+    cleanup()
+
+    renderOutbound('failed', { failure_code: 999001 })
+    fireEvent.mouseEnter(screen.getByText('Olá outbound').closest('[data-direction]')!)
+    act(() => { vi.advanceTimersByTime(META_FAILURE_HINT_OPEN_MS) })
+    const unknown = screen.getByTestId('meta-send-failure-hint').textContent ?? ''
+    expect(unknown).toContain('Falha no envio')
+    expect(unknown).toContain('Código do erro 999001')
+    expect(unknown).not.toContain('bloqueou')
+    vi.useRealTimers()
+  })
+
+  it('DS-UI-13: toque no X abre e toque fora ou rolagem fecha', () => {
+    mockPointer(false)
+    renderOutbound('failed', { failure_code: 131047 })
+    fireEvent.click(screen.getByText('Olá outbound'))
+    expect(screen.queryByTestId('meta-send-failure-hint')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('meta-delivery-status'))
+    expect(screen.getByTestId('meta-send-failure-hint').textContent).toContain('Janela de 24 horas encerrada')
+
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByTestId('meta-send-failure-hint')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('meta-delivery-status'))
+    act(() => { window.dispatchEvent(new Event('scroll')) })
+    expect(screen.queryByTestId('meta-send-failure-hint')).toBeNull()
+  })
+
+  it('DS-UI-14: foco e Escape abrem e fecham o motivo', () => {
+    mockPointer(true)
+    renderOutbound('failed', { failure_code: 132001 })
+    fireEvent.keyDown(document, { key: 'Tab' })
+    fireEvent.focus(screen.getByTestId('meta-delivery-status'))
+    expect(screen.getByTestId('meta-send-failure-hint').textContent).toContain('Modelo indisponível')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByTestId('meta-send-failure-hint')).toBeNull()
+  })
+
+  it('DS-UI-15: demais status não abrem o painel e o texto permanece selecionável', () => {
+    mockPointer(true)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const body = renderOutbound('delivered')
+    fireEvent.mouseEnter(body.closest('[data-direction]')!)
+    act(() => { vi.advanceTimersByTime(META_FAILURE_HINT_OPEN_MS) })
+    expect(screen.queryByTestId('meta-send-failure-hint')).toBeNull()
+    expect(screen.getByTestId('meta-delivery-status').getAttribute('title')).toBe('Mensagem entregue')
+    expect(body.className).not.toContain('select-none')
+    vi.useRealTimers()
+  })
+
+  it('DS-UI-16: o painel muda de lado quando não cabe acima', () => {
+    mockPointer(true)
+    const original = HTMLElement.prototype.getBoundingClientRect
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this.getAttribute('data-testid') === 'meta-send-failure-hint') {
+        return rect({ width: 288, height: 140, right: 288, bottom: 140 })
+      }
+      return rect({ top: 4, left: 400, right: 760, bottom: 64, width: 360, height: 60 })
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    renderOutbound('failed', { failure_code: 131042 })
+    fireEvent.mouseEnter(screen.getByText('Olá outbound').closest('[data-direction]')!)
+    act(() => { vi.advanceTimersByTime(META_FAILURE_HINT_OPEN_MS) })
+    const hint = screen.getByTestId('meta-send-failure-hint')
+    expect(hint.style.top).toBe('72px')
+    expect(hint.style.visibility).toBe('visible')
+    HTMLElement.prototype.getBoundingClientRect = original
+    vi.useRealTimers()
   })
 })
 

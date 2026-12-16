@@ -1595,6 +1595,7 @@ describe('GET messages — delivery_status (MVP5.B1.1)', () => {
     expect(res._status).toBe(200);
     expect(res._body.messages).toHaveLength(1);
     expect(res._body.messages[0].delivery_status).toBe(status);
+    expect(res._body.messages[0].failure_code).toBeUndefined();
     assertPublicDto(res._body.messages[0]);
   });
 
@@ -1686,7 +1687,7 @@ describe('GET messages — delivery_status (MVP5.B1.1)', () => {
 
     expect(res._status).toBe(200);
     expect(mockSvc.from.mock.calls[3][0]).toBe('meta_whatsapp_messages');
-    expect(trackingChain.select).toHaveBeenCalledWith('meta_message_id, status');
+    expect(trackingChain.select).toHaveBeenCalledWith('meta_message_id, status, error_code');
     expect(trackingChain.eq).toHaveBeenNthCalledWith(1, 'company_id', FAKE_COMPANY_ID);
     expect(trackingChain.eq).toHaveBeenNthCalledWith(2, 'instance_id', FAKE_INSTANCE_ID);
     expect(trackingChain.in).toHaveBeenCalledWith('meta_message_id', [FAKE_WAMID_A]);
@@ -1736,9 +1737,9 @@ describe('GET messages — delivery_status (MVP5.B1.1)', () => {
     expect(bodyStr).not.toContain('"meta_message_id"');
     expect(bodyStr).not.toContain('"wamid"');
     expect(bodyStr).not.toContain('"error_code"');
-    expect(bodyStr).not.toContain('131026');
     expect(bodyStr).not.toContain('Message undeliverable');
     expect(res._body.messages[0].delivery_status).toBe('failed');
+    expect(res._body.messages[0].failure_code).toBe(131026);
   });
 
   it('DS-09: falha na consulta de tracking → 500 internal_error, sem status inventado', async () => {
@@ -1812,6 +1813,54 @@ describe('GET messages — delivery_status (MVP5.B1.1)', () => {
     expect(res._status).toBe(200);
     expect(res._body.messages).toEqual(FAKE_MSGS_ASC_DTO);
     expect(mockSvc.from).toHaveBeenCalledTimes(4);
+  });
+
+  it('DS-14: failed histórico com 131042 expõe só failure_code', async () => {
+    const dbMsg = makeOutboundDbMsg('msg-out-167', FAKE_WAMID_A);
+    setupOutboundWithTracking(dbMsg, [{
+      meta_message_id: FAKE_WAMID_A,
+      status: 'failed',
+      error_code: 131042,
+      error_message: 'Business eligibility payment issue',
+      error_data: { details: 'credit line' },
+      access_token: 'EAAFAKE_TOKEN_VALUE',
+    }]);
+
+    const res = makeRes();
+    await handler(makeReq(), res);
+
+    expect(res._status).toBe(200);
+    expect(res._body.messages[0].delivery_status).toBe('failed');
+    expect(res._body.messages[0].failure_code).toBe(131042);
+    const bodyStr = JSON.stringify(res._body);
+    expect(bodyStr).not.toContain('"error_code"');
+    expect(bodyStr).not.toContain('Business eligibility');
+    expect(bodyStr).not.toContain('credit line');
+    expect(bodyStr).not.toContain('EAAFAKE_TOKEN_VALUE');
+    expect(bodyStr).not.toContain(FAKE_WAMID_A);
+    expect(mockSvc.from.mock.calls.filter((call) => call[0] === 'meta_whatsapp_messages')).toHaveLength(1);
+  });
+
+  it('DS-15: código zero é publicado e código ausente ou inválido não vira motivo', async () => {
+    const zero = makeOutboundDbMsg('msg-zero', FAKE_WAMID_A);
+    setupOutboundWithTracking(zero, [{ meta_message_id: FAKE_WAMID_A, status: 'failed', error_code: 0 }]);
+    const zeroRes = makeRes();
+    await handler(makeReq(), zeroRes);
+    expect(zeroRes._body.messages[0].failure_code).toBe(0);
+
+    const missing = makeOutboundDbMsg('msg-missing', FAKE_WAMID_A);
+    setupOutboundWithTracking(missing, [{ meta_message_id: FAKE_WAMID_A, status: 'failed', error_code: null }]);
+    const missingRes = makeRes();
+    await handler(makeReq(), missingRes);
+    expect(missingRes._body.messages[0].delivery_status).toBe('failed');
+    expect(missingRes._body.messages[0].failure_code).toBeUndefined();
+
+    const sent = makeOutboundDbMsg('msg-sent', FAKE_WAMID_A);
+    setupOutboundWithTracking(sent, [{ meta_message_id: FAKE_WAMID_A, status: 'sent', error_code: 131042 }]);
+    const sentRes = makeRes();
+    await handler(makeReq(), sentRes);
+    expect(sentRes._body.messages[0].delivery_status).toBe('sent');
+    expect(sentRes._body.messages[0].failure_code).toBeUndefined();
   });
 });
 

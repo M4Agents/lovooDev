@@ -30,12 +30,13 @@
 //   - mountedRef: evita setState após unmount
 // =============================================================================
 
-import { useState, useRef, useEffect, useLayoutEffect, useCallback, type DragEvent, type MutableRefObject } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, type ButtonHTMLAttributes, type DragEvent, type MutableRefObject } from 'react'
 import { AlertCircle, Check, CheckCheck, Clock } from 'lucide-react'
 import data from '@emoji-mart/data'
 // @ts-ignore - tipos de emoji-mart podem não estar instalados
 import Picker from '@emoji-mart/react'
 import { useMetaChatMessages }  from '../../../hooks/chat/useMetaChatMessages'
+import { useMetaSendFailureHint } from './MetaSendFailureHint'
 import { metaWhatsAppApi }      from '../../../services/metaWhatsAppApi'
 import { META_WINDOW_CLOSED_NOTICE } from '../../../services/chat/metaWindowNotice'
 import {
@@ -358,17 +359,36 @@ const DELIVERY_STATUS_LABEL: Record<MetaDeliveryStatus, string> = {
   failed:    'Falha no envio',
 }
 
-function DeliveryTicks({ status }: { status: MetaDeliveryStatus | null | undefined }) {
+function DeliveryTicks({
+  status,
+  failureButton,
+}: {
+  status: MetaDeliveryStatus | null | undefined
+  failureButton?: ButtonHTMLAttributes<HTMLButtonElement> | null
+}) {
   if (status == null) return null
 
   const label = DELIVERY_STATUS_LABEL[status]
   const iconClass = 'w-3 h-3 flex-shrink-0'
+
+  if (status === 'failed') {
+    return (
+      <button
+        type="button"
+        data-testid="meta-delivery-status"
+        data-status="failed"
+        {...failureButton}
+      >
+        <AlertCircle className={`${iconClass} text-red-200`} aria-hidden="true" />
+      </button>
+    )
+  }
+
   const icon =
     status === 'accepted'  ? <Clock className={`${iconClass} text-blue-100/80`} aria-hidden="true" /> :
     status === 'sent'      ? <Check className={`${iconClass} text-blue-100`} aria-hidden="true" /> :
     status === 'delivered' ? <CheckCheck className={`${iconClass} text-blue-100`} aria-hidden="true" /> :
-    status === 'read'      ? <CheckCheck className={`${iconClass} text-white`} aria-hidden="true" /> :
-    <AlertCircle className={`${iconClass} text-red-200`} aria-hidden="true" />
+    <CheckCheck className={`${iconClass} text-white`} aria-hidden="true" />
 
   const tickCount =
     status === 'sent' ? '1' :
@@ -470,11 +490,15 @@ function MetaMessageBubble({ message }: MetaMessageBubbleProps) {
     isInboundVideo ||
     isInboundAudio
   const mediaType = hasMedia ? message.media!.type : null
+  const failed = !isInbound && message.delivery_status === 'failed'
+  const failureHint = useMetaSendFailureHint(failed, message.failure_code)
 
   return (
     <div
+      ref={failureHint.anchorRef}
       data-direction={message.direction}
       className={`flex mb-2 ${isInbound ? 'justify-start' : 'justify-end'}`}
+      {...failureHint.bubbleHandlers}
     >
       <div
         className={`max-w-[75%] rounded-2xl px-3 py-2 shadow-sm ${
@@ -579,10 +603,16 @@ function MetaMessageBubble({ message }: MetaMessageBubbleProps) {
             }`}>
               {time}
             </p>
-            {!isInbound && <DeliveryTicks status={message.delivery_status} />}
+            {!isInbound && (
+              <DeliveryTicks
+                status={message.delivery_status}
+                failureButton={failureHint.buttonProps}
+              />
+            )}
           </div>
         )}
       </div>
+      {failureHint.popover}
     </div>
   )
 }

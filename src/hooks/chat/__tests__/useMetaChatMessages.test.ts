@@ -1374,6 +1374,33 @@ it('RT-UPD-09: status vem do GET, não do payload Realtime', async () => {
   expect(result.current.messages.map((m) => m.body)).not.toContain('NÃO USAR ESTE BODY')
 })
 
+it('RT-UPD-11: falha posterior traz failure_code pelo GET, sem usar o payload', async () => {
+  const accepted = { ...MSG_A2, delivery_status: 'accepted' as const }
+  const failed = { ...MSG_A2, delivery_status: 'failed' as const, failure_code: 131042 }
+  mockGetMessages
+    .mockResolvedValueOnce([accepted])
+    .mockResolvedValueOnce([failed])
+
+  const { result } = renderHook(() => useMetaChatMessages(COMPANY_A, CONV_A))
+  await act(async () => { await Promise.resolve() })
+  expect(result.current.messages[0].delivery_status).toBe('accepted')
+  expect(result.current.messages[0].failure_code).toBeUndefined()
+
+  await act(async () => {
+    mockRt.last()?.simulateUpdate(makeUpdatePayload({
+      delivery_status: 'sent',
+      failure_code: 999,
+      error_code: 131042,
+    }))
+  })
+  await act(async () => { await Promise.resolve() })
+
+  expect(mockGetMessages).toHaveBeenCalledTimes(2)
+  expect(result.current.messages[0].delivery_status).toBe('failed')
+  expect(result.current.messages[0].failure_code).toBe(131042)
+  expect(result.current.messages[0]).not.toHaveProperty('error_code')
+})
+
 it('RT-UPD-10: nenhum polling — setInterval não é usado', async () => {
   const spy = vi.spyOn(global, 'setInterval')
   mockGetMessages.mockResolvedValueOnce([MSG_A1])

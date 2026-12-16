@@ -347,6 +347,8 @@ export interface MetaChatMessage {
   // MVP5.B1.1 — entrega outbound. inbound / sem tracking → null.
   // Opcional para compatibilidade com mocks e mensagens em memória anteriores.
   delivery_status?:   MetaDeliveryStatus | null
+  // Código público da falha. Só vem quando delivery_status é failed e o número é válido.
+  failure_code?:      number | null
   reply_to?: {
     id: string
     body: string | null
