@@ -52,7 +52,8 @@ export const prepareAnalyticsForExport = (conversions: any[]) => {
   });
 };
 
-// NOVAS FUNÇÕES PARA EXPORTAÇÃO DE LEADS
+// Caminho antigo da tela de Leads. A exportação atual usa a RPC paginada.
+// Os nomes empresariais seguem as colunas reais, com fallback para objetos antigos.
 export const prepareLeadsForExport = (leads: any[]) => {
   return leads.map(lead => {
     const isRestricted = lead.is_over_plan === true
@@ -78,15 +79,14 @@ export const prepareLeadsForExport = (leads: any[]) => {
       // Campos da empresa
       'Empresa': lead.company_name || '',
       'CNPJ': isRestricted ? '' : (lead.company_cnpj || ''),
-      'Razão Social': lead.company_legal_name || '',
-      'Telefone Empresa': isRestricted ? '' : (lead.company_phone || ''),
+      'Razão Social': lead.company_razao_social || lead.company_legal_name || '',
+      'Telefone Empresa': isRestricted ? '' : (lead.company_telefone || lead.company_phone || ''),
       'Email Empresa': isRestricted ? '' : (lead.company_email || ''),
-      'Website': lead.company_website || '',
+      'Website': lead.company_site || lead.company_website || '',
       'CEP': lead.company_cep || '',
-      'Endereço': lead.company_address || '',
-      'Cidade': lead.company_city || '',
-      'Estado': lead.company_state || '',
-      'Setor': lead.company_sector || ''
+      'Endereço': lead.company_endereco || lead.company_address || '',
+      'Cidade': lead.company_cidade || lead.company_city || '',
+      'Estado': lead.company_estado || lead.company_state || ''
     };
     
     // Adicionar campos personalizados

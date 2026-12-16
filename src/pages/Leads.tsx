@@ -27,6 +27,17 @@ import { LeadReentriesModal } from '../components/LeadReentriesModal';
 import ChatModalSimple from '../components/SalesFunnel/ChatModalSimple';
 import { useLeadTablePreferences } from '../hooks/useLeadTablePreferences';
 import { useAvailableTags } from '../hooks/useAvailableTags';
+import {
+  appliedLeadListHasConstraints,
+  buildAppliedLeadListCriteria,
+  DEFAULT_LEAD_TAG_MODE,
+  getAppliedLeadListCriteria,
+  leadTagFilterIsPending,
+  rememberAppliedLeadListCriteria,
+  type LeadTagMatchMode,
+} from '../lib/leads/appliedLeadFilters';
+import { exportLeadsDeniedByStoredPermission } from '../lib/leads/exportAccess';
+import { ExportLeadsModal } from '../components/leads/ExportLeadsModal';
 import { chatApi } from '../services/chat/chatApi';
 import {
   Users,
@@ -44,18 +55,15 @@ import {
   Calendar,
   User,
   Download,
-  ChevronDown,
-  FileText,
-  FileSpreadsheet,
   Tag,
   ArrowDownUp,
+  Check,
   X,
   ChevronLeft,
   ChevronRight,
   UserCheck,
   Clock
 } from 'lucide-react';
-import { exportToCSV, exportToExcel, prepareLeadsForExport, generateExportFilename } from '../utils/export';
 import { Avatar } from '../components/Avatar';
 import { TagBadge } from '../components/TagBadge';
 import type { Tag as LeadTag } from '../types/tags';
@@ -102,7 +110,7 @@ function getCustomFieldValue(
 }
 
 export const Leads: React.FC = () => {
-  const { company, user }                     = useAuth();
+  const { company, user, userPermissions }    = useAuth();
   const { canViewLead, canEditLead, canDeleteLead, isRestrictedToOwnLeads } = useLeadPermissions();
   const { canImportLeads, canBulkAssignLeads, canBulkTagLeads, canSeeBulkBar } = useAccessControl();
   const { leadStats }                          = usePlanLeadStats(company?.id);
@@ -136,9 +144,8 @@ export const Leads: React.FC = () => {
   const [showMergeModal, setShowMergeModal] = useState(false);
   const [leadPhotos, setLeadPhotos] = useState<Record<string, string>>({});
   
-  // NOVOS ESTADOS PARA EXPORTAÇÃO
-  const [showExportDropdown, setShowExportDropdown] = useState(false);
-  const [exportLoading, setExportLoading] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [listQueryFailed, setListQueryFailed] = useState(false);
 
   // Modal de reentradas
   const [showReentriesModal, setShowReentriesModal] = useState(false);
@@ -180,19 +187,58 @@ export const Leads: React.FC = () => {
     });
 
 
-  // Filtro de tags (AND)
-  const [tagFilter, setTagFilter] = useState<string[]>([]);
+  const [draftTagIds, setDraftTagIds] = useState<string[]>([]);
+  const [draftTagMode, setDraftTagMode] = useState<LeadTagMatchMode>(DEFAULT_LEAD_TAG_MODE);
+  const [appliedTagIds, setAppliedTagIds] = useState<string[]>([]);
+  const [appliedTagMode, setAppliedTagMode] = useState<LeadTagMatchMode>(DEFAULT_LEAD_TAG_MODE);
+  const [appliedSearch, setAppliedSearch] = useState('');
+  const [appliedStatus, setAppliedStatus] = useState('');
+  const [appliedOrigin, setAppliedOrigin] = useState('');
+  const [appliedResponsible, setAppliedResponsible] = useState('');
   const [tagDropdownOpen, setTagDropdownOpen] = useState(false);
   const tagDropdownRef = useRef<HTMLDivElement>(null);
+  const loadedCompanyRef = useRef<string | undefined>(undefined);
   const { tags: availableTags } = useAvailableTags(company?.id);
+  const tagFilterPending = leadTagFilterIsPending(
+    draftTagIds,
+    draftTagMode,
+    appliedTagIds,
+    appliedTagMode,
+  );
 
 
   useEffect(() => {
-    if (company?.id) {
-      setCurrentPage(1);
-      loadData({ page: 1 });
-      loadCompanyUsers();
+    if (!company?.id) return;
+    const companyChanged = loadedCompanyRef.current !== company.id;
+    loadedCompanyRef.current = company.id;
+    if (companyChanged) {
+      setSearchTerm('');
+      setStatusFilter('');
+      setOriginFilter('');
+      setResponsibleFilter('');
+      setAppliedSearch('');
+      setAppliedStatus('');
+      setAppliedOrigin('');
+      setAppliedResponsible('');
+      setDraftTagIds([]);
+      setDraftTagMode(DEFAULT_LEAD_TAG_MODE);
+      setAppliedTagIds([]);
+      setAppliedTagMode(DEFAULT_LEAD_TAG_MODE);
+      setExportModalOpen(false);
     }
+    setCurrentPage(1);
+    loadData(companyChanged
+      ? {
+          search: '',
+          status: '',
+          origin: '',
+          responsibleUserId: '',
+          tagIds: [],
+          tagMode: DEFAULT_LEAD_TAG_MODE,
+          page: 1,
+        }
+      : { page: 1 });
+    loadCompanyUsers();
   }, [company?.id, period]);
 
   // Carregar campos personalizados (independente do carregamento dos leads)
@@ -225,23 +271,6 @@ export const Leads: React.FC = () => {
     }
   };
 
-  // Fechar dropdown ao clicar fora
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      const target = event.target as HTMLElement;
-      // Só fecha se clicar fora do container do dropdown
-      if (showExportDropdown && !target.closest('.relative')) {
-        setShowExportDropdown(false);
-      }
-    };
-
-    if (showExportDropdown) {
-      document.addEventListener('click', handleClickOutside);
-    }
-    
-    return () => document.removeEventListener('click', handleClickOutside);
-  }, [showExportDropdown]);
-
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (tagDropdownRef.current && !tagDropdownRef.current.contains(event.target as Node)) {
@@ -259,36 +288,64 @@ export const Leads: React.FC = () => {
       ? { start: p.startDate.toISOString(), end: p.endDate.toISOString() }
       : undefined;
 
-  const loadData = async (overrides?: { tagIds?: string[], page?: number }) => {
+  const loadData = async (overrides?: {
+    search?: string
+    status?: string
+    origin?: string
+    responsibleUserId?: string
+    tagIds?: string[]
+    tagMode?: LeadTagMatchMode
+    page?: number
+    dateRange?: { start: string; end: string } | null
+  }) => {
     if (!company?.id) return;
     
     try {
       setLoading(true);
+      setListQueryFailed(false);
       setSelectedLeadIds(new Set());
-      const dateRange = periodToDateRange(period);
-      const effectiveTagIds = overrides?.tagIds ?? tagFilter;
+      const dateRange = overrides && 'dateRange' in overrides
+        ? overrides.dateRange ?? undefined
+        : periodToDateRange(period);
+      const effectiveSearch = overrides?.search ?? appliedSearch;
+      const effectiveStatus = overrides?.status ?? appliedStatus;
+      const effectiveOrigin = overrides?.origin ?? appliedOrigin;
+      const effectiveResponsible = overrides?.responsibleUserId ?? appliedResponsible;
+      const effectiveTagIds = overrides?.tagIds ?? appliedTagIds;
+      const effectiveTagMode = overrides?.tagMode ?? appliedTagMode;
       const page = overrides?.page ?? currentPage;
       const offset = (page - 1) * LEADS_PER_PAGE;
+      const criteria = buildAppliedLeadListCriteria({
+        search: effectiveSearch,
+        status: effectiveStatus,
+        origin: effectiveOrigin,
+        responsibleUserId: effectiveResponsible,
+        dateRange,
+        tagIds: effectiveTagIds,
+        tagMode: effectiveTagMode,
+      });
 
       const [leadsOutcome, statsOutcome] = await Promise.allSettled([
         api.getLeads(company.id, {
-          search: searchTerm,
-          status: statusFilter || undefined,
-          origin: originFilter || undefined,
-          responsible_user_id: responsibleFilter || undefined,
-          dateRange,
-          tag_ids: effectiveTagIds.length > 0 ? effectiveTagIds : undefined,
+          search: criteria.search,
+          status: criteria.status,
+          origin: criteria.origin,
+          responsible_user_id: criteria.responsibleUserId,
+          dateRange: criteria.dateRange,
+          tag_ids: criteria.tagIds.length > 0 ? criteria.tagIds : undefined,
+          tag_mode: criteria.tagIds.length > 0 ? criteria.tagMode : undefined,
           limit: LEADS_PER_PAGE,
           offset: offset > 0 ? offset : undefined,
         }),
         api.getLeadStats(
           company.id,
-          dateRange,
-          effectiveTagIds.length > 0 ? effectiveTagIds : undefined,
+          criteria.dateRange,
+          criteria.tagIds.length > 0 ? criteria.tagIds : undefined,
           {
-            status:            statusFilter    || undefined,
-            origin:            originFilter    || undefined,
-            responsibleUserId: responsibleFilter || undefined,
+            status: criteria.status,
+            origin: criteria.origin,
+            responsibleUserId: criteria.responsibleUserId,
+            tagMode: criteria.tagIds.length > 0 ? criteria.tagMode : undefined,
           }
         )
       ]);
@@ -297,6 +354,7 @@ export const Leads: React.FC = () => {
         throw leadsOutcome.reason;
       }
 
+      rememberAppliedLeadListCriteria(criteria);
       setLeads(leadsOutcome.value.data);
       setTotalLeads(leadsOutcome.value.total);
 
@@ -336,14 +394,29 @@ export const Leads: React.FC = () => {
       });
     } catch (error) {
       console.error('Error loading leads data:', error);
+      setListQueryFailed(true);
     } finally {
       setLoading(false);
     }
   };
 
   const handleSearch = () => {
+    const next = {
+      search: searchTerm,
+      status: statusFilter,
+      origin: originFilter,
+      responsibleUserId: responsibleFilter,
+      tagIds: draftTagIds,
+      tagMode: draftTagMode,
+    };
+    setAppliedSearch(next.search);
+    setAppliedStatus(next.status);
+    setAppliedOrigin(next.origin);
+    setAppliedResponsible(next.responsibleUserId);
+    setAppliedTagIds(next.tagIds);
+    setAppliedTagMode(next.tagMode);
     setCurrentPage(1);
-    loadData({ page: 1 });
+    loadData({ ...next, page: 1 });
   };
 
   const clearAllFilters = () => {
@@ -351,25 +424,34 @@ export const Leads: React.FC = () => {
     setStatusFilter('');
     setOriginFilter('');
     setResponsibleFilter('');
-    setTagFilter([]);
+    setAppliedSearch('');
+    setAppliedStatus('');
+    setAppliedOrigin('');
+    setAppliedResponsible('');
+    setDraftTagIds([]);
+    setDraftTagMode(DEFAULT_LEAD_TAG_MODE);
+    setAppliedTagIds([]);
+    setAppliedTagMode(DEFAULT_LEAD_TAG_MODE);
     setPeriod({ type: 'all', label: 'Todo período' });
     setCurrentPage(1);
-    loadData({ tagIds: [], page: 1 });
+    loadData({
+      search: '',
+      status: '',
+      origin: '',
+      responsibleUserId: '',
+      tagIds: [],
+      tagMode: DEFAULT_LEAD_TAG_MODE,
+      page: 1,
+      dateRange: null,
+    });
   };
 
-  const addTagFilter = (tagId: string) => {
-    const newFilter = [...tagFilter, tagId];
-    setTagFilter(newFilter);
-    setTagDropdownOpen(false);
-    setCurrentPage(1);
-    loadData({ tagIds: newFilter, page: 1 });
-  };
-
-  const removeTagFilter = (tagId: string) => {
-    const newFilter = tagFilter.filter(id => id !== tagId);
-    setTagFilter(newFilter);
-    setCurrentPage(1);
-    loadData({ tagIds: newFilter, page: 1 });
+  const toggleDraftTag = (tagId: string) => {
+    setDraftTagIds((current) => (
+      current.includes(tagId)
+        ? current.filter((id) => id !== tagId)
+        : [...current, tagId]
+    ));
   };
 
   const handleCreateLead = () => {
@@ -450,47 +532,6 @@ export const Leads: React.FC = () => {
       toast.error(error?.message ?? 'Erro ao atribuir tags. Tente novamente.');
     } finally {
       setBulkTagLoading(false);
-    }
-  };
-
-  // NOVAS FUNÇÕES DE EXPORTAÇÃO
-  const handleExport = async (format: 'csv' | 'excel') => {
-    if (!company?.id) return;
-    
-    setExportLoading(true);
-    setShowExportDropdown(false);
-    
-    try {
-      // Buscar leads com campos personalizados
-      const leadsData = await api.exportLeads(company.id);
-      
-      if (!leadsData || leadsData.length === 0) {
-        alert('Nenhum lead encontrado para exportar');
-        return;
-      }
-      
-      // Processar dados para exportação
-      const processedData = prepareLeadsForExport(leadsData);
-      
-      // Gerar nome do arquivo
-      const filename = generateExportFilename('leads');
-      
-      // Exportar no formato escolhido
-      if (format === 'csv') {
-        exportToCSV(processedData, filename);
-      } else {
-        await exportToExcel(processedData, filename);
-      }
-      
-      // Feedback de sucesso
-      const count = processedData.length;
-      alert(`${count} lead${count !== 1 ? 's' : ''} exportado${count !== 1 ? 's' : ''} com sucesso!`);
-      
-    } catch (error) {
-      console.error('Error exporting leads:', error);
-      alert('Erro ao exportar leads. Tente novamente.');
-    } finally {
-      setExportLoading(false);
     }
   };
 
@@ -644,43 +685,16 @@ export const Leads: React.FC = () => {
             </button>
           )}
           
-          {/* Dropdown de Exportação */}
-          <div className="relative">
+          {!exportLeadsDeniedByStoredPermission(userPermissions) && (
             <button
-              onClick={(event) => {
-                event.stopPropagation();
-                setShowExportDropdown(!showExportDropdown);
-              }}
-              disabled={exportLoading}
-              className="flex items-center gap-2 px-3 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors disabled:opacity-50"
+              onClick={() => setExportModalOpen(true)}
+              className="flex items-center gap-2 px-3 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
               title="Exportar"
             >
               <Download className="w-4 h-4" />
-              <span className="hidden lg:inline">{exportLoading ? 'Exportando...' : 'Exportar'}</span>
-              <ChevronDown className="w-4 h-4" />
+              <span className="hidden lg:inline">Exportar</span>
             </button>
-
-            {showExportDropdown && (
-              <div className="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg border border-gray-200 z-10">
-                <button
-                  onClick={() => handleExport('csv')}
-                  disabled={exportLoading}
-                  className="w-full px-4 py-2 text-left hover:bg-gray-50 flex items-center gap-2 disabled:opacity-50"
-                >
-                  <FileText className="w-4 h-4" />
-                  Exportar CSV
-                </button>
-                <button
-                  onClick={() => handleExport('excel')}
-                  disabled={exportLoading}
-                  className="w-full px-4 py-2 text-left hover:bg-gray-50 flex items-center gap-2 disabled:opacity-50"
-                >
-                  <FileSpreadsheet className="w-4 h-4" />
-                  Exportar Excel
-                </button>
-              </div>
-            )}
-          </div>
+          )}
           
           <button
             onClick={handleCreateLead}
@@ -793,6 +807,7 @@ export const Leads: React.FC = () => {
               placeholder="Buscar por nome, email ou telefone..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
+              // Enter confirma busca, status, origem, responsável e tags. Digitar não consulta.
               onKeyPress={(e) => e.key === 'Enter' && handleSearch()}
               className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             />
@@ -873,15 +888,16 @@ export const Leads: React.FC = () => {
           </div>
         )}
 
-        {/* Filtro por Tags (AND) */}
         {availableTags.length > 0 && (
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <span className="text-sm text-gray-500 whitespace-nowrap flex items-center gap-1">
               <Tag className="w-3.5 h-3.5" />
-              Tags:
+              {draftTagIds.length > 1
+                ? `Tags · ${draftTagMode === 'or' ? 'OU' : 'E'}`
+                : 'Tags:'}
             </span>
 
-            {tagFilter.map(tagId => {
+            {draftTagIds.map(tagId => {
               const tag = availableTags.find(t => t.id === tagId);
               if (!tag) return null;
               return (
@@ -891,45 +907,83 @@ export const Leads: React.FC = () => {
                   style={{ backgroundColor: `${tag.color}22`, color: tag.color, border: `1px solid ${tag.color}66` }}
                 >
                   {tag.name}
-                  <button onClick={() => removeTagFilter(tagId)} className="ml-0.5 hover:opacity-70 transition-opacity">
+                  <button
+                    type="button"
+                    onClick={() => toggleDraftTag(tagId)}
+                    className="ml-0.5 hover:opacity-70 transition-opacity"
+                    aria-label={`Remover tag ${tag.name}`}
+                  >
                     <X className="w-3 h-3" />
                   </button>
                 </span>
               );
             })}
 
-            {availableTags.some(t => !tagFilter.includes(t.id)) && (
-              <div className="relative" ref={tagDropdownRef}>
-                <button
-                  onClick={() => setTagDropdownOpen(prev => !prev)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 text-xs border border-dashed border-gray-300 rounded-full text-gray-500 hover:border-gray-400 hover:text-gray-700 transition-colors"
-                >
-                  <Plus className="w-3 h-3" />
-                  {tagFilter.length === 0 ? 'Filtrar por tag' : 'Adicionar tag'}
-                </button>
+            <div className="relative" ref={tagDropdownRef}>
+              <button
+                type="button"
+                onClick={() => setTagDropdownOpen(prev => !prev)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 text-xs border border-dashed border-gray-300 rounded-full text-gray-500 hover:border-gray-400 hover:text-gray-700 transition-colors"
+              >
+                <Plus className="w-3 h-3" />
+                {draftTagIds.length === 0 ? 'Filtrar por tag' : 'Adicionar tag'}
+              </button>
 
-                {tagDropdownOpen && (
-                  <div className="absolute top-full left-0 mt-1 z-20 bg-white border border-gray-200 rounded-lg shadow-lg py-1 min-w-[180px] max-h-48 overflow-y-auto">
-                    {availableTags
-                      .filter(t => !tagFilter.includes(t.id))
-                      .map(tag => (
+              {tagDropdownOpen && (
+                <div className="absolute top-full left-0 mt-1 z-20 bg-white border border-gray-200 rounded-lg shadow-lg min-w-[240px]">
+                  <div className="px-3 py-2 border-b border-gray-100">
+                    <p className="text-xs font-medium text-gray-700 mb-2">Filtrar leads que possuem</p>
+                    <div className="grid grid-cols-1 gap-1">
+                      <button
+                        type="button"
+                        aria-pressed={draftTagMode === 'and'}
+                        onClick={() => setDraftTagMode('and')}
+                        className={`px-2 py-1 rounded text-xs text-left transition-colors ${draftTagMode === 'and' ? 'bg-blue-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
+                      >
+                        Todas as tags (E)
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={draftTagMode === 'or'}
+                        onClick={() => setDraftTagMode('or')}
+                        className={`px-2 py-1 rounded text-xs text-left transition-colors ${draftTagMode === 'or' ? 'bg-blue-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
+                      >
+                        Qualquer uma das tags (OU)
+                      </button>
+                    </div>
+                  </div>
+                  <div className="py-1 max-h-48 overflow-y-auto">
+                    {availableTags.map(tag => {
+                      const selected = draftTagIds.includes(tag.id);
+                      return (
                         <button
                           key={tag.id}
-                          onClick={() => addTagFilter(tag.id)}
-                          className="w-full text-left px-3 py-1.5 text-sm hover:bg-gray-50 flex items-center gap-2 transition-colors"
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => toggleDraftTag(tag.id)}
+                          className={`w-full text-left px-3 py-1.5 text-sm flex items-center gap-2 transition-colors ${selected ? 'bg-blue-50 text-gray-900' : 'hover:bg-gray-50'}`}
                         >
                           <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: tag.color }} />
-                          <span className="truncate">{tag.name}</span>
+                          <span className="truncate flex-1">{tag.name}</span>
+                          {selected && <Check className="w-3.5 h-3.5 text-blue-600 flex-shrink-0" />}
                         </button>
-                      ))}
+                      );
+                    })}
                   </div>
-                )}
-              </div>
-            )}
+                </div>
+              )}
+            </div>
 
-            {tagFilter.length > 1 && (
+            {draftTagIds.length > 1 && !tagFilterPending && (
               <span className="text-xs text-gray-400 italic">
-                (mostrando leads com todas as {tagFilter.length} tags)
+                {draftTagMode === 'or'
+                  ? `(leads com qualquer uma das ${draftTagIds.length} tags)`
+                  : `(leads com todas as ${draftTagIds.length} tags)`}
+              </span>
+            )}
+            {tagFilterPending && (
+              <span className="text-xs text-amber-700">
+                Clique em Filtrar para aplicar as tags
               </span>
             )}
           </div>
@@ -1448,6 +1502,25 @@ export const Leads: React.FC = () => {
         />
       )}
 
+      {exportModalOpen && company?.id && (
+        <ExportLeadsModal
+          companyId={company.id}
+          companyName={company.name}
+          criteria={getAppliedLeadListCriteria()}
+          filteredCount={totalLeads}
+          listLoading={loading}
+          listFailed={listQueryFailed}
+          filtersActive={appliedLeadListHasConstraints(getAppliedLeadListCriteria())}
+          customFields={customFields}
+          responsibleNames={Object.fromEntries(
+            companyUsers
+              .filter((entry) => entry?.user_id)
+              .map((entry) => [entry.user_id, entry.display_name || entry.email || '']),
+          )}
+          onClose={() => setExportModalOpen(false)}
+        />
+      )}
+
       {/* Modal de Reentradas */}
       {showReentriesModal && (
         <LeadReentriesModal
@@ -1463,11 +1536,12 @@ export const Leads: React.FC = () => {
           }}
           periodLabel={period.label}
           dateRange={periodToDateRange(period)}
-          tagIds={tagFilter.length > 0 ? tagFilter : undefined}
+          tagIds={appliedTagIds.length > 0 ? appliedTagIds : undefined}
           filters={{
-            status:            statusFilter     || undefined,
-            origin:            originFilter     || undefined,
-            responsibleUserId: responsibleFilter || undefined,
+            status:            appliedStatus     || undefined,
+            origin:            appliedOrigin     || undefined,
+            responsibleUserId: appliedResponsible || undefined,
+            tagMode:           appliedTagMode,
           }}
         />
       )}
