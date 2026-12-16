@@ -1,3 +1,4 @@
+import type { ButtonHTMLAttributes } from 'react'
 import type { ChatMessage } from '../../types/whatsapp-chat'
 import { metaDeliveryMark, type MetaDeliveryState } from './metaDeliveryStatus'
 
@@ -80,7 +81,24 @@ function metaDeliveryIcon(state: MetaDeliveryState) {
   )
 }
 
-export function messageStatusIcon(message: ChatMessage) {
+export function messageStatusIcon(
+  message: ChatMessage,
+  failureButton?: ButtonHTMLAttributes<HTMLButtonElement> | null,
+) {
+  if (message.meta_delivery_status === 'failed' && failureButton) {
+    return (
+      <button
+        type="button"
+        {...failureButton}
+        data-testid="meta-delivery-status"
+        data-status="failed"
+      >
+        <svg aria-hidden="true" className="w-4 h-4 text-red-500" fill="currentColor" viewBox="0 0 20 20">
+          <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
+        </svg>
+      </button>
+    )
+  }
   if (message.meta_delivery_status) return metaDeliveryIcon(message.meta_delivery_status)
   return uazapiStatusIcon(
     (message.media_url || message.uazapi_message_id) && message.status === 'failed'

@@ -56,6 +56,8 @@ export interface ChatMessage {
   direction: 'inbound' | 'outbound'
   status: 'draft' | 'scheduled' | 'sent' | 'delivered' | 'read' | 'failed' | 'sending'
   meta_delivery_status?: 'pending' | 'accepted' | 'sent' | 'delivered' | 'read' | 'failed'
+  // Código público da falha da API Oficial. Presente só quando meta_delivery_status é failed.
+  failure_code?: number | null
   is_scheduled: boolean
   scheduled_for?: Date
   sent_by?: string

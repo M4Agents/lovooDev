@@ -417,6 +417,7 @@ function combineHistory(current: UnifiedHistoryMessage, incoming: UnifiedHistory
           ...incoming.chat,
           status: metaDelivery ? chatStatusForMeta(metaDelivery) : (status ?? incoming.chat.status),
           meta_delivery_status: metaDelivery,
+          failure_code: retainedFailureCode(metaDelivery, incoming.chat, current.chat),
           media_url: mediaUrl || incoming.chat.media_url,
         }
       : current.chat,
@@ -787,7 +788,17 @@ function fallbackChat(message: UnifiedHistoryMessage, companyId: string): ChatMe
   }
 }
 
-function metaToChatMessage(row: MetaChatMessage, companyId: string): ChatMessage {
+function retainedFailureCode(
+  delivery: ChatMessage['meta_delivery_status'],
+  incoming: ChatMessage,
+  current: ChatMessage | undefined,
+): number | null | undefined {
+  if (delivery !== 'failed') return undefined
+  if (incoming.failure_code != null) return incoming.failure_code
+  return current?.failure_code
+}
+
+export function metaToChatMessage(row: MetaChatMessage, companyId: string): ChatMessage {
   const mediaType = row.media?.type === 'image' || row.media?.type === 'video' || row.media?.type === 'audio' || row.media?.type === 'document'
     ? row.media.type
     : row.message_type === 'image' || row.message_type === 'video' || row.message_type === 'audio' || row.message_type === 'document'
@@ -810,6 +821,7 @@ function metaToChatMessage(row: MetaChatMessage, companyId: string): ChatMessage
     direction: row.direction,
     status,
     meta_delivery_status: metaDelivery,
+    ...(metaDelivery === 'failed' ? { failure_code: row.failure_code ?? null } : {}),
     is_scheduled: false,
     timestamp: new Date(at),
     created_at: new Date(row.created_at),

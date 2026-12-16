@@ -21,6 +21,7 @@ import { useConversationRealtime } from '../../../hooks/chat/useChatRealtime'
 import { SuggestionPanel } from './SuggestionPanel'
 import type { ChatMessage, SendMessageForm, ChatAreaProps, ChatConversation } from '../../../types/whatsapp-chat'
 import { messageStatusIcon } from '../messageStatusIcon'
+import { useMetaSendFailureHint } from '../MetaChatArea/MetaSendFailureHint'
 import { dragHasPayload, type ChatDropBridge } from '../chatDropBridge'
 import { fileFromLibraryPayload } from '../libraryDropFile'
 import data from '@emoji-mart/data'
@@ -1783,12 +1784,14 @@ interface AudioWhatsAppPlayerProps {
   message: ChatMessage
   isOwn: boolean
   formatDateTime: (date: Date) => string
+  failureButton?: React.ButtonHTMLAttributes<HTMLButtonElement> | null
 }
 
 const AudioWhatsAppPlayer: React.FC<AudioWhatsAppPlayerProps> = ({
   message,
   isOwn,
   formatDateTime,
+  failureButton = null,
 }) => {
   const { t } = useTranslation('chat')
   const [isPlaying, setIsPlaying] = useState(false)
@@ -2026,7 +2029,7 @@ const AudioWhatsAppPlayer: React.FC<AudioWhatsAppPlayerProps> = ({
           </span>
           {isOwn && (
             <div className="mt-1">
-              {messageStatusIcon(message)}
+              {messageStatusIcon(message, failureButton)}
             </div>
           )}
         </div>
@@ -2046,7 +2049,9 @@ const AudioWhatsAppPlayer: React.FC<AudioWhatsAppPlayerProps> = ({
   )
 }
 
-export const MessageBubble: React.FC<MessageBubbleProps> = ({
+const MessageBubbleView: React.FC<MessageBubbleProps & {
+  failureHint: ReturnType<typeof useMetaSendFailureHint> | null
+}> = ({
   message,
   isOwn,
   showTimestamp,
@@ -2060,6 +2065,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   onReply,
   onReact,
   reactingMessageId,
+  failureHint,
 }) => {
   const [hovered, setHovered] = React.useState(false)
   const [showReactionPicker, setShowReactionPicker] = React.useState(false)
@@ -2114,9 +2120,18 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
   return (
     <div
+      ref={failureHint?.anchorRef}
       className={`flex ${isOwn ? 'justify-end' : 'justify-start'} group`}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      onMouseEnter={() => {
+        setHovered(true)
+        const handlers = failureHint?.bubbleHandlers
+        if (handlers && 'onMouseEnter' in handlers && handlers.onMouseEnter) handlers.onMouseEnter()
+      }}
+      onMouseLeave={() => {
+        setHovered(false)
+        const handlers = failureHint?.bubbleHandlers
+        if (handlers && 'onMouseLeave' in handlers && handlers.onMouseLeave) handlers.onMouseLeave()
+      }}
     >
       {/* Botão Responder — aparece no hover, lado esquerdo para outbound */}
       {isOwn && hovered && onReply && (
@@ -2211,6 +2226,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             message={message}
             isOwn={isOwn}
             formatDateTime={formatDateTime}
+            failureButton={failureHint?.buttonProps ?? null}
           />
         ) : (
           /* Layout normal para outras mensagens */
@@ -2388,7 +2404,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               {formatDateTime(message.timestamp)}
             </span>
             {/* Status apenas para mensagens enviadas */}
-            {isOwn && messageStatusIcon(message)}
+            {isOwn && messageStatusIcon(message, failureHint?.buttonProps ?? null)}
           </div>
           </div>
         )}
@@ -2417,9 +2433,21 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           </div>
         )}
       </div>
+      {failureHint?.popover}
     </div>
   )
 }
+
+function OfficialFailedMessageBubble(props: MessageBubbleProps) {
+  const failureHint = useMetaSendFailureHint(true, props.message.failure_code)
+  return <MessageBubbleView {...props} failureHint={failureHint} />
+}
+
+export const MessageBubble: React.FC<MessageBubbleProps> = (props) => (
+  props.message.meta_delivery_status === 'failed'
+    ? <OfficialFailedMessageBubble {...props} />
+    : <MessageBubbleView {...props} failureHint={null} />
+)
 
 // =====================================================
 // COMPONENTE INPUT DE MENSAGEM
