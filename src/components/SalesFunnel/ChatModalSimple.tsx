@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
-import { X, MessageSquarePlus, WifiOff } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 import ChatArea from '../WhatsAppChat/ChatArea/ChatArea'
 import LeadPanel from '../WhatsAppChat/LeadPanel/LeadPanel'
 import { useMetaChannelAdapter } from '../WhatsAppChat/LeadPanel/metaChannelAdapter'
 import { InstanceSelector } from '../WhatsAppChat/InstanceSelector'
+import { MetaTemplatePicker } from '../WhatsAppChat/MetaChatArea/MetaTemplatePicker'
 import { UnifiedChatPane, type SendDestination } from '../WhatsAppChat/UnifiedHistory/UnifiedHistory'
 import { fetchUnifiedLeadGroup } from '../../hooks/chat/useUnifiedInbox'
 import type { UnifiedGroup } from '../../services/chat/unifiedInbox'
@@ -11,6 +12,7 @@ import { chatApi } from '../../services/chat/chatApi'
 import { supabase } from '../../lib/supabase'
 import { api } from '../../services/api'
 import { crmService } from '../../services/automation/CRMService'
+import { metaWhatsAppApi } from '../../services/metaWhatsAppApi'
 import { useAuth } from '../../contexts/AuthContext'
 import {
   instancesVisibleInChat,
@@ -18,9 +20,21 @@ import {
   type LeadChatInstance,
   type LeadInstanceOption,
 } from '../../utils/leadChatInstances'
+import type { MetaTemplateParameterValues, MetaWhatsAppInstance, MetaWhatsAppTemplate } from '../../types/meta-whatsapp'
+import {
+  OFFICIAL_ACCEPTED_NOT_OPENED,
+  buildStartInstanceOptions,
+  connectedOfficialInstances,
+  groupHasStartInstance,
+  officialLoadFailureKind,
+  resolveStartSelection,
+  shouldSkipOfficialListing,
+  type StartInstanceOption,
+} from '../../utils/startConversationInstances'
+import { StartConversationPanel } from './StartConversationPanel'
 import { StartOfficialContact } from './StartOfficialContact'
 
-interface ConnectedInstance {
+interface UazapiStartInstance {
   id: string
   instance_name: string
   phone_number: string | null
@@ -48,13 +62,21 @@ export default function ChatModalSimple({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [noConversation, setNoConversation] = useState(false)
-  const [connectedInstances, setConnectedInstances] = useState<ConnectedInstance[]>([])
   const [instanceOptions, setInstanceOptions] = useState<LeadInstanceOption[]>([])
   const [selectedInstanceId, setSelectedInstanceId] = useState<string>('')
+  const [startOptions, setStartOptions] = useState<StartInstanceOption[]>([])
+  const [selectedStartKey, setSelectedStartKey] = useState('')
+  const [officialInstances, setOfficialInstances] = useState<MetaWhatsAppInstance[]>([])
+  const [officialLoadStatus, setOfficialLoadStatus] = useState<'ready' | 'failed'>('ready')
+  const [startError, setStartError] = useState<string | null>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [acceptedInstanceId, setAcceptedInstanceId] = useState<string | null>(null)
   const [leadPhone, setLeadPhone] = useState<string>('')
   const [leadName, setLeadName] = useState<string>('')
   const [startingConversation, setStartingConversation] = useState(false)
   const [provider, setProvider] = useState<'uazapi' | 'meta'>('uazapi')
+  const loadGeneration = useRef(0)
+  const officialSendLock = useRef(false)
   const [unifiedGroup, setUnifiedGroup] = useState<UnifiedGroup | null>(null)
   const [unifiedTarget, setUnifiedTarget] = useState<SendDestination | null>(null)
   const metaAdapter = useMetaChannelAdapter(
@@ -68,9 +90,15 @@ export default function ChatModalSimple({
     setConversationId(null)
     setError(null)
     setNoConversation(false)
-    setConnectedInstances([])
     setInstanceOptions([])
     setSelectedInstanceId('')
+    setStartOptions([])
+    setSelectedStartKey('')
+    setOfficialInstances([])
+    setOfficialLoadStatus('ready')
+    setStartError(null)
+    setPickerOpen(false)
+    setAcceptedInstanceId(null)
     setLeadPhone('')
     setLeadName('')
     setStartingConversation(false)
@@ -85,106 +113,150 @@ export default function ChatModalSimple({
     userId,
   }
 
-  const loadInstancesAndLead = async (isActive: () => boolean) => {
-    const [instancesResult, leadResult] = await Promise.all([
-      supabase
-        .from('whatsapp_life_instances')
-        .select('id, instance_name, phone_number, status, assigned_user_id, available_to_all')
-        .eq('company_id', companyId)
-        .eq('status', 'connected')
-        .is('deleted_at', null)
-        .order('instance_name'),
-      supabase
-        .from('leads')
-        .select('name, phone')
-        .eq('id', leadId)
-        .eq('company_id', companyId)
-        .single()
-    ])
+  const isCurrentLoad = (token: number) => loadGeneration.current === token
 
-    if (!isActive()) return
+  const fetchUazapiInstances = async (): Promise<UazapiStartInstance[] | null> => {
+    const instancesResult = await supabase
+      .from('whatsapp_life_instances')
+      .select('id, instance_name, phone_number, status, assigned_user_id, available_to_all')
+      .eq('company_id', companyId)
+      .eq('status', 'connected')
+      .is('deleted_at', null)
+      .order('instance_name')
+    if (instancesResult.error) return null
+    return instancesVisibleInChat(
+      (instancesResult.data ?? []) as LeadChatInstance[],
+      visibility,
+    ).map((instance) => ({
+      id: instance.id,
+      instance_name: instance.instance_name,
+      phone_number: instance.phone_number ?? null,
+    }))
+  }
 
-    if (!instancesResult.error && instancesResult.data) {
-      const visible = instancesVisibleInChat(
-        instancesResult.data as LeadChatInstance[],
-        visibility
-      )
-      setConnectedInstances(visible.map(instance => ({
-        id: instance.id,
-        instance_name: instance.instance_name,
-        phone_number: instance.phone_number ?? null,
-      })))
-      if (visible.length === 1) {
-        setSelectedInstanceId(visible[0].id)
-      }
+  const loadOfficialInstances = async (token: number) => {
+    if (shouldSkipOfficialListing(company, companyId)) {
+      return { status: 'ready' as const, instances: [] as MetaWhatsAppInstance[] }
     }
-
-    if (!leadResult.error && leadResult.data) {
-      setLeadPhone(leadResult.data.phone?.replace(/\D/g, '') || '')
-      setLeadName(leadResult.data.name || '')
+    try {
+      const rows = await metaWhatsAppApi.getInstances(companyId)
+      if (!isCurrentLoad(token)) return { status: 'ready' as const, instances: [] as MetaWhatsAppInstance[] }
+      return { status: 'ready' as const, instances: connectedOfficialInstances(rows) }
+    } catch (err) {
+      if (!isCurrentLoad(token)) return { status: 'ready' as const, instances: [] as MetaWhatsAppInstance[] }
+      const denied = officialLoadFailureKind(err) === 'denied'
+      return {
+        status: denied ? 'ready' as const : 'failed' as const,
+        instances: [] as MetaWhatsAppInstance[],
+      }
     }
   }
 
-  const loadConversation = async (isActive: () => boolean) => {
+  const publishStartOptions = (
+    token: number,
+    uazapi: UazapiStartInstance[],
+    official: { status: 'ready' | 'failed'; instances: MetaWhatsAppInstance[] },
+    previousKey: string | null,
+  ) => {
+    if (!isCurrentLoad(token)) return
+    const options = buildStartInstanceOptions({
+      companyId,
+      uazapi,
+      official: official.instances,
+    })
+    setOfficialInstances(official.instances)
+    setOfficialLoadStatus(official.status)
+    setStartOptions(options)
+    setSelectedStartKey(resolveStartSelection(options, previousKey, official.status))
+    setNoConversation(true)
+  }
+
+  const rememberOfficial = (
+    token: number,
+    official: { status: 'ready' | 'failed'; instances: MetaWhatsAppInstance[] },
+  ) => {
+    if (!isCurrentLoad(token)) return
+    setOfficialInstances(official.instances)
+    setOfficialLoadStatus(official.status)
+  }
+
+  const loadConversation = async (token: number) => {
+    const officialPromise = loadOfficialInstances(token)
     try {
       setLoading(true)
       const sameCompany = company?.id === companyId
 
       if (!sameCompany) {
         const convId = await chatApi.getConversationByLeadId(leadId, companyId)
-        if (!isActive()) return
+        if (!isCurrentLoad(token)) return
+        const official = await officialPromise
+        if (!isCurrentLoad(token)) return
         if (convId) {
+          await readLeadContact(token)
+          if (!isCurrentLoad(token)) return
+          rememberOfficial(token, official)
           setConversationId(convId)
         } else {
-          await loadInstancesAndLead(isActive)
-          if (isActive()) setNoConversation(true)
+          const uazapi = await fetchUazapiInstances()
+          if (!isCurrentLoad(token)) return
+          await readLeadContact(token)
+          if (!isCurrentLoad(token)) return
+          publishStartOptions(token, uazapi ?? [], official, null)
         }
         return
       }
 
       const [{ conversations, instances }, contact] = await Promise.all([
         chatApi.listLeadChatsByInstance(leadId, companyId),
-        readLeadContact(),
+        readLeadContact(token),
       ])
-      if (!isActive()) return
+      if (!isCurrentLoad(token)) return
       const group = contact ? await fetchUnifiedLeadGroup(companyId, leadId, contact) : null
-      if (!isActive()) return
-      if (openUnifiedGroup(group)) return
+      if (!isCurrentLoad(token)) return
+      const official = await officialPromise
+      if (!isCurrentLoad(token)) return
+      if (openUnifiedGroup(group)) {
+        rememberOfficial(token, official)
+        return
+      }
       const options = leadInstanceOptions(conversations, instances, visibility)
       setInstanceOptions(options)
 
       if (options.length === 0) {
-        await loadInstancesAndLead(isActive)
-        if (isActive()) setNoConversation(true)
+        const uazapi = await fetchUazapiInstances()
+        if (!isCurrentLoad(token)) return
+        publishStartOptions(token, uazapi ?? [], official, null)
         return
       }
 
+      rememberOfficial(token, official)
       setConversationId(options[0].conversationId)
       setSelectedInstanceId(options[0].instance.id)
     } catch (err) {
       console.error('Erro ao buscar conversa:', err)
-      if (isActive()) setError('Erro ao carregar conversa do lead')
+      if (isCurrentLoad(token)) setError('Erro ao carregar conversa do lead')
     } finally {
-      if (isActive()) setLoading(false)
+      if (isCurrentLoad(token)) setLoading(false)
     }
   }
 
   useEffect(() => {
     if (!isOpen || !leadId) return
-    let cancelled = false
+    const token = ++loadGeneration.current
+    officialSendLock.current = false
 
     resetState()
     setLoading(true)
-    void loadConversation(() => !cancelled)
+    void loadConversation(token)
 
     return () => {
-      cancelled = true
+      loadGeneration.current += 1
     }
     // A busca usa a empresa e o papel ativos. loadConversation lê o estado mais recente desse render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, leadId, companyId, userId, company?.id, company?.chat_visibility_by_assigned_to, currentRole])
+  }, [isOpen, leadId, companyId, userId, company?.id, company?.chat_visibility_by_assigned_to, company?.meta_whatsapp_enabled, currentRole])
 
-  const readLeadContact = async () => {
+  const readLeadContact = async (token: number) => {
     try {
       const { data } = await supabase
         .from('leads')
@@ -192,6 +264,7 @@ export default function ChatModalSimple({
         .eq('id', leadId)
         .eq('company_id', companyId)
         .maybeSingle()
+      if (!isCurrentLoad(token)) return ''
       if (data?.name) setLeadName(data.name)
       const phone = data?.phone?.replace(/\D/g, '') || ''
       if (phone) setLeadPhone(phone)
@@ -201,19 +274,29 @@ export default function ChatModalSimple({
     }
   }
 
-  const openUnifiedGroup = (group: UnifiedGroup | null) => {
+  const openUnifiedGroup = (
+    group: UnifiedGroup | null,
+    preferred?: { provider: 'uazapi' | 'meta'; instanceId: string },
+  ) => {
     if (!group || group.companyId !== companyId) return false
     const conversations = group.conversations.filter((row) => row.companyId === companyId)
     if (!conversations.some((row) => row.provider === 'meta')) return false
-    const newest = conversations[0]
-    if (!newest?.id || !newest.instanceId) return false
+    const preferredRow = preferred
+      ? conversations.find((row) => (
+        row.provider === preferred.provider && row.instanceId === preferred.instanceId && row.id
+      ))
+      : null
+    if (preferred && !preferredRow) return false
+    const target = preferredRow ?? conversations[0]
+    if (!target?.id || !target.instanceId) return false
     setUnifiedGroup({ ...group, conversations })
     setUnifiedTarget({
-      provider: newest.provider,
-      conversationId: newest.id,
-      instanceId: newest.instanceId,
+      provider: target.provider,
+      conversationId: target.id,
+      instanceId: target.instanceId,
     })
     setNoConversation(false)
+    setProvider('uazapi')
     return true
   }
 
@@ -304,129 +387,152 @@ export default function ChatModalSimple({
     }
   }
 
+  const refreshStartOptions = async (previousKey: string | null) => {
+    const token = loadGeneration.current
+    const [uazapi, official] = await Promise.all([
+      fetchUazapiInstances(),
+      loadOfficialInstances(token),
+    ])
+    if (!isCurrentLoad(token) || uazapi === null) return
+    publishStartOptions(token, uazapi, official, previousKey)
+  }
+
+  const openAcceptedOfficial = async (instanceId: string) => {
+    const token = loadGeneration.current
+    const contact = leadPhone || leadName
+    let group = await fetchUnifiedLeadGroup(companyId, leadId, contact)
+    if (!isCurrentLoad(token)) return false
+    if (!groupHasStartInstance(group, companyId, instanceId)) {
+      group = await fetchUnifiedLeadGroup(companyId, leadId, contact)
+    }
+    if (!isCurrentLoad(token) || !groupHasStartInstance(group, companyId, instanceId)) return false
+    return openUnifiedGroup(group, { provider: 'meta', instanceId })
+  }
+
   const handleStartConversation = async () => {
-    if (!selectedInstanceId || !leadPhone) return
+    const option = startOptions.find((item) => item.key === selectedStartKey)
+    if (!option || option.provider !== 'uazapi' || !leadPhone || acceptedInstanceId) return
+    const token = loadGeneration.current
 
     try {
       setStartingConversation(true)
+      setStartError(null)
       const conversation = await chatApi.createOrGetConversation(
-        companyId,
-        selectedInstanceId,
+        option.companyId,
+        option.instanceId,
         leadPhone,
         leadName || undefined
       )
+      if (!isCurrentLoad(token)) return
 
-      // Criar lead + oportunidade automaticamente se contato for novo
       if (!conversation.lead_id) {
         await ensureLeadAndOpportunity(conversation.id)
       }
+      if (!isCurrentLoad(token)) return
 
       setConversationId(conversation.id)
       setNoConversation(false)
     } catch (err) {
       console.error('Erro ao iniciar conversa:', err)
-      setError('Não foi possível iniciar a conversa. Verifique se a instância está conectada.')
+      if (!isCurrentLoad(token)) return
+      setStartError('Não foi possível iniciar a conversa. Verifique se a instância está conectada.')
+      await refreshStartOptions(option.key)
     } finally {
-      setStartingConversation(false)
+      if (isCurrentLoad(token)) setStartingConversation(false)
     }
   }
 
-  const renderNoConversationState = () => {
-    if (connectedInstances.length === 0) {
-      return (
-        <div className="flex-1 flex items-center justify-center">
-          <div className="text-center max-w-md p-8">
-            <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-              <WifiOff className="w-8 h-8 text-red-500" />
-            </div>
-            <h3 className="text-lg font-semibold text-gray-900 mb-2">
-              Nenhuma instância WhatsApp conectada
-            </h3>
-            <p className="text-sm text-gray-600 mb-6">
-              É necessário ter pelo menos uma instância WhatsApp conectada para iniciar uma conversa com este lead.
-            </p>
-            <button
-              type="button"
-              onClick={() => setProvider('meta')}
-              className="px-4 py-2 border border-blue-600 text-blue-700 rounded-lg text-sm"
-            >
-              API Oficial
-            </button>
-            {provider === 'meta' && <StartOfficialContact companyId={companyId} leadId={leadId} />}
-            <button
-              onClick={onClose}
-              className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
-            >
-              {closeLabel}
-            </button>
-          </div>
-        </div>
-      )
+  const sendOfficialTemplate = async (
+    template: MetaWhatsAppTemplate,
+    parameterValues: MetaTemplateParameterValues,
+    headerPickerId?: string,
+  ) => {
+    const option = startOptions.find((item) => item.key === selectedStartKey)
+    if (!option || option.provider !== 'meta' || officialSendLock.current) return
+    const token = loadGeneration.current
+    officialSendLock.current = true
+    setStartingConversation(true)
+    setStartError(null)
+    try {
+      await metaWhatsAppApi.requestFirstTemplate({
+        companyId: option.companyId,
+        instanceId: option.instanceId,
+        leadId,
+        templateName: template.name,
+        templateLanguage: template.language,
+        parameterValues,
+        headerMediaAssetId: headerPickerId,
+      })
+      if (!isCurrentLoad(token)) return
+      setAcceptedInstanceId(option.instanceId)
+      setPickerOpen(false)
+      const opened = await openAcceptedOfficial(option.instanceId)
+      if (!opened && isCurrentLoad(token)) setStartError(OFFICIAL_ACCEPTED_NOT_OPENED)
+    } catch (err) {
+      if (isCurrentLoad(token)) officialSendLock.current = false
+      if (!isCurrentLoad(token)) return
+      setPickerOpen(false)
+      setStartError(err instanceof Error && err.message
+        ? err.message
+        : 'Não foi possível enviar o modelo.')
+      await refreshStartOptions(option.key)
+    } finally {
+      if (isCurrentLoad(token)) setStartingConversation(false)
     }
+  }
 
+  const handleStartAction = () => {
+    if (acceptedInstanceId) {
+      setStartingConversation(true)
+      void openAcceptedOfficial(acceptedInstanceId)
+        .finally(() => setStartingConversation(false))
+      return
+    }
+    const option = startOptions.find((item) => item.key === selectedStartKey)
+    if (!option) return
+    if (option.provider === 'meta') {
+      setPickerOpen(true)
+      return
+    }
+    void handleStartConversation()
+  }
+
+  const renderNoConversationState = () => {
+    const selected = startOptions.find((item) => item.key === selectedStartKey) ?? null
     return (
-      <div className="flex-1 flex items-center justify-center">
-        <div className="text-center max-w-sm p-8">
-          <div className="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-4">
-            <MessageSquarePlus className="w-8 h-8 text-blue-600" />
-          </div>
-          <h3 className="text-lg font-semibold text-gray-900 mb-2">
-            Iniciar conversa
-          </h3>
-          <p className="text-sm text-gray-600 mb-6">
-            Este lead ainda não possui conversa no WhatsApp. Selecione a instância para iniciar o contato.
-          </p>
-          <div className="mb-4 flex justify-center gap-2">
-            <button type="button" onClick={() => setProvider('uazapi')} className="px-3 py-1.5 rounded-lg border text-sm">Uazapi</button>
-            <button type="button" onClick={() => setProvider('meta')} className="px-3 py-1.5 rounded-lg border text-sm">API Oficial</button>
-          </div>
-          {provider === 'meta' && <StartOfficialContact companyId={companyId} leadId={leadId} />}
-
-          <div className="mb-6 text-left">
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Instância WhatsApp
-            </label>
-            <select
-              value={selectedInstanceId}
-              onChange={e => setSelectedInstanceId(e.target.value)}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
-            >
-              <option value="">Selecione uma instância...</option>
-              {connectedInstances.map(instance => (
-                <option key={instance.id} value={instance.id}>
-                  {instance.instance_name}{instance.phone_number ? ` (${instance.phone_number})` : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex gap-3 justify-center">
-            <button
-              onClick={onClose}
-              className="px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors text-sm"
-            >
-              {closeLabel}
-            </button>
-            <button
-              onClick={handleStartConversation}
-              disabled={!selectedInstanceId || !leadPhone || startingConversation}
-              className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-            >
-              {startingConversation ? (
-                <>
-                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white" />
-                  Iniciando...
-                </>
-              ) : (
-                <>
-                  <MessageSquarePlus className="w-4 h-4" />
-                  Iniciar Conversa
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      </div>
+      <StartConversationPanel
+        options={startOptions}
+        selectedKey={selectedStartKey}
+        officialStatus={officialLoadStatus}
+        startError={startError}
+        accepted={Boolean(acceptedInstanceId)}
+        starting={startingConversation}
+        actionLocked={pickerOpen}
+        canSubmit={Boolean(leadPhone)}
+        closeLabel={closeLabel}
+        onSelect={(key) => {
+          if (acceptedInstanceId) return
+          if (key !== '' && !startOptions.some((item) => item.key === key)) return
+          setSelectedStartKey(key)
+          setStartError(null)
+          setPickerOpen(false)
+        }}
+        onRetry={() => { void refreshStartOptions(selectedStartKey || null) }}
+        onAction={handleStartAction}
+        onClose={onClose}
+      >
+        {pickerOpen && selected?.provider === 'meta' && (
+          <MetaTemplatePicker
+            companyId={selected.companyId}
+            instanceId={selected.instanceId}
+            open={pickerOpen}
+            sending={startingConversation}
+            onClose={() => setPickerOpen(false)}
+            onSend={sendOfficialTemplate}
+            submitLabel="Iniciar contato"
+          />
+        )}
+      </StartConversationPanel>
     )
   }
 
@@ -439,7 +545,7 @@ export default function ChatModalSimple({
         <div className="relative z-20 flex items-center justify-between gap-4 rounded-t-lg px-6 py-4 border-b border-gray-200 bg-gradient-to-r from-blue-50 to-indigo-50 flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <h2 className="text-xl font-semibold text-gray-900 shrink-0">Chat do Lead</h2>
-            {(conversationId || (unifiedTarget && unifiedTarget.provider !== 'meta')) && unifiedTarget?.provider !== 'meta' && (
+            {officialInstances.length > 0 && (conversationId || (unifiedTarget && unifiedTarget.provider !== 'meta')) && unifiedTarget?.provider !== 'meta' && (
               <button
                 type="button"
                 onClick={() => setProvider(provider === 'meta' ? 'uazapi' : 'meta')}
@@ -518,7 +624,12 @@ export default function ChatModalSimple({
             renderNoConversationState()
           ) : provider === 'meta' ? (
             <div className="flex-1 overflow-auto p-6">
-              <StartOfficialContact companyId={companyId} leadId={leadId} />
+              <StartOfficialContact
+                companyId={companyId}
+                leadId={leadId}
+                instances={officialInstances}
+                onAccepted={openAcceptedOfficial}
+              />
             </div>
           ) : unifiedGroup && unifiedTarget ? (
             <>

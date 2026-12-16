@@ -214,7 +214,9 @@ export const metaWhatsAppApi = {
     const data = await res.json().catch(() => ({}) as Record<string, unknown>) as GetMetaInstancesResponse & { error?: string }
 
     if (!res.ok) {
-      throw new Error(data.error ?? 'Erro ao carregar instâncias Meta WhatsApp')
+      const failure = new Error(data.error ?? 'Erro ao carregar instâncias Meta WhatsApp')
+      Object.assign(failure, { status: res.status })
+      throw failure
     }
 
     return Array.isArray(data.instances) ? data.instances : []
