@@ -213,9 +213,10 @@ describe('getLeads com tags', () => {
       offset: 100,
     })
 
-    expect(supabase.rpc).toHaveBeenCalledWith('list_lead_ids_for_filters', {
+    expect(supabase.rpc).toHaveBeenCalledWith('list_lead_ids_for_filters_v2', {
       p_company_id: COMPANY,
       p_tag_ids: [TAG_A, TAG_B],
+      p_tag_mode: 'and',
       p_start: START,
       p_end: END,
       p_status: 'novo',
@@ -248,6 +249,32 @@ describe('getLeads com tags', () => {
     expect(result.data[1].phone).toBe('5511999998888')
   })
 
+  it('envia o operador or sem alterar os demais filtros', async () => {
+    vi.mocked(supabase.rpc).mockResolvedValue({
+      data: [{ lead_id: 8, total_count: 1 }],
+      error: null,
+    } as never)
+    enqueue({ data: [lead(8)], error: null })
+
+    await api.getLeads(COMPANY, {
+      tag_ids: [TAG_A, TAG_B],
+      tag_mode: 'or',
+      status: 'novo',
+      responsible_user_id: USER,
+      limit: 100,
+    })
+
+    expect(supabase.rpc).toHaveBeenCalledWith('list_lead_ids_for_filters_v2', expect.objectContaining({
+      p_company_id: COMPANY,
+      p_tag_ids: [TAG_A, TAG_B],
+      p_tag_mode: 'or',
+      p_status: 'novo',
+      p_responsible_user_id: USER,
+      p_limit: 100,
+    }))
+    expect(tables()).toEqual(['leads'])
+  })
+
   it('trata página vazia sem consultar detalhes', async () => {
     vi.mocked(supabase.rpc).mockResolvedValue({
       data: [{ lead_id: null, total_count: '18' }],
@@ -275,7 +302,7 @@ describe('getLeads com tags', () => {
     vi.mocked(supabase.rpc).mockResolvedValue({ data: [{ lead_id: 1 }], error: null } as never)
 
     await expect(api.getLeads(COMPANY, { tag_ids: [TAG_A, TAG_A] })).rejects.toThrow(
-      'Resposta inválida de list_lead_ids_for_filters',
+      'Resposta inválida de list_lead_ids_for_filters_v2',
     )
     expect(supabase.from).not.toHaveBeenCalled()
   })

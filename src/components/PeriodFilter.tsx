@@ -25,8 +25,9 @@ export const PeriodFilter: React.FC<PeriodFilterProps> = ({
   const [customStartDate, setCustomStartDate] = useState('')
   const [customEndDate, setCustomEndDate] = useState('')
   const dropdownRef = useRef<HTMLDivElement>(null)
-  const dateFieldFocusedRef = useRef(false)
-  const dateBlurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const isOpenRef = useRef(false)
+  const closeWithoutApplyRef = useRef<() => void>(() => {})
+  isOpenRef.current = isOpen
 
   const periodLabel = useCallback(
     (type: PeriodType) => t(`periods.${type}`),
@@ -56,39 +57,37 @@ export const PeriodFilter: React.FC<PeriodFilterProps> = ({
   )
 
   useEffect(() => {
+    const eventInsideSelector = (event: Event) => {
+      const root = dropdownRef.current
+      if (!root) return false
+      if (event.target instanceof Node && root.contains(event.target)) return true
+      if (typeof event.composedPath !== 'function') return false
+      return event.composedPath().some((node) => node instanceof Node && root.contains(node))
+    }
+
     const handleClickOutside = (event: MouseEvent) => {
-      if (dateFieldFocusedRef.current) return
-      const active = document.activeElement
-      if (active instanceof HTMLInputElement && active.type === 'date') return
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setIsOpen(false)
-      }
+      if (!isOpenRef.current || eventInsideSelector(event)) return
+      closeWithoutApplyRef.current()
     }
 
-    document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [])
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isOpenRef.current || event.key !== 'Escape') return
+      closeWithoutApplyRef.current()
+    }
 
-  useEffect(() => {
+    document.addEventListener('mousedown', handleClickOutside, true)
+    document.addEventListener('keydown', handleKeyDown)
     return () => {
-      if (dateBlurTimerRef.current) clearTimeout(dateBlurTimerRef.current)
+      document.removeEventListener('mousedown', handleClickOutside, true)
+      document.removeEventListener('keydown', handleKeyDown)
     }
   }, [])
-
-  const handleDateFieldFocus = () => {
-    if (dateBlurTimerRef.current) clearTimeout(dateBlurTimerRef.current)
-    dateFieldFocusedRef.current = true
-  }
-
-  const handleDateFieldBlur = () => {
-    dateBlurTimerRef.current = setTimeout(() => {
-      dateFieldFocusedRef.current = false
-    }, 300)
-  }
 
   const handlePredefinedPeriodSelect = (periodType: PeriodType) => {
     if (periodType === 'all') {
       onPeriodChange({ type: 'all', label: periodLabel('all') })
+      setCustomStartDate('')
+      setCustomEndDate('')
       setIsOpen(false)
       return
     }
@@ -156,6 +155,8 @@ export const PeriodFilter: React.FC<PeriodFilterProps> = ({
     }
 
     onPeriodChange(newPeriod)
+    setCustomStartDate('')
+    setCustomEndDate('')
     setIsOpen(false)
   }
 
@@ -195,26 +196,57 @@ export const PeriodFilter: React.FC<PeriodFilterProps> = ({
     if (closeDropdown) setIsOpen(false)
   }
 
+  const syncDraftFromApplied = () => {
+    if (selectedPeriod.type === 'custom' && selectedPeriod.startDate && selectedPeriod.endDate) {
+      setCustomStartDate(formatDateForInput(selectedPeriod.startDate))
+      setCustomEndDate(formatDateForInput(selectedPeriod.endDate))
+      return
+    }
+    setCustomStartDate('')
+    setCustomEndDate('')
+  }
+
+  const closeWithoutApply = () => {
+    syncDraftFromApplied()
+    setIsOpen(false)
+  }
+  closeWithoutApplyRef.current = closeWithoutApply
+
   const handleCustomPeriodApply = () => {
+    const range = parseLocalDateRange(customStartDate, customEndDate)
+    if (!range) return
+    const sameCustomPeriod = selectedPeriod.type === 'custom'
+      && selectedPeriod.startDate
+      && selectedPeriod.endDate
+      && formatDateForInput(selectedPeriod.startDate) === customStartDate
+      && formatDateForInput(selectedPeriod.endDate) === customEndDate
+    if (sameCustomPeriod) {
+      setIsOpen(false)
+      return
+    }
     applyCustomPeriod(customStartDate, customEndDate, true)
   }
 
   const handleCustomStartChange = (value: string) => {
     setCustomStartDate(value)
-    applyCustomPeriod(value, customEndDate, false)
   }
 
   const handleCustomEndChange = (value: string) => {
     setCustomEndDate(value)
-    applyCustomPeriod(customStartDate, value, false)
   }
 
   useEffect(() => {
     if (selectedPeriod.type === 'custom' && selectedPeriod.startDate && selectedPeriod.endDate) {
       setCustomStartDate(formatDateForInput(selectedPeriod.startDate))
       setCustomEndDate(formatDateForInput(selectedPeriod.endDate))
+      return
     }
+    setCustomStartDate('')
+    setCustomEndDate('')
   }, [selectedPeriod])
+
+  const customRange = parseLocalDateRange(customStartDate, customEndDate)
+  const showInvalidOrder = Boolean(customStartDate && customEndDate && !customRange)
 
   const triggerLabel = periodLabel(selectedPeriod.type)
 
@@ -223,7 +255,14 @@ export const PeriodFilter: React.FC<PeriodFilterProps> = ({
       <div className="relative" ref={dropdownRef}>
         <button
           type="button"
-          onClick={() => setIsOpen(!isOpen)}
+          onClick={() => {
+            if (isOpen) {
+              closeWithoutApply()
+              return
+            }
+            syncDraftFromApplied()
+            setIsOpen(true)
+          }}
           className="flex items-center gap-2 px-4 py-2 bg-white border border-gray-300 rounded-lg hover:border-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-colors"
         >
           <Calendar className="w-4 h-4 text-gray-500" />
@@ -285,8 +324,6 @@ export const PeriodFilter: React.FC<PeriodFilterProps> = ({
                       type="date"
                       value={customStartDate}
                       onChange={(e) => handleCustomStartChange(e.target.value)}
-                      onFocus={handleDateFieldFocus}
-                      onBlur={handleDateFieldBlur}
                       className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                       placeholder={t('custom.placeholder')}
                     />
@@ -300,16 +337,17 @@ export const PeriodFilter: React.FC<PeriodFilterProps> = ({
                       type="date"
                       value={customEndDate}
                       onChange={(e) => handleCustomEndChange(e.target.value)}
-                      onFocus={handleDateFieldFocus}
-                      onBlur={handleDateFieldBlur}
                       className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                       placeholder={t('custom.placeholder')}
                     />
                   </div>
+                  {showInvalidOrder && (
+                    <p className="text-xs text-red-600">{t('validation.startBeforeEnd')}</p>
+                  )}
                   <button
                     type="button"
                     onClick={handleCustomPeriodApply}
-                    disabled={!customStartDate || !customEndDate}
+                    disabled={!customRange}
                     className="w-full py-2 px-4 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   >
                     {t('custom.apply')}

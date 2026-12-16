@@ -23,6 +23,7 @@ interface LeadReentriesModalProps {
     status?: string
     origin?: string
     responsibleUserId?: string
+    tagMode?: 'and' | 'or'
   }
 }
 

@@ -1,6 +1,10 @@
 import { supabase } from '../lib/supabase';
 import { normalizeHeatmapCoordinates } from '../utils/normalizeHeatmapCoordinates';
 import { brMobilePhoneLookupValues, canonicalizeBrMobilePhone } from '../lib/phone/canonicalizeBrMobile';
+import type { AppliedLeadListCriteria, LeadTagMatchMode } from '../lib/leads/appliedLeadFilters';
+import { EXPORT_PAGE_SIZE } from '../lib/leads/exportColumns';
+import { ExportCancelledError, isRequestAbort } from '../lib/leads/exportErrors';
+import { normalizeExportPageRow } from '../lib/leads/exportProjection';
 import { scheduleLeadWebhookDispatch } from './leadWebhookDispatch';
 // triggerManager removido — automação via backend novo (/api/automation/trigger-event)
 
@@ -57,6 +61,44 @@ function phoneLookupVariants(value?: string): string[] {
   return brMobilePhoneLookupValues(value).filter((item) => /^\d{10,}$/.test(item));
 }
 
+// abortSignal cancela a requisição HTTP já enviada. Isso não prova que o
+// PostgreSQL interrompeu a consulta. O resultado que chegar depois é descartado.
+function throwIfExportAborted(signal: AbortSignal | undefined, error?: unknown): void {
+  if (signal?.aborted || isRequestAbort(error)) throw new ExportCancelledError();
+}
+
+async function settleExportQuery<T extends { error: unknown }>(
+  query: PromiseLike<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  try {
+    throwIfExportAborted(signal);
+    const result = await query;
+    throwIfExportAborted(signal, result.error);
+    return result;
+  } catch (error) {
+    throwIfExportAborted(signal, error);
+    throw error;
+  }
+}
+
+function leadExportRpcArgs(companyId: string, criteria: AppliedLeadListCriteria | null) {
+  const search = criteria?.search?.trim() ?? '';
+  const tagIds = criteria?.tagIds?.length ? criteria.tagIds : null;
+  return {
+    p_company_id: companyId,
+    p_search: search || null,
+    p_search_phone_variants: phoneLookupVariants(search),
+    p_status: criteria?.status || null,
+    p_origin: criteria?.origin || null,
+    p_responsible_user_id: criteria?.responsibleUserId || null,
+    p_start: criteria?.dateRange?.start || null,
+    p_end: criteria?.dateRange?.end || null,
+    p_tag_ids: tagIds,
+    p_tag_mode: tagIds ? criteria?.tagMode ?? 'and' : null,
+  };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
@@ -75,6 +117,10 @@ function readLeadFilterTotal(rows: LeadFilterIdRow[]): number {
     throw new Error('total_count inválido em list_lead_ids_for_filters');
   }
   return total;
+}
+
+function resolvedTagMode(mode?: LeadTagMatchMode): LeadTagMatchMode {
+  return mode === 'or' ? 'or' : 'and';
 }
 
 const LEAD_LIST_SELECT = `
@@ -1118,6 +1164,7 @@ export const api = {
     responsible_user_id?: string;
     dateRange?: { start: string; end: string };
     tag_ids?: string[];
+    tag_mode?: LeadTagMatchMode;
     limit?: number;
     offset?: number;
   }): Promise<{ data: any[]; total: number }> {
@@ -1126,10 +1173,11 @@ export const api = {
     try {
       if (filters?.tag_ids && filters.tag_ids.length > 0) {
         const { data: idRows, error: idError } = await supabase.rpc(
-          'list_lead_ids_for_filters',
+          'list_lead_ids_for_filters_v2',
           {
             p_company_id: companyId,
             p_tag_ids: filters.tag_ids,
+            p_tag_mode: resolvedTagMode(filters.tag_mode),
             p_start: filters.dateRange?.start ?? null,
             p_end: filters.dateRange?.end ?? null,
             p_status: filters.status ?? null,
@@ -1147,7 +1195,7 @@ export const api = {
         );
         if (idError) throw idError;
         if (!Array.isArray(idRows) || idRows.length === 0 || !idRows.every(isLeadFilterIdRow)) {
-          throw new Error('Resposta inválida de list_lead_ids_for_filters');
+          throw new Error('Resposta inválida de list_lead_ids_for_filters_v2');
         }
 
         const total = readLeadFilterTotal(idRows);
@@ -1598,18 +1646,24 @@ export const api = {
       status?: string;
       origin?: string;
       responsibleUserId?: string;
+      tagMode?: LeadTagMatchMode;
     }
   ): Promise<{ totalLeads: number; totalEntries: number; newLeads: number; reentryLeads: number }> {
     try {
-      const { data, error } = await supabase.rpc('get_lead_dashboard_stats', {
-        p_company_id:           companyId,
-        p_start_date:           dateRange?.start           ?? null,
-        p_end_date:             dateRange?.end             ?? null,
-        p_tag_ids:              tagIds?.length             ? tagIds : null,
-        p_status:               filters?.status            ?? null,
-        p_origin:               filters?.origin            ?? null,
-        p_responsible_user_id:  filters?.responsibleUserId ?? null,
-      });
+      const hasTags = Boolean(tagIds?.length);
+      const { data, error } = await supabase.rpc(
+        hasTags ? 'get_lead_dashboard_stats_v2' : 'get_lead_dashboard_stats',
+        {
+          p_company_id:           companyId,
+          p_start_date:           dateRange?.start           ?? null,
+          p_end_date:             dateRange?.end             ?? null,
+          p_tag_ids:              hasTags                    ? tagIds : null,
+          p_status:               filters?.status            ?? null,
+          p_origin:               filters?.origin            ?? null,
+          p_responsible_user_id:  filters?.responsibleUserId ?? null,
+          ...(hasTags ? { p_tag_mode: resolvedTagMode(filters?.tagMode) } : {}),
+        },
+      );
 
       if (error) throw error;
 
@@ -1633,6 +1687,7 @@ export const api = {
       status?: string;
       origin?: string;
       responsibleUserId?: string;
+      tagMode?: LeadTagMatchMode;
     }
   ): Promise<Array<{
     lead_id: number;
@@ -1642,53 +1697,81 @@ export const api = {
     reentry_count: number;
     last_entry_at: string;
   }>> {
-    const { data, error } = await supabase.rpc('get_lead_reentries_list', {
-      p_company_id:           companyId,
-      p_start_date:           dateRange?.start           ?? null,
-      p_end_date:             dateRange?.end             ?? null,
-      p_tag_ids:              tagIds?.length             ? tagIds : null,
-      p_status:               filters?.status            ?? null,
-      p_origin:               filters?.origin            ?? null,
-      p_responsible_user_id:  filters?.responsibleUserId ?? null,
-    });
+    const hasTags = Boolean(tagIds?.length);
+    const { data, error } = await supabase.rpc(
+      hasTags ? 'get_lead_reentries_list_v2' : 'get_lead_reentries_list',
+      {
+        p_company_id:           companyId,
+        p_start_date:           dateRange?.start           ?? null,
+        p_end_date:             dateRange?.end             ?? null,
+        p_tag_ids:              hasTags                    ? tagIds : null,
+        p_status:               filters?.status            ?? null,
+        p_origin:               filters?.origin            ?? null,
+        p_responsible_user_id:  filters?.responsibleUserId ?? null,
+        ...(hasTags ? { p_tag_mode: resolvedTagMode(filters?.tagMode) } : {}),
+      },
+    );
 
     if (error) throw error;
     return (data ?? []) as any[];
   },
 
-  async exportLeads(companyId: string) {
-    console.log('API: exportLeads called for company:', companyId);
-    
-    try {
-      // Buscar leads com campos personalizados
-      const { data: leads, error } = await supabase
-        .from('leads')
-        .select(`
-          *,
-          lead_custom_values (
-            value,
-            lead_custom_fields (
-              field_name,
-              field_label,
-              numeric_id
-            )
-          )
-        `)
-        .eq('company_id', companyId)
-        .is('deleted_at', null)
-        .order('created_at', { ascending: false });
+  async countVisibleLeads(companyId: string, signal?: AbortSignal): Promise<number> {
+    throwIfExportAborted(signal);
+    let query = supabase
+      .from('leads')
+      .select('id', { count: 'exact', head: true })
+      .eq('company_id', companyId)
+      .is('deleted_at', null);
+    if (signal) query = query.abortSignal(signal);
+    const { count, error } = await settleExportQuery(query, signal);
+    if (error) throw error;
+    return count ?? 0;
+  },
 
-      if (error) {
-        console.error('Error fetching leads for export:', error);
-        throw error;
-      }
-
-      console.log('API: Leads fetched for export:', leads?.length || 0);
-      return leads || [];
-    } catch (error) {
-      console.error('Error in exportLeads:', error);
-      throw error;
+  async exportLeadsCount(
+    companyId: string,
+    criteria: AppliedLeadListCriteria | null,
+    signal?: AbortSignal,
+  ) {
+    throwIfExportAborted(signal);
+    let query = supabase.rpc('export_leads_count_v2', leadExportRpcArgs(companyId, criteria));
+    if (signal) query = query.abortSignal(signal);
+    const { data, error } = await settleExportQuery(query, signal);
+    if (error) throw error;
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || typeof row !== 'object' || typeof row.as_of !== 'string') {
+      throw new Error('Resposta de exportação inconsistente');
     }
+    const total = Number(row.total_count);
+    if (!Number.isSafeInteger(total) || total < 0) {
+      throw new Error('Resposta de exportação inconsistente');
+    }
+    return { total, asOf: row.as_of };
+  },
+
+  async exportLeadsPage(
+    companyId: string,
+    criteria: AppliedLeadListCriteria | null,
+    asOf: string,
+    cursor: { createdAt: string; id: number } | null,
+    signal?: AbortSignal,
+    options?: { includeTags?: boolean; includeCustom?: boolean },
+  ) {
+    throwIfExportAborted(signal);
+    let query = supabase.rpc('export_leads_page_v2', {
+      ...leadExportRpcArgs(companyId, criteria),
+      p_as_of: asOf,
+      p_cursor_created_at: cursor?.createdAt ?? null,
+      p_cursor_id: cursor?.id ?? null,
+      p_limit: EXPORT_PAGE_SIZE,
+      p_include_tags: options?.includeTags ?? true,
+      p_include_custom: options?.includeCustom ?? true,
+    });
+    if (signal) query = query.abortSignal(signal);
+    const { data, error } = await settleExportQuery(query, signal);
+    if (error) throw error;
+    return (Array.isArray(data) ? data : []).map((row) => normalizeExportPageRow(row));
   },
 
   // ===== WEBHOOK AVANÇADO APIS - MÓDULO ISOLADO =====
