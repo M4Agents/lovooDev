@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import {
   filterVisibleInstances,
   listenInstanceStatus,
-  parseInstanceStatusPayload,
+  parseAuthorizedStatusRow,
+  readAuthorizedInstanceStatus,
   reduceInstanceStatus,
   resetInstanceStatusListeners,
   subscriptionInstanceIds,
@@ -76,14 +77,52 @@ describe('broadcast privado de status', () => {
     expect(late.next.status).toBe('disconnected')
   })
 
-  it('descarta outra empresa, dado sensível e payload sem versão', () => {
-    const base = event('disconnected', '2026-12-14T20:05:00.000000Z')
-    expect(parseInstanceStatusPayload(base, COMPANY)?.status).toBe('disconnected')
-    expect(parseInstanceStatusPayload({ ...base, companyId: OTHER }, COMPANY)).toBeNull()
-    expect(parseInstanceStatusPayload({ ...base, provider_token: 'segredo' }, COMPANY)).toBeNull()
-    expect(parseInstanceStatusPayload({ ...base, phone: '5511999999999' }, COMPANY)).toBeNull()
-    expect(parseInstanceStatusPayload({ ...base, lock_token: 'x' }, COMPANY)).toBeNull()
-    expect(parseInstanceStatusPayload({ ...base, version: 'agora' }, COMPANY)).toBeNull()
+  it('aceita a leitura autorizada e descarta dado sensível ou versão inválida', () => {
+    const row = {
+      status: 'disconnected',
+      connected_at: null,
+      instance_name: 'Atendimento',
+      version: '2026-12-14T20:05:00.000000Z',
+    }
+    expect(parseAuthorizedStatusRow(row, COMPANY, INSTANCE)).toMatchObject({
+      companyId: COMPANY,
+      instanceId: INSTANCE,
+      status: 'disconnected',
+      instanceName: 'Atendimento',
+    })
+    expect(parseAuthorizedStatusRow(row, OTHER, INSTANCE)?.companyId).toBe(OTHER)
+    expect(parseAuthorizedStatusRow({ ...row, phone: '5511999999999' }, COMPANY, INSTANCE)).toBeNull()
+    expect(parseAuthorizedStatusRow({ ...row, provider_token: 'segredo' }, COMPANY, INSTANCE)).toBeNull()
+    expect(parseAuthorizedStatusRow({ ...row, version: 'agora' }, COMPANY, INSTANCE)).toBeNull()
+    expect(parseAuthorizedStatusRow(row, 'empresa', INSTANCE)).toBeNull()
+  })
+
+  it('não usa o payload quando a leitura autorizada vem vazia ou falha', async () => {
+    const denied = await readAuthorizedInstanceStatus({
+      rpc: async () => ({ data: [], error: null }),
+    }, COMPANY, INSTANCE)
+    const failed = await readAuthorizedInstanceStatus({
+      rpc: async () => ({ data: null, error: { message: 'negado' } }),
+    }, COMPANY, INSTANCE)
+    const allowed = await readAuthorizedInstanceStatus({
+      rpc: async (fn, args) => {
+        expect(fn).toBe('read_whatsapp_instance_status_signal')
+        expect(args).toEqual({ p_company_id: COMPANY, p_instance_id: INSTANCE })
+        return {
+          data: [{
+            status: 'connected',
+            connected_at: '2026-12-14T20:00:00',
+            instance_name: 'Atendimento',
+            version: '2026-12-14T20:06:00.000000Z',
+          }],
+          error: null,
+        }
+      },
+    }, COMPANY, INSTANCE)
+    expect(denied).toBeNull()
+    expect(failed).toBeNull()
+    expect(allowed?.status).toBe('connected')
+    expect(allowed?.instanceName).toBe('Atendimento')
   })
 
   it('separa seller, instância Meta e outra empresa na inscrição', () => {
@@ -103,16 +142,16 @@ describe('broadcast privado de status', () => {
 
   it('duas inscrições compartilham o canal privado e o cleanup remove os listeners', () => {
     const first = fakeClient()
-    const seenA: string[] = []
-    const seenB: string[] = []
-    const stopA = listenInstanceStatus(first.client, COMPANY, INSTANCE, (item) => seenA.push(item.status))
-    const stopB = listenInstanceStatus(first.client, COMPANY, INSTANCE, (item) => seenB.push(item.status))
+    const seenA: number[] = []
+    const seenB: number[] = []
+    const stopA = listenInstanceStatus(first.client, COMPANY, INSTANCE, () => { seenA.push(1) })
+    const stopB = listenInstanceStatus(first.client, COMPANY, INSTANCE, () => { seenB.push(1) })
     expect(first.created).toHaveLength(1)
     expect(first.created[0].private).toBe(true)
     first.created[0].emit(event('disconnected', '2026-12-14T20:05:00.000000Z'))
     first.created[0].emit({ ...event('connected', '2026-12-14T20:06:00.000000Z'), provider_token: 'x' })
-    expect(seenA).toEqual(['disconnected'])
-    expect(seenB).toEqual(['disconnected'])
+    expect(seenA).toEqual([1, 1])
+    expect(seenB).toEqual([1, 1])
     stopA()
     expect(first.removed).toEqual([])
     stopB()
@@ -125,10 +164,10 @@ describe('broadcast privado de status', () => {
 
     resetInstanceStatusListeners()
     const second = fakeClient()
-    const seenC: string[] = []
-    const stopC = listenInstanceStatus(second.client, COMPANY, INSTANCE, (item) => seenC.push(item.status))
+    const seenC: number[] = []
+    const stopC = listenInstanceStatus(second.client, COMPANY, INSTANCE, () => { seenC.push(1) })
     second.created[0].emit(event('connected', '2026-12-14T20:07:00.000000Z'))
-    expect(seenC).toEqual(['connected'])
+    expect(seenC).toEqual([1])
     stopC()
     expect(second.removed).toEqual([`wi-status:${COMPANY}:${INSTANCE}`])
   })
@@ -144,6 +183,9 @@ describe('broadcast privado de status', () => {
     expect(chat).not.toContain('fetchConversationsRef')
     expect(client).not.toContain('.send(')
     expect(client).not.toContain('fetch(')
+    expect(client).toContain('read_whatsapp_instance_status_signal')
+    expect(client).not.toContain('message?.payload')
+    expect(hook).toContain('readAuthorizedInstanceStatus')
     expect(hook).toContain("'online'")
     expect(hook).toContain('visibilitychange')
     expect(hook).toContain('SIGNED_OUT')

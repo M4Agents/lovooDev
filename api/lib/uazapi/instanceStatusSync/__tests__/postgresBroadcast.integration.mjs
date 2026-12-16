@@ -7,6 +7,10 @@ const migrationSql = readFileSync(resolve(
   here,
   '../../../../../supabase/migrations/20261215135146_whatsapp_instance_status_broadcast.sql',
 ), 'utf8')
+const signalSql = readFileSync(resolve(
+  here,
+  '../../../../../supabase/migrations/20261216130000_whatsapp_instance_status_signal.sql',
+), 'utf8')
 const { default: EmbeddedPostgres } = await import(pathToFileURL(
   '/tmp/lovoo-s12-pgkit/node_modules/embedded-postgres/dist/index.js',
 ).href)
@@ -175,6 +179,7 @@ try {
   const rolled = await db.query(`SELECT to_regprocedure('public.broadcast_whatsapp_instance_status()') AS name`)
   check(rolled.rows[0].name == null, 'rollback da migration de broadcast deixou a função')
   await db.query(migrationSql)
+  await db.query(signalSql)
 
   await db.query(`
     INSERT INTO public.companies (id, parent_company_id) VALUES
@@ -208,10 +213,11 @@ try {
   check(first.rows.length === 1, 'desconexão confirmada não emitiu um evento')
   const payload = first.rows[0]?.payload || {}
   check(first.rows[0]?.event === 'instance_status' && first.rows[0]?.private === true, 'evento não é broadcast privado')
-  check(payload.status === 'disconnected' && payload.instanceId === MINE, 'payload não confirma a desconexão')
+  check(first.rows[0]?.topic === `wi-status:${COMPANY}:${MINE}`, 'tópico não identifica a instância já assinada')
   const keys = Object.keys(payload).sort().join(',')
-  check(keys === 'companyId,connectedAt,instanceId,instanceName,status,version', `payload inesperado: ${keys}`)
-  check(!JSON.stringify(payload).includes('phone') && !JSON.stringify(payload).includes('token'), 'payload contém dado sensível')
+  check(keys === 'signal' && payload.signal === 1, `payload deixou de ser só sinal: ${keys}`)
+  const serialized = JSON.stringify(payload)
+  check(!serialized.includes('status') && !serialized.includes('Minha') && !serialized.includes('phone') && !serialized.includes('token'), 'payload contém dado da instância')
 
   await db.query(`UPDATE public.whatsapp_life_instances SET status = 'connected', connected_at = now() WHERE id = $1`, [MINE])
   const reconnected = await db.query('SELECT count(*)::int AS total FROM realtime.messages')
@@ -265,6 +271,60 @@ try {
     duplicate = 0
   }
   check(duplicate === 0, 'vínculo duplicado recebeu o evento')
+
+  const sellerRead = await asUser(
+    db,
+    SELLER,
+    null,
+    'SELECT * FROM public.read_whatsapp_instance_status_signal($1, $2)',
+    [COMPANY, MINE],
+  )
+  const sellerKeys = Object.keys(sellerRead.rows[0] || {}).sort().join(',')
+  check(sellerRead.rows.length === 1 && sellerRead.rows[0].status === 'connecting', 'seller atribuído não releu o próprio status')
+  check(sellerKeys === 'connected_at,instance_name,status,version', `releitura expôs coluna inesperada: ${sellerKeys}`)
+  const sellerHidden = await asUser(
+    db,
+    SELLER,
+    null,
+    'SELECT status FROM public.read_whatsapp_instance_status_signal($1, $2)',
+    [COMPANY, THEIRS],
+  )
+  check(sellerHidden.rows.length === 0, 'seller leu status de instância não atribuída')
+  await db.query('UPDATE public.whatsapp_life_instances SET assigned_user_id = $1 WHERE id = $2', [OUTSIDER, MINE])
+  const sellerRevoked = await asUser(
+    db,
+    SELLER,
+    null,
+    'SELECT status FROM public.read_whatsapp_instance_status_signal($1, $2)',
+    [COMPANY, MINE],
+  )
+  check(sellerRevoked.rows.length === 0, 'seller sem atribuição continuou lendo o status')
+  await db.query('UPDATE public.company_users SET is_active = false WHERE user_id = $1 AND role = $2', [SELLER, 'seller'])
+  const sellerInactive = await asUser(
+    db,
+    SELLER,
+    null,
+    'SELECT status FROM public.read_whatsapp_instance_status_signal($1, $2)',
+    [COMPANY, MINE],
+  )
+  check(sellerInactive.rows.length === 0, 'seller inativo continuou lendo o status')
+  await db.query('UPDATE public.whatsapp_life_instances SET assigned_user_id = $1 WHERE id = $2', [SELLER, MINE])
+  const adminRead = await asUser(
+    db,
+    ADMIN,
+    null,
+    'SELECT status, instance_name FROM public.read_whatsapp_instance_status_signal($1, $2)',
+    [COMPANY, MINE],
+  )
+  check(adminRead.rows.length === 1 && adminRead.rows[0].instance_name === 'Minha 2', 'administrador não releu a instância da empresa')
+  const outsiderRead = await asUser(
+    db,
+    OUTSIDER,
+    null,
+    'SELECT status FROM public.read_whatsapp_instance_status_signal($1, $2)',
+    [COMPANY, MINE],
+  )
+  check(outsiderRead.rows.length === 0, 'usuário de outra empresa releu o status')
 
   let inserted = false
   try {
