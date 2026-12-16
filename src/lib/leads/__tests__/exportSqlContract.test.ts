@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const exportSql = readFileSync(
-  new URL('../../../../supabase/migrations/20261216160000_add_lead_export_v2.sql', import.meta.url),
+  new URL('../../../../supabase/migrations/20261216211354_add_lead_export_v2.sql', import.meta.url),
   'utf8',
 )
 

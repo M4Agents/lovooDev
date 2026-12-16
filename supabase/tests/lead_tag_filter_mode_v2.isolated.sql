@@ -171,7 +171,7 @@ GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT SELECT ON public.leads, public.lead_tags, public.lead_tag_assignments, public.lead_entries
   TO authenticated;
 
-\ir ../migrations/20261216150000_add_lead_tag_filter_mode_v2.sql
+\ir ../migrations/20261216211342_add_lead_tag_filter_mode_v2.sql
 
 CREATE OR REPLACE FUNCTION pg_temp.expect_text(p_expected text, p_actual text, p_label text)
 RETURNS void
