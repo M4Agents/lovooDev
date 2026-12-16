@@ -9,7 +9,7 @@ const migrationSql = readFileSync(resolve(
 ), 'utf8')
 const signalSql = readFileSync(resolve(
   here,
-  '../../../../../supabase/migrations/20261216130000_whatsapp_instance_status_signal.sql',
+  '../../../../../supabase/migrations/20261216130326_whatsapp_instance_status_signal.sql',
 ), 'utf8')
 const { default: EmbeddedPostgres } = await import(pathToFileURL(
   '/tmp/lovoo-s12-pgkit/node_modules/embedded-postgres/dist/index.js',
